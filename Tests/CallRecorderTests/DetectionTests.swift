@@ -41,7 +41,8 @@ import Foundation
         let c = modes(["Zoom": "off", "FaceTime": "record", "WhatsApp": "off", "Webex": "ask", "Nope": "record", "Discord": "bogus"])
         #expect(c.ignoredApps["us.zoom"] == "Zoom" && c.callApps["us.zoom"] == nil)
         #expect(c.callApps["com.apple.FaceTime"] == "FaceTime" && c.askApps["com.apple.FaceTime"] == nil)
-        #expect(c.askApps.isEmpty && c.ignoredApps["net.whatsapp.WhatsApp"] == "WhatsApp")   // FaceTime moved to record
+        #expect(c.askApps["net.whatsapp.WhatsApp"] == nil && c.askApps["com.apple.FaceTime"] == nil
+                && c.ignoredApps["net.whatsapp.WhatsApp"] == "WhatsApp")
         #expect(c.askApps["com.cisco.webex"] == "Webex" && c.askApps["Cisco-Systems.Spark"] == "Webex")
         #expect(c.callApps["com.hnc.Discord"] == "Discord")   // an unknown mode changes nothing
         #expect(Config().withAppModes().callApps == Config().callApps)   // nothing named: as built in
