@@ -1,6 +1,6 @@
 <div align="center">
 
-# 📞 Call Recorder
+# 📞 Recall
 
 ### The call assistant that lives on your Mac, not in your meeting.
 
@@ -118,9 +118,9 @@ Audio and video never do. These are the main things that do, plainly. "The AI" i
 
 The complete list is in [the guide](docs/GUIDE.md#what-leaves-your-mac), and the limits of what is protected in [SECURITY.md](SECURITY.md).
 
-## Call Recorder and typical cloud call recorders
+## Recall and typical cloud call recorders
 
-| | Call Recorder | A typical cloud call recorder |
+| | Recall | A typical cloud call recorder |
 |---|---|---|
 | **On the call** | Nothing joins. It records on your Mac. | A bot usually joins as a participant. |
 | **Recordings** | Stay on your Mac. | Stored on the vendor's servers. |
@@ -130,7 +130,7 @@ The complete list is in [the guide](docs/GUIDE.md#what-leaves-your-mac), and the
 | **Your notes** | Notion, Markdown, Apple Notes or your own webhook. | Mostly inside the vendor's app. |
 | **The code** | Open. Read every line. | Closed. |
 
-<sub>Gong is a trademark of its owner. Call Recorder is an independent open-source project and is not affiliated with, endorsed by or connected to Gong or any other vendor. Cloud products differ, so check theirs for specifics. If you need org-wide dashboards, forecasting or admin controls, a cloud product is the right tool. This one is for you.</sub>
+<sub>Gong is a trademark of its owner. Recall is an independent open-source project and is not affiliated with, endorsed by or connected to Gong or any other vendor. Cloud products differ, so check theirs for specifics. If you need org-wide dashboards, forecasting or admin controls, a cloud product is the right tool. This one is for you.</sub>
 
 ## Install
 
@@ -140,7 +140,7 @@ The complete list is in [the guide](docs/GUIDE.md#what-leaves-your-mac), and the
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/ronnissimm/recall/main/install)"
 ```
 
-No git needed. The line installs Apple's command line tools if they're missing, downloads Call Recorder to `~/Documents/recall`, checks that the newest release is signed by the maintainers' key, and only then runs its installer. Read it first if you like: it's one short file, [`install`](install). It also installs Python, Claude Code or Codex (and signs you in), local Whisper and signed updates. Then Claude sets itself up from your Notion, calendar and `CLAUDE.md` (it never picks where calls are filed), macOS asks for recording permissions, and your next call is recorded.
+No git needed. The line installs Apple's command line tools if they're missing, downloads Recall to `~/Documents/recall` (on your Mac the app is called CallRecorder), checks that the newest release is signed by the maintainers' key, and only then runs its installer. Read it first if you like: it's one short file, [`install`](install). It also installs Python, Claude Code or Codex (and signs you in), local Whisper and signed updates. Then Claude sets itself up from your Notion, calendar and `CLAUDE.md` (it never picks where calls are filed), macOS asks for recording permissions, and your next call is recorded.
 
 Joining a team, installing with git, a fork, a zip, or checking a release's signature yourself: see [Install options](docs/GUIDE.md#install-options).
 
