@@ -60,5 +60,5 @@ def test_nothing_names_another_id():
 
 def test_docs_name_todays_id():
     app_id = shell_id()
-    assert f"tccutil reset All {app_id}; defaults delete {app_id}" in (ROOT / "README.md").read_text()
+    assert f"tccutil reset All {app_id}; defaults delete {app_id}" in (ROOT / "docs" / "GUIDE.md").read_text()
     assert f"{app_id}.updater" in (ROOT / "docs/DETAILS.md").read_text()

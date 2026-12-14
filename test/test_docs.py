@@ -14,9 +14,9 @@ def read(*parts):
 
 
 def leaves_the_mac():
-    text = read("README.md")
+    text = read("docs", "GUIDE.md")
     start = text.index("**And what does leave your Mac, plainly.**")
-    return text[start:text.index("\n### ", start)]
+    return text[start:text.index("\n## ", start)]
 
 
 def test_readme_lists_everything_that_leaves_the_mac_by_default():
@@ -32,7 +32,7 @@ def test_readme_lists_everything_that_leaves_the_mac_by_default():
 
 
 def test_readme_does_not_say_found_tools_wait_to_be_turned_on():
-    text = read("README.md")
+    text = read("README.md") + read("docs", "GUIDE.md")
     assert "if you turn them on" not in text
     assert "Claude only, not Codex" not in text               # the calendar connector runs with Codex too
     import discover_tools
@@ -43,11 +43,11 @@ def test_docs_say_sensitive_tools_are_never_offered_not_that_they_wait():
     """discover_tools never offers a sign-in, bank or health tool (no row, no Use button); what
     waits for Use is a tool that may cost money."""
     import re
-    for name in ("README.md", "docs/DETAILS.md", "whats-new/2026-12-14-found-tools.md"):
+    for name in ("README.md", "docs/GUIDE.md", "docs/DETAILS.md", "whats-new/2026-12-14-found-tools.md"):
         text = read(name)
         assert not re.search(r"(sign-ins|health)[^.\n]{0,80}(wait for|stay off until)", text), name
         assert re.search(r"never (offered|used)", text), name
-    assert "only looks people and companies up" in read("README.md")
+    assert "only looks people and companies up" in read("docs", "GUIDE.md")
     assert "nothing but people and company lookups" in read("docs/DETAILS.md")
 
 
@@ -69,7 +69,7 @@ def test_details_gives_the_stop_wait_the_app_uses():
 def test_docs_name_buttons_and_places_as_the_app_does():
     views = read("Sources", "CallRecorder", "SettingsView.swift") + read("Sources", "CallRecorder", "Filing.swift")
     assert 'Button("Edit settings file…")' in views and 'CardAction(title: "Follow-up")' in views
-    for doc in (read("README.md"), read("docs", "DETAILS.md"), read("pipeline", "setup_review.py"),
+    for doc in (read("README.md"), read("docs", "GUIDE.md"), read("docs", "DETAILS.md"), read("pipeline", "setup_review.py"),
                 read("scripts", "setup-with-claude.sh")):
         assert "Open follow-up**" not in doc
         for m in re.finditer(r"Settings → ([^→*)`\n]*?)Edit settings file", doc):

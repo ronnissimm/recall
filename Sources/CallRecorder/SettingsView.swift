@@ -143,7 +143,7 @@ struct AIChoiceCard: View {
 /// through Codex: `localModel`, `localServer`, `localVision` in the settings file.
 struct LocalModelCard: View {
     @ObservedObject var model: MainModel
-    /// The limits, shown before anyone turns it on (the same list as README's "Using a local model").
+    /// The limits, shown before anyone turns it on (the same list as docs/GUIDE.md's "Using a local model").
     static let limits = [
         "Notes are only as good as the model. Small models (under about 20B) often get the summary wrong or stop halfway through filing to Notion, because that takes many tool calls in a row. A folder or Obsidian is the safest place to file.",
         "No web search, so guests' roles aren't looked up.",
@@ -736,7 +736,7 @@ struct AISettings: View {
                 }
                 Divider()
                 SettingRow(title: "Everything else",
-                           detail: "The settings file (each setting is explained in the README), and the log for when something goes wrong.") {
+                           detail: "The settings file (each setting is explained in docs/GUIDE.md on GitHub), and the log for when something goes wrong.") {
                     Button("Edit settings file…") { model.actions.openSettings() }
                     Button("Open log") { model.actions.openLog() }
                 }

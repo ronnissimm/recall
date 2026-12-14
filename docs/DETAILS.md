@@ -1,6 +1,6 @@
 # Call Recorder: how it works in detail
 
-The [README](../README.md) is the overview. This page covers the internals.
+The [README](../README.md) is the overview and the [guide](GUIDE.md) the reference. This page covers the internals.
 
 A lightweight, local alternative to call-recording tools like Gong, for one person or a small team. A menu bar app notices when a video call starts, records it on your Mac (screen, microphone and call audio), transcribes it on the Mac with Whisper, and then runs a headless Claude Code session on your own Claude login (no API key) that files a summary and the transcript in your Notion database and writes candid sales/discovery coaching: what went well, what didn't, voice and delivery, body language, and what to do differently.
 
@@ -244,7 +244,7 @@ The icon is a phone with a sound wave (red record dot while recording, with the 
 - `deleteVideoAfterDays` (default 0: keep forever): when it is above 0, the app deletes `screen.mp4` from every call folder whose call was filed more than that many days ago (by the date of the folder's `.filed` marker). It looks when it starts and then once a day, in the background. Only the screen video goes: the sound, transcript and notes stay. A call that isn't filed yet, is being recorded, or is waiting in the processing queue is never touched.
 - Guest background (`extraTools`, `linkedinConnections`, `webLookup`): each guest's role, company and earlier roles, with source and date, for the Summary, Participants and coaching. The filing session asks the owner's lookup tools, writes what it finds into `call.json` and adds it to the page's Participants section; the analysis session, which never sees that, looks up the people in meta.json's `invitees` and Contacts card in the LinkedIn connections export and, with `webLookup` on, by web search. No session reads the export (it holds every connection's email): when the analysis session reads `linkedin-matches.json`, `session_wait.py` first runs `connections.py`, which writes that file in the call folder with only the rows whose full name or email matches an invitee or the Contacts card (`people.py`), without email addresses. The setting must name a `Connections.csv`. Only the analysis session searches the web, since it has no Notion. `WebSearch` is not in its allow list: a search runs only when `search_guard.py` answers "allow", so a guard that fails or times out refuses it. The guard refuses a query with any input but the query itself, more than 12 words, or a word that isn't a name or email domain from `meta.json`'s `invitees` (the calendar event's own list of names and emails, written by the app) or the name and company on its Contacts card (plus "LinkedIn"); numbers never pass (a word that is all digits, has 3 or more digits, or more digits than letters; "3M" and "Auth0" do). Who counts is `people.py`'s rule, the same as for the follow-up draft. The guard needs no `call.json`: once the filing session has written it, it adds only the company (4 words at most) of an attendee who is one of those invitees and the name of an invitee the calendar knows by address only. Only a call recorded by an older app version (no `invitees` in `meta.json`) takes the names, companies, email domains and guest line from `call.json`. With no invitees, no Contacts card and no such `call.json`, every query is refused. The follow-up draft's addresses follow the same rule (`followup.py`): with `invitees` in `meta.json` they must be an invitee's or the Contacts card's; `call.json`'s attendees count only for a call whose `meta.json` has no `invitees`. The query that runs is rebuilt from its words, lower case, so punctuation can't carry anything. At most 12 queries a call (the count is locked). `call.json` is written by the filing session after it read the transcript, so this bounds what a query can carry rather than proving where each word came from. Only professional facts go on a page, never what the owner's messages said. The recorder never opens or scrapes LinkedIn.
 - `parallelFiling` (default on): file each call with two Claude sessions at once (see *File with Claude*); `false` for one.
-- `destinations`: places outside Notion (see below and the README's *Not using Notion*).
+- `destinations`: places outside Notion (see below and the guide's [*Not using Notion*](GUIDE.md#not-using-notion-or-not-only-notion)).
 
 ## The follow-up as a Gmail draft
 
@@ -280,7 +280,7 @@ CallRecorder --process <folder>  # run transcription + Claude filing for one cal
 
 ## Uninstall
 
-`scripts/uninstall.sh`: see the [README](../README.md#uninstall).
+`scripts/uninstall.sh`: see the [guide](GUIDE.md#uninstall).
 
 ## Not done yet / ideas
 

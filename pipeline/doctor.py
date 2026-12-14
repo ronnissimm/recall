@@ -421,7 +421,7 @@ def can_file(c, claude, env):
         say("filing", "Filing a call", None, "couldn't check it this time" + (f" ({first})" if rc == 124 or first else ""))
 
 
-# What a local model can't do, said wherever the owner sees it is in use (README: "Using a local model").
+# What a local model can't do, said wherever the owner sees it is in use (docs/GUIDE.md: "Using a local model").
 LOCAL_LIMITS = ("no web search, no ChatGPT apps, no screenshots unless it sees images, "
                 "and filing to Notion needs a model that's good with tools")
 

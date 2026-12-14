@@ -11,7 +11,7 @@ struct Config: Codable {
     /// Where call folders go.
     var recordingsDir = "~/CallRecordings"
 
-    // --- Filing and coaching (read by the pipeline; see README → Settings) ---
+    // --- Filing and coaching (read by the pipeline; see docs/GUIDE.md → Settings reference) ---
     /// The shared Notion database calls are filed into (its page URL; install.sh asks for it).
     /// Everyone who files into the same database is a team: a call several of them are on is filed once.
     var notionCallsURL = ""
