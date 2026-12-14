@@ -343,7 +343,7 @@ if profile:
     SKIP = ("ownerName", "claudePath", "codexPath", "aiProvider", "recordingsDir", "privateNotionURL", "privateNotionDatabase",
             "briefCommand", "briefTools", "extraTools", "calendarLinks", "followUpAccount", "followUpOpenIn", "destinations",
             "briefEmail", "briefNotion", "briefLinkedIn", "webLookup", "calendarConnector", "shareVoicePrint",
-            "voicePrints", "linkedinConnections", "deleteVideoAfterDays")
+            "voicePrints", "linkedinConnections", "deleteVideoAfterDays", "personalCalls")
     skipped = sorted(k for k in shared if k in SKIP)
     for k in skipped:
         shared.pop(k)

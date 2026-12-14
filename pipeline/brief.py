@@ -292,7 +292,7 @@ def scan_one(d, now):
     meta = util.read_json(os.path.join(d, "meta.json"), {})
     ct = meta.get("contact") if isinstance(meta.get("contact"), dict) else None
     card = [{"name": ct.get("name"), "email": first_email(ct)}] if ct else []
-    if kind == "personal":
+    if kind.strip().casefold() == "personal":
         # Never shown, but remembered: someone you only have personal calls with gets no brief.
         return {"dir": d, "personal": True, "people": notes["participants"] + (card or [{"name": None, "email": ""}])}
     try:

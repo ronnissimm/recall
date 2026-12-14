@@ -44,7 +44,7 @@ GONE = object()   # a key that isn't there (or was removed)
 ALLOW = {"aboutUs", "callTypes", "readyPopupSeconds", "joinPopupSeconds", "joinPopupMinutesBefore", "briefSeconds"}
 # A one-line request can't give these: where calls go (a place word), which AI company, and any
 # switch. Always asked (left out with no Terminal).
-ALWAYS_ASK = {"sharing", "sharingDefault", "aiProvider"}
+ALWAYS_ASK = {"sharing", "sharingDefault", "personalCalls", "aiProvider"}
 # Names the owner picks for these entries are labels, not values: what counts is the entry itself.
 NAMED = {"destinations", "notionDatabases"}
 # Phrases that name a key in a request, besides the key itself ("briefCommand" or "brief command").

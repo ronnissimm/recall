@@ -9,8 +9,8 @@
                                              type goes to Notion, "held", "unused": destinations
                                              no call type is sent to}
   calltypes.py set-place <type> <place|default>   where that type goes ("default": no rule of its own);
-                                             also `personal` (never "ask"; "local" or "default":
-                                             on this Mac only, the built-in rule)
+                                             also `personal` (personalCalls; never "ask"; "local"
+                                             or "default": on this Mac only, the built-in rule)
   calltypes.py set-default <place>           where calls of every other type go (sharingDefault)
   calltypes.py automatic                     every type (and the default) set to ask goes private; also prints
                                              "note: …" saying which types changed and where they go now
@@ -146,7 +146,7 @@ def show(c=None):
         row = _row(rules.get(t), r["place"][t], r["dest"][t], r, default_label)
         rows.append({"name": t, "description": desc, "coaching": t in fb, **row})
     # Personal calls: on this Mac only unless the owner picks a place (never the default, never ask).
-    own = rules.get("personal") if isinstance(rules, dict) else None
+    own = c.get("personalCalls")
     prow = _row("local" if own is None else own, r["place"]["personal"], r["dest"]["personal"], r)
     return {"types": rows, "other": {"name": "", "description": "", "coaching": False, **other},
             "personal": {"name": "personal", "description": PERSONAL, "coaching": False, **prow, "asks": False},
@@ -271,22 +271,32 @@ def _text(s):
     return s, None
 
 
-def set_place(t, place):
+def set_personal(place):
+    """Where personal calls go (personalCalls, a key of its own): "local" or "default" takes it out,
+    so they stay on this Mac (the built-in rule); never "ask"."""
     def change(data):
-        if t == "personal":
-            types = _types(data)
-            if types is None:
-                return "callTypes in the settings file isn't an object of name → description; fix it first"
-        else:
-            types, err = _need_type(data, t)
-            if err:
-                return err
+        if place == "ask":
+            return "personal calls can't ask after the call: pick a place, or this Mac only"
+        if place in ("local", "default"):
+            if "personalCalls" in data:
+                del data["personalCalls"]
+            return None
+        data["personalCalls"] = place
+    return change
+
+
+def set_place(t, place):
+    if t == "personal":
+        return set_personal(place)
+
+    def change(data):
+        types, err = _need_type(data, t)
+        if err:
+            return err
         rules, err = _rules(data, types)
         if err:
             return err
-        if t == "personal" and place == "ask":
-            return "personal calls can't ask after the call: pick a place, or this Mac only"
-        if place == "default" or (t == "personal" and place == "local"):
+        if place == "default":
             if t not in rules:
                 return None
             del rules[t]

@@ -398,18 +398,26 @@ def routing(c, d, hold=True):
     rules, default_value = sharing_rules(c)
     default = rule("sharingDefault", default_value)
     chosen = {t: rule(f"sharing.{t}", rules[t]) if t in rules else default for t in types}
-    # Personal calls stay on this Mac unless the owner's own `sharing.personal` says otherwise: never
-    # sharingDefault, and never "ask" (a personal call isn't put to a Team/Private question).
-    personal = rule("sharing.personal", rules["personal"]) if isinstance(rules, dict) and "personal" in rules else ("local", [])
-    if personal[0] == "ask":
-        personal = ("private", personal[1])
+    # Personal calls stay on this Mac unless the owner's own `personalCalls` says otherwise (Settings →
+    # Call types → Personal; a key of its own, so nothing written before it existed, such as an old
+    # `sharing.personal`, opens it): never sharingDefault, and never "ask" (a personal call isn't put
+    # to a Team/Private question). Anything it doesn't name keeps them on this Mac.
+    personal = ("local", [])
+    if c.get("personalCalls") is not None:
+        personal = split(c.get("personalCalls")) or ("local", [])
+        if personal == ("local", []) and not (isinstance(c.get("personalCalls"), str) and c["personalCalls"].strip().lower() == "local"):
+            warn("personalCalls names no known place: personal calls stay on this Mac until it is fixed")
+        if personal[0] == "ask":
+            personal = ("private", personal[1])
     override = type_override(c, d)
     if override:
         # The owner said what this call is: whatever type the session picks, it goes where that
         # type goes (and the guard's scope holds only that place).
         pick = personal if override == "personal" else chosen[override]
         chosen = dict.fromkeys(types, pick)
-        default = personal = pick
+        default = pick
+        if override == "personal":
+            personal = pick
     chosen["personal"] = personal
     held = not shared_url and not shared_ds and not private_url and not private_ds and not named \
         and not any(n == "local" or link(n) or ds for n, ds in [default, *(v for k, v in chosen.items() if k != "personal")])
@@ -440,8 +448,10 @@ def routing(c, d, hold=True):
     # For a type the settings don't name (deliver.py: the model's own word), as sharingDefault says.
     place_default = settle(default[0]) if default[0] else "local"
     if decided in ("shared", "private"):
-        # The owner's answer for this one call. A personal call the settings keep on this Mac stays here.
-        place = {t: settle(decided) if t != "personal" or place[t] != "local" else place[t] for t in place}
+        # The owner's answer for this one call. For a personal call it only narrows: one the settings
+        # keep on this Mac stays here, and "File to team" never widens it.
+        place = {t: settle(decided) if t != "personal" or (place[t] != "local" and decided == "private") else place[t]
+                 for t in place}
         place_default = settle(decided)
     other = {}   # label → database for each other database in use
     for t, p in place.items():
@@ -671,7 +681,8 @@ def build(tpl, d, role=None):
         personal_md = (f"   - `personal`: «family, friends, dating, doctors, anything non-work» → **{place['personal']}**"
                        + (f" (+ {', '.join(dest['personal'])})" if dest.get("personal") else "")
                        + f". {owner} chose where personal calls go: file it like the other types, by its arrow, with `personal` as its "
-                       "type (in call.json and result.json). Keep a personal page to the summary, participants and notes; no coaching.")
+                       "type (in call.json and result.json). Keep a personal page to the summary, participants and notes: no coaching, and "
+                       "nothing from `earlier.md`.")
     where = ["   Where the call goes is the word after its type's arrow. If two types fit and they go to different places, classify the call as the type that goes to the more private place "
              "(local, then private, then ask, then a named database, then shared): the recorder checks the place against the type you report."]
     if "shared" in used:

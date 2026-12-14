@@ -257,7 +257,7 @@ def test_personal_goes_where_the_owner_sends_it(tmp_path, call, write_config):
     import deliver
     json.dump({"filed": False, "local": True, "call_type": "personal", "title": "Mum", "one_line": "x"},
               open(os.path.join(call, "result.json"), "w"))
-    c = write_config(conf(tmp_path, sharingDefault="vault", sharing={"personal": "vault"}))
+    c = write_config(conf(tmp_path, sharingDefault="vault", personalCalls="vault"))
     assert deliver.due(c, call)[1].keys() == {"vault"}
     assert deliver.deliver(c, call) and os.path.isdir(tmp_path / "Vault" / "Calls")
 

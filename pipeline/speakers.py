@@ -864,7 +864,7 @@ def _learn_call(d):
         if p:
             p["seen"] = now
     # A personal call teaches the owner's own print only: no prints of family or friends.
-    if call_type != "personal":
+    if str(call_type or "").strip().casefold() != "personal":
         _learn_named(store, info, named, call, day, owner, now)
     _save_learned(store)
 

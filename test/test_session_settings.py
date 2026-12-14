@@ -168,10 +168,10 @@ def test_other_results_as_before(tmp_path):
 
 def test_personal_must_be_filed_where_the_owner_sends_it(tmp_path):
     import session_settings as ss
-    c = {"notionCallsURL": TEAM, "privateNotionURL": "https://www.notion.so/me/P-" + "3c" * 16, "sharing": {"personal": "private"}}
+    c = {"notionCallsURL": TEAM, "privateNotionURL": "https://www.notion.so/me/P-" + "3c" * 16, "personalCalls": "private"}
     assert ss.result_problem(c, _result(tmp_path, {"filed": False, "call_type": "personal"})) is not None
     assert ss.result_problem(c, _result(tmp_path, {"filed": False, "local": True, "call_type": "personal"})) is not None
-    c["sharing"] = {"personal": "local"}
+    c["personalCalls"] = "local"
     assert ss.result_problem(c, _result(tmp_path, {"filed": False, "call_type": "personal"})) is None
 
 

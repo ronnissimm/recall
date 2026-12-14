@@ -399,7 +399,9 @@ def payload(c, d, include, event="call.filed", pictures=False):
     }
     if "summary" in include:
         out["summary_md"] = known_participants(_text(d, "summary.md"))
-    if "feedback" in include:
+    if "feedback" in include and str(r.get("call_type") or "").strip().casefold() != "personal":
+        # Personal calls get no coaching: none travels with one (an analysis that took it for a
+        # work call, or a call changed to personal afterwards, can leave these files behind).
         out["feedback_md"] = _text(d, "feedback.md")
         mo = _json(d, "moments.json")
         out["moments"] = [x for x in mo if isinstance(x, dict)][:200] if isinstance(mo, list) else []

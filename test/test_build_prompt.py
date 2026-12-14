@@ -432,7 +432,7 @@ def test_round8_analysis_works_only_from_what_the_recorder_wrote(call, write_con
     assert "add each participant's background from step 2" in filing
 
 
-# ---------------------------------------------------------------- personal calls (sharing.personal)
+# ---------------------------------------------------------------- personal calls (personalCalls)
 
 def test_personal_stays_on_this_mac_unless_the_owner_says_otherwise(call, write_config):
     import build_prompt
@@ -444,17 +444,17 @@ def test_personal_stays_on_this_mac_unless_the_owner_says_otherwise(call, write_
     out = build_prompt.build(tpl(), call)
     assert "Never put a `personal` call in Notion" in out and '"empty" | "personal"' in out
     # The owner's own rule: personal calls go to the private database, like a type.
-    c = write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "privateNotionURL": PRIV, "sharing": {"personal": "private"}})
+    c = write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "privateNotionURL": PRIV, "personalCalls": "private"})
     r = build_prompt.routing(c, call)
     assert r["place"]["personal"] == "private" and "private" in r["used"] and not build_prompt.personal_kept(r)
     out = build_prompt.build(tpl(), call)
     assert "Never put a `personal` call in Notion" not in out and "→ **private**. Alex chose where personal calls go" in out
     assert '"call_type": "empty", "one_line"' in out
     # "ask" isn't a place for personal calls: the more private one.
-    r = build_prompt.routing(write_config({**c, "sharing": {"personal": "ask"}}), call)
+    r = build_prompt.routing(write_config({**c, "personalCalls": "ask"}), call)
     assert r["place"]["personal"] == "private"
     # A place that isn't set up falls back to the more private one, as for any type.
-    r = build_prompt.routing(write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "sharing": {"personal": "private"}}), call)
+    r = build_prompt.routing(write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "personalCalls": "private"}), call)
     assert r["place"]["personal"] == "local" and build_prompt.personal_kept(r)
 
 
@@ -464,7 +464,7 @@ def test_personal_override_and_team_answer(call, write_config):
     open(os.path.join(call, ".call-type"), "w").write("personal\n")
     r = build_prompt.routing(c, call)
     assert set(r["place"].values()) == {"local"} and r["used"] == {"local"}
-    c = write_config({**c, "sharing": {"personal": "private"}})
+    c = write_config({**c, "personalCalls": "private"})
     r = build_prompt.routing(c, call)
     assert set(r["place"].values()) == {"private"}
     os.remove(os.path.join(call, ".call-type"))
@@ -473,6 +473,38 @@ def test_personal_override_and_team_answer(call, write_config):
     c = write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "privateNotionURL": PRIV})
     r = build_prompt.routing(c, call)
     assert r["place"]["personal"] == "local" and r["place"]["sales"] == "shared"
-    # ...but moves one the owner already sends to Notion, like any type.
-    r = build_prompt.routing(write_config({**c, "sharing": {"personal": "private"}}), call)
-    assert r["place"]["personal"] == "shared"
+    # ...nor one the owner sends to the private database (it only ever narrows).
+    r = build_prompt.routing(write_config({**c, "personalCalls": "private"}), call)
+    assert r["place"]["personal"] == "private"
+
+
+def test_personal_never_widened_by_accident(call, write_config):
+    import build_prompt
+    base = {"ownerName": "Alex", "notionCallsURL": TEAM, "privateNotionURL": PRIV}
+    # An old sharing.personal (inert before personalCalls existed) still opens nothing.
+    r = build_prompt.routing(write_config({**base, "sharing": {"personal": "shared"}}), call)
+    assert r["place"]["personal"] == "local" and build_prompt.personal_kept(r)
+    # A personalCalls that names nothing known keeps them here: never the private fallback types get.
+    for bad in ("privat", "", None, 5, {}, "never"):
+        r = build_prompt.routing(write_config({**base, "personalCalls": bad}), call)
+        assert r["place"]["personal"] == "local" and build_prompt.personal_kept(r), bad
+    # Another type set by the owner doesn't open its database to a "personal" answer.
+    open(os.path.join(call, ".call-type"), "w").write("sales\n")
+    r = build_prompt.routing(write_config(base), call)
+    assert r["place"]["sales"] == "shared" and r["place"]["personal"] == "local"
+    os.remove(os.path.join(call, ".call-type"))
+    # "File to team" for this one call never moves a personal call from private to the team.
+    open(os.path.join(call, ".share-decision"), "w").write("shared")
+    r = build_prompt.routing(write_config({**base, "personalCalls": "private"}), call)
+    assert r["place"]["personal"] == "private"
+
+
+def test_personal_place_leaves_work_calls_earlier_context_alone(call, write_config):
+    import build_prompt
+    import history
+    base = {"ownerName": "Alex", "notionCallsURL": TEAM, "sharing": {"sales": "shared"}, "sharingDefault": "shared",
+            "notionDatabases": {"family": OTHER}}
+    earlier = {"dir": call, "result": {"filed": True, "call_type": "sales",
+                                      "destination_ids": sorted(build_prompt.notion_ids.ids(TEAM))}}
+    assert history.may_use(write_config(base), call)(earlier)
+    assert history.may_use(write_config({**base, "personalCalls": "family"}), call)(earlier)

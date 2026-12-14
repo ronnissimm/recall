@@ -89,7 +89,7 @@ def test_personal_takes_it_out_of_notion(rf, conf, tmp_path):
 
 
 def test_personal_follows_the_owners_personal_place(rf, write_config, tmp_path):
-    conf = write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "privateNotionURL": PRIV, "sharing": {"personal": "private"}})
+    conf = write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "privateNotionURL": PRIV, "personalCalls": "private"})
     d = call(tmp_path, filed())
     p = rf.plan(conf, d, "personal")
     assert p["action"] == "move" and p["to"]["place"] == "private"

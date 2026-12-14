@@ -83,15 +83,17 @@ def may_use(c, d):
     notes can go? The places come from the routing (build_prompt.routing), as filing uses them."""
     route = build_prompt.routing(c, d, hold=False)
     # "database" is a raw-link default, already in `used` as "database N".
-    places = {"shared" if p == "ask" else p for p in route["used"] | {route["place_default"]}} - {"private", "local", "database"}
+    # Personal calls get no earlier calls (prompt.md), so where they go never narrows a work call's.
+    work = {t: p for t, p in route["place"].items() if t != "personal"}
+    places = {"shared" if p == "ask" else p for p in set(work.values()) | {route["place_default"]}} - {"private", "local", "database"}
     if (route["shared_url"] or route["shared_ds"]) and route["decided"] != "private":
         places.add("shared")   # an unsure call's "File to team", or "Share with team" later, can send it there
-    dests = {n for ds in list(route["dest"].values()) + [route["dest_default"]] for n in (ds or [])}
+    dests = {n for t, ds in [*route["dest"].items(), ("", route["dest_default"])] if t != "personal" for n in (ds or [])}
     now = deliver.configured(c)
 
     def ok(x):
         r = x.get("result") or {}
-        if r.get("call_type") == "personal":
+        if str(r.get("call_type") or "").strip().casefold() == "personal":
             return False
         if places:
             # One wider place this call can go to, and the earlier call was filed there. Two (the team

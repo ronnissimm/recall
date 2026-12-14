@@ -132,13 +132,13 @@ def test_personal_row_and_its_place(ct, conf):
     assert "personal" not in rows(s)
     assert "personal" not in ct.summary(conf.read())["line"]
     assert ct.cfg.edit(ct.set_place("personal", "shared"), path) == "saved"
-    assert conf.read()["sharing"]["personal"] == "shared"
+    assert conf.read()["personalCalls"] == "shared" and "personal" not in conf.read().get("sharing", {})
     s = ct.show(conf.read())
     assert s["personal"]["choice"] == "shared" and s["personal"]["effective"]["place"] == "shared"
     assert ct.summary(conf.read())["line"].endswith("; personal calls to your team database.")
     # This Mac only is the built-in rule: the entry goes.
     assert ct.cfg.edit(ct.set_place("personal", "local"), path) == "saved"
-    assert "personal" not in conf.read()["sharing"]
+    assert "personalCalls" not in conf.read()
     # Personal stays out of what only real types have.
     assert ct.cfg.edit(ct.describe("personal", "x"), path).startswith("not saved")
     assert ct.cfg.edit(ct.remove("personal"), path).startswith("not saved")
