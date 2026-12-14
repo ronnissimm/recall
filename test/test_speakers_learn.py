@@ -244,12 +244,17 @@ def test_personal_and_test_calls_teach_no_one_else(sp):
     assert learned(sp) == set()
 
 
-def test_learned_voices_are_capped(sp, monkeypatch):
-    monkeypatch.setattr(sp, "MAX_LEARNED", 1)
-    for i, n in enumerate(["Dana Cohen", "Eli Levi"]):
+def test_learned_voices_are_capped_the_one_not_heard_longest_makes_room(sp, monkeypatch):
+    monkeypatch.setattr(sp, "MAX_LEARNED", 2)
+    for i, n in enumerate(["Dana Cohen", "Eli Levi", "Noa Bar"]):
         for c in ("a", "b"):
             sp.learn_call(call(sp, f"{n}{c}", {"Speaker 1": (noisy(vec(10 + i), ord(c)), 60)}, {"Speaker 1": n}))
-    assert learned(sp) == {"Dana Cohen"}
+        if n == "Eli Levi":   # Dana heard again after Eli was learned: Eli is now the one not heard for longest
+            store = json.loads(open(sp.LEARNED).read())
+            for v in store["people"].values():
+                v["seen"] -= 1000 if v["name"] == "Eli Levi" else 0
+            open(sp.LEARNED, "w").write(json.dumps(store))
+    assert learned(sp) == {"Dana Cohen", "Noa Bar"}
 
 
 def test_teammates_signed_print_wins_over_a_learned_one(sp):

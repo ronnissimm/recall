@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 
+/// A row of the window's sidebar: Home, or one part of Settings.
+enum SidebarItem: Hashable {
+    case home
+    case settings(SettingsSection)
+}
+
 struct MainView: View {
     @ObservedObject var model: MainModel
 
@@ -10,18 +16,34 @@ struct MainView: View {
                 FirstRunView(model: model)
             } else {
                 NavigationSplitView {
-                    List(selection: $model.page) {
-                        Label("Home", systemImage: "house").tag(MainModel.Page.home)
-                        Label {
-                            Text("Settings")
-                        } icon: {
-                            Image(systemName: model.hasFailures ? "exclamationmark.triangle.fill" : "gearshape")
-                                .foregroundStyle(model.hasFailures ? Color.orange : Color.accentColor)
+                    // Home, then the four parts of Settings, each its own row (not tabs on the page).
+                    List(selection: Binding<SidebarItem?>(
+                        get: { model.page == .home ? .home : .settings(model.settingsSection) },
+                        set: { item in
+                            switch item {
+                            case .home: model.page = .home
+                            case .settings(let s): model.settingsSection = s; model.page = .settings
+                            case nil: break
+                            }
+                        })) {
+                        Label("Home", systemImage: "house").tag(SidebarItem.home)
+                        Section {
+                            ForEach(SettingsSection.allCases) { s in
+                                Label(s.title, systemImage: s.icon)
+                                    .badge(s == .ai ? model.unseenNotes.count : 0)
+                                    .tag(SidebarItem.settings(s))
+                            }
+                        } header: {
+                            HStack(spacing: 4) {
+                                Text("Settings")
+                                if model.hasFailures {
+                                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                        .help("Something needs fixing: it's at the top of every part of Settings")
+                                }
+                            }
                         }
-                        .badge(model.unseenNotes.count)
-                        .tag(MainModel.Page.settings)
                     }
-                    .navigationSplitViewColumnWidth(min: 140, ideal: 160, max: 200)
+                    .navigationSplitViewColumnWidth(min: 160, ideal: 180, max: 220)
                     .toolbar(removing: .sidebarToggle)
                 } detail: {
                     ScrollView {

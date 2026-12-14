@@ -77,7 +77,11 @@ final class MainModel: ObservableObject {
     @Published var saving = false
     @Published var typeNote = ""
     @Published var autoApps: [String] = []
-    @Published var callApps = ""
+    /// What gets recorded, one row per call app and browser meetings, with its mode: "record", "ask"
+    /// or "off" (`appModes`, Settings → Recording).
+    struct RecordApp: Hashable { let name: String; let mode: String }
+    @Published var recordApps: [RecordApp] = []
+    private var recordAppsSetAt = Date.distantPast
     @Published var version = ""
     @Published var canUpdate = false
     /// Read from the settings file, not the app's copy: a setup in Terminal changes the file.
@@ -211,10 +215,13 @@ final class MainModel: ObservableObject {
         if k.mapValues({ $0?.label }) != keys.mapValues({ $0?.label }) { keys = k }
         let auto = Array(Set(c.callApps.values)).sorted()
         if auto != autoApps { autoApps = auto }
-        let apps = "Recorded by itself: " + (auto + ["browser meetings (Meet, Zoom, Teams…)"]).joined(separator: ", ")
-            + ". Asks first: " + Array(Set(c.askApps.values)).sorted().joined(separator: ", ")
-            + ". Never: " + Array(Set(c.ignoredApps.values)).sorted().joined(separator: ", ") + "."
-        if apps != callApps { callApps = apps }
+        var modes: [String: String] = [:]
+        for n in c.ignoredApps.values { modes[n] = "off" }
+        for n in c.askApps.values { modes[n] = "ask" }
+        for n in c.callApps.values { modes[n] = "record" }   // (one name in two lists: recording wins, as detection does)
+        let apps = modes.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.map { RecordApp(name: $0, mode: modes[$0]!) }
+            + [RecordApp(name: Config.browserMeetingsName, mode: c.browserMode)]
+        if Date().timeIntervalSince(recordAppsSetAt) > 6, apps != recordApps { recordApps = apps }
         if Date().timeIntervalSince(joinPopupSetAt) > 6, c.joinPopup != joinPopup { joinPopup = c.joinPopup }
         if Date().timeIntervalSince(joinPopupSetAt) > 6, c.joinPopupSeconds != joinPopupSeconds { joinPopupSeconds = c.joinPopupSeconds }
         if Date().timeIntervalSince(linksSetAt) > 6, c.calendarLinks != calendarLinks { calendarLinks = c.calendarLinks }
@@ -423,8 +430,9 @@ final class MainModel: ObservableObject {
             let banners = ok && st.alertStyle == .banner
             DispatchQueue.main.async {
                 if banners {
-                    self.put("notifications", "Notifications", nil,
-                             "shown as banners, which go away after a few seconds: choose Alerts to keep them until you close them", "alerts")
+                    // Allowed, so green: Alerts is only a tip (banners are easy to miss).
+                    self.put("notifications", "Notifications", true,
+                             "allowed, as banners that go away after a few seconds: choose Alerts to keep them until you close them", "alerts")
                 } else {
                     self.put("notifications", "Notifications", ok ? true : nil,
                              ok ? "allowed" : "off: you won't see when a call is filed or asks where to go", ok ? "" : "notifications")
@@ -749,6 +757,18 @@ final class MainModel: ObservableObject {
 
     /// The REC badge: its switch in Settings. The app is told to read the file
     /// now, so the badge shows or hides at once mid-call rather than at its next check of the file.
+    /// One app's line in What gets recorded: record, ask first or off (`appModes`, by its name).
+    func setAppMode(_ name: String, _ mode: String) {
+        guard Config.appModeValues.contains(mode) else { return }
+        var modes = (Config.peekKeys()?["appModes"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
+        modes[name] = mode
+        guard Config.set("appModes", modes) else { switchNote["app-modes"] = Self.couldNotSave; return }
+        switchNote["app-modes"] = nil
+        recordAppsSetAt = Date()
+        recordApps = recordApps.map { $0.name == name ? RecordApp(name: name, mode: mode) : $0 }
+        actions.settingsChanged()
+    }
+
     func setRecordingBadge(_ on: Bool) {
         guard Config.set("recordingBadge", on) else { switchNote["recording-badge"] = Self.couldNotSave; return }
         switchNote["recording-badge"] = nil

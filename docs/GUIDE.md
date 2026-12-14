@@ -214,6 +214,7 @@ The Mac checks the repo every 3 hours and installs a new version only while no c
 | `privateNotionURL` | Your private Notion database. |
 | `callLanguage` | `auto`, or a code such as `he` or `en` to force one language. |
 | `outputLanguage` | `English`, `Hebrew`, … or `match` to write each call's notes in its own language. |
+| `appModes` | What **Settings → Recording → What gets recorded** set for each app: `"record"`, `"ask"` or `"off"`, by the app's name (and `"Browser meetings"`). Every call app records by default, WhatsApp asks first and FaceTime is off. |
 | `callApps`, `askApps`, `ignoredApps`, `browserMeetingTitles`, `browserMeetingURLs` | What counts as a call: recorded by itself, recorded after asking (WhatsApp by default), or never (FaceTime by default). |
 | `recordAskedCallsFromStart` | Off by default. On: a call that asks first is held in memory (never on disk, at most the last 5 minutes) from the moment it is noticed, and Record adds it to the front; Skip or no answer throws it away. The other person isn't told; some places require everyone's consent. |
 | `callWindowTitles` | For apps whose call has a window of its own: pieces of that window's title (bundle id → list). Only that window is filmed. WhatsApp and Zoom by default. |

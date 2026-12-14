@@ -32,7 +32,7 @@ struct CheckRow: View {
                 Text("\(Text(check.title).bold())  \(Text(check.detail).foregroundStyle(.secondary))")
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
-                if check.suggest.isEmpty, check.ok != true, let f = model.fixAction(check.fix, check: check.id) {
+                if check.suggest.isEmpty, check.ok != true || check.fix == "alerts", let f = model.fixAction(check.fix, check: check.id) {
                     Button(f.title) { f.run() }.controlSize(.small)
                 }
             }
@@ -518,6 +518,15 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .ai: return "AI and updates"
         }
     }
+    /// Its icon in the sidebar.
+    var icon: String {
+        switch self {
+        case .before: return "calendar"
+        case .after: return "tray.and.arrow.down"
+        case .recording: return "record.circle"
+        case .ai: return "sparkles"
+        }
+    }
 
     /// Where pipeline/integrations.py's rows go, by id. One it doesn't know (a later version's) goes
     /// by its group: "Where calls go" after a call, anything else before.
@@ -539,11 +548,8 @@ struct SettingsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Settings").font(.title2.bold())
-            Picker("", selection: $model.settingsSection) {
-                ForEach(SettingsSection.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented).labelsHidden()
+            // The part is picked in the sidebar (MainView).
+            Text(model.settingsSection.title).font(.title2.bold())
             // What needs fixing comes first, on every part; when nothing does, the check is under AI and updates.
             if model.hasFailures { ChecksCard(model: model) }
             switch model.settingsSection {
@@ -606,6 +612,32 @@ struct AfterCallSettings: View {
     }
 }
 
+/// What gets recorded: one line per call app (and browser meetings) with Record / Ask first / Off.
+/// Ask first is the popup "Record this call?" with Record / Skip.
+struct RecordAppsRows: View {
+    @ObservedObject var model: MainModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("What gets recorded").font(.headline)
+            Note(model.switchNote["app-modes"]
+                 ?? "Record starts by itself when the call starts. Ask first shows a card with Record and Skip. Off never records that app.")
+            ForEach(model.recordApps, id: \.name) { a in
+                HStack {
+                    Text(a.name == Config.browserMeetingsName ? "Browser meetings (Meet, Zoom, Teams…)" : a.name)
+                    Spacer(minLength: 8)
+                    Picker("", selection: Binding(get: { a.mode }, set: { model.setAppMode(a.name, $0) })) {
+                        Text("Record").tag("record")
+                        Text("Ask first").tag("ask")
+                        Text("Off").tag("off")
+                    }
+                    .labelsHidden().fixedSize()
+                }
+                .font(.callout)
+            }
+        }
+    }
+}
+
 /// While a call is recorded: what is recorded and where, the REC badge, key screenshots, the live
 /// keys, and the words transcription should spell right.
 struct RecordingSettings: View {
@@ -613,7 +645,7 @@ struct RecordingSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Card {
-                SettingRow(title: "What gets recorded", detail: model.callApps) { EmptyView() }
+                RecordAppsRows(model: model)
                 Divider()
                 SettingRow(title: "Recordings folder", detail: (model.folder.path as NSString).abbreviatingWithTildeInPath) {
                     Button("Open") { model.actions.openFolder() }

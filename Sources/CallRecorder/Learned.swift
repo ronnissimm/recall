@@ -87,6 +87,7 @@ struct Learned: Equatable {
 struct LearnedCard: View {
     @ObservedObject var model: MainModel
     @State private var showVoices = false
+    @State private var voiceSearch = ""
     @State private var confirm: (args: [String], title: String, done: String)?
 
     private func row(_ title: String, _ detail: String, forget: (args: [String], title: String, done: String)?) -> some View {
@@ -115,14 +116,24 @@ struct LearnedCard: View {
                 row("Voices", l.voicesLine,
                     forget: l.ownerVoice == "auto" || (l.ownerVoice.isEmpty && l.ownerHeard > 0)
                         ? (["forget-owner-voice"], "Forget your voice?", Learned.ownerForgotten(wasShared: l.ownerShared)) : nil)
-                if !l.voices.isEmpty {
+                // Only voices it really knows are listed: those heard on one call (a candidate each,
+                // dropped after 6 months unless heard on another day) are only counted, so the list
+                // stays the people you talk to again, not everyone you ever met. A search past 8.
+                let known = l.voices.filter { $0.from != "heard" }
+                let heard = l.voices.count - known.count
+                let q = voiceSearch.trimmingCharacters(in: .whitespaces)
+                let shown = q.isEmpty ? known : known.filter { $0.name.localizedCaseInsensitiveContains(q) }
+                if !known.isEmpty {
                     DisclosureGroup(isExpanded: $showVoices) {
                         VStack(alignment: .leading, spacing: 4) {
-                            ForEach(l.voices) { v in
+                            if known.count > 8 {
+                                TextField("Search names", text: $voiceSearch).textFieldStyle(.roundedBorder).font(.callout)
+                            }
+                            ForEach(shown) { v in
                                 HStack {
                                     // A name from a transcript or a teammate's page: shown as written.
                                     Text(verbatim: String(v.name.prefix(80))).font(.callout).lineLimit(1)
-                                    Text(v.from == "teammate" ? "teammate" : v.from == "heard" ? "heard on one call" : "from your calls").font(.caption).foregroundStyle(.secondary)
+                                    Text(v.from == "teammate" ? "teammate" : "from your calls").font(.caption).foregroundStyle(.secondary)
                                     Spacer()
                                     Button("Forget") {
                                         confirm = (["forget-voice", v.name], "Forget \(String(v.name.prefix(80)))'s voice?",
@@ -135,8 +146,12 @@ struct LearnedCard: View {
                             }
                         }
                         .padding(.top, 4)
-                    } label: { Text("Names it keeps a voice for (\(l.voices.count))").font(.callout) }
+                    } label: { Text("People it knows by voice (\(known.count))").font(.callout) }
                     .padding(.leading, 4)
+                }
+                if heard > 0 {
+                    Note("\(heard) more heard on one call only: not listed, and forgotten after 6 months unless they're on another call. It knows up to 20 people by voice: the ones heard most recently.")
+                        .padding(.leading, 4)
                 }
                 Divider()
                 let hints = l.hintPeople + l.hintCompanies

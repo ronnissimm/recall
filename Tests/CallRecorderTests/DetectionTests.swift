@@ -34,6 +34,40 @@ import Foundation
         #expect(c.first?.ask == true)
     }
 
+    /// Settings → Recording → What gets recorded (appModes), by the app's name.
+    func modes(_ m: [String: String]) -> Config { var c = Config(); c.appModes = m; return c.withAppModes() }
+
+    @Test func appModesMoveAppsBetweenLists() {
+        let c = modes(["Zoom": "off", "FaceTime": "record", "WhatsApp": "off", "Webex": "ask", "Nope": "record", "Discord": "bogus"])
+        #expect(c.ignoredApps["us.zoom"] == "Zoom" && c.callApps["us.zoom"] == nil)
+        #expect(c.callApps["com.apple.FaceTime"] == "FaceTime" && c.ignoredApps["com.apple.FaceTime"] == nil)
+        #expect(c.askApps.isEmpty && c.ignoredApps["net.whatsapp.WhatsApp"] == "WhatsApp")
+        #expect(c.askApps["com.cisco.webex"] == "Webex" && c.askApps["Cisco-Systems.Spark"] == "Webex")
+        #expect(c.callApps["com.hnc.Discord"] == "Discord")   // an unknown mode changes nothing
+        #expect(Config().withAppModes().callApps == Config().callApps)   // nothing named: as built in
+    }
+
+    @Test func zoomSwitchedOffOrToAskFirst() {
+        #expect(CallDetector.calls(config: modes(["Zoom": "off"]), in: world([(zoom, true, true)])).isEmpty)
+        let c = CallDetector.calls(config: modes(["Zoom": "ask"]), in: world([(zoom, true, true)]))
+        #expect(c.count == 1 && c.first?.ask == true)
+    }
+
+    @Test func whatsappOnRecordStillIgnoresVoiceNotes() {
+        let rec = modes(["WhatsApp": "record"])
+        #expect(CallDetector.calls(config: rec, in: world([(whatsapp, true, false)])).isEmpty)
+        let c = CallDetector.calls(config: rec, in: world([(whatsapp, true, true)]))
+        #expect(c.count == 1 && c.first?.ask == false)
+        #expect(CallDetector.calls(config: modes(["WhatsApp": "off"]), in: world([(whatsapp, true, true)])).isEmpty)
+    }
+
+    @Test func browserMeetingsOffOrAskFirst() {
+        let w = world([(chrome, true, true)], titles: [(chrome, "Meet - abc-defg-hij")])
+        #expect(CallDetector.calls(config: config, in: w).first?.ask == false)
+        #expect(CallDetector.calls(config: modes([Config.browserMeetingsName: "off"]), in: w).isEmpty)
+        #expect(CallDetector.calls(config: modes([Config.browserMeetingsName: "ask"]), in: w).first?.ask == true)
+    }
+
     @Test func whatsappVoiceNoteIsNotACall() {
         #expect(CallDetector.calls(config: config, in: world([(whatsapp, true, false)])).isEmpty)
         #expect(CallDetector.calls(config: config, in: world([(whatsapp, false, true)])).isEmpty)

@@ -204,14 +204,18 @@ enum CallDetector {
         for p in procs where p.input {
             if match(p.bundleID, in: config.askApps) != nil { continue }   // mic only: a voice note
             if config.ignoredApps.keys.contains(where: { p.bundleID.hasPrefix($0) }) { continue }
+            // An app that asks by default (WhatsApp) also holds the mic for a voice note: switched to
+            // Record, it is a call only while it plays sound too, as askAppInCall has it.
+            if let k = Config.builtInAskApps.first(where: { p.bundleID.hasPrefix($0) }),
+               !procs.contains(where: { $0.output && $0.bundleID.hasPrefix(k) }) { continue }
             if let (key, name) = match(p.bundleID, in: config.callApps), !out.contains(where: { $0.key == key }) {
                 let owner = appPID(forBundlePrefix: key, holder: p.pid)
                 let t = titles.first { $0.pid == owner }?.title ?? ""
                 out.append(DetectedCall(key: key, service: name, title: t, ownerPID: owner, isBrowser: false))
             }
         }
-        // 3. Browsers holding the mic with a meeting-looking window or tab.
-        for p in procs where p.input {
+        // 3. Browsers holding the mic with a meeting-looking window or tab (unless switched off).
+        for p in procs where p.input && config.browserMode != "off" {
             guard let (key, _) = match(p.bundleID, in: config.browsers), !out.contains(where: { $0.key == key }) else { continue }
             let owner = appPID(forBundlePrefix: key == "com.apple.WebKit" ? "com.apple.Safari" : key, holder: p.pid)
             // No browser app behind it (e.g. a WebKit view in some other app): not a browser call,
@@ -248,7 +252,7 @@ enum CallDetector {
                 }
             }
             guard let found else { continue }
-            let ask = askTabOpen(titles: ownerTitles, tabs: tabs, config: config)
+            let ask = config.browserMode == "ask" || askTabOpen(titles: ownerTitles, tabs: tabs, config: config)
             out.append(DetectedCall(key: key, service: found.service, title: found.title, ownerPID: owner, isBrowser: true,
                                     ask: ask, staleTab: stale, tabGuessed: guessed))
         }

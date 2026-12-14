@@ -458,6 +458,10 @@ def check(c):
         if v is not None and not (isinstance(v, dict) and all(
                 isinstance(a, str) and (isinstance(b, str) or (b is None and k == "callApps")) for a, b in v.items())):
             out.append(f"{k} must be an object of text → text")
+    am = c.get("appModes")
+    if am is not None and not (isinstance(am, dict) and all(
+            isinstance(k, str) and v in ("record", "ask", "off") for k, v in am.items())):
+        out.append('appModes must be an object of app name → "record", "ask" or "off"')
     mt = c.get("extraMeetingTitles")
     if mt is not None and not (isinstance(mt, dict) and all(
             isinstance(k, str) and k.strip() and isinstance(v, str) for k, v in mt.items())):

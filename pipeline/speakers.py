@@ -735,7 +735,8 @@ def _adapt(owner, lines, mine, others):
 # about, a voice ≥ SAME to anyone with a print (the owner included) or to the owner's candidate
 # voice (stricter than OWNER_LIKE, which is for signed prints with a teammate's key behind them),
 # and "Other side" (it can be several people). Learned prints stay on this Mac (never shared), are
-# dated, at most MAX_LEARNED, and forgotten a year after a call last matched them.
+# dated, at most MAX_LEARNED (when full, the one not heard for longest makes room), and forgotten
+# a year after a call last matched them.
 LEARNED = os.environ.get("CALLREC_LEARNED_VOICES") or os.path.join(cfg.SUPPORT, "learned-voices.json")   # env: tests
 LEARN_MIN_S = 20.0       # a named voice needs this much speech in a call to be a candidate
 OWNER_MIN_S = 60.0       # the mic's main voice needs this much to be a candidate for the owner's print
@@ -918,9 +919,13 @@ def _learn_named(store, info, named, call, day, owner, now):
                  if x.get("day") and x.get("day") != day and _unit(x.get("print")) is not None]
         agree = sorted(((float(_unit(x["print"]) @ v), x) for x in cands), key=lambda t: -t[0])
         if agree and agree[0][0] >= AGREE:
-            if len(store["people"]) >= MAX_LEARNED:
-                print(f"voices: {name} not learned: this Mac already keeps {MAX_LEARNED} learned voices")
-                continue
+            # Full: the voice not heard for longest makes room, so the list follows who the owner
+            # talks to now (a new weekly contact isn't refused for someone last heard months ago).
+            while len(store["people"]) >= MAX_LEARNED:
+                old = min(store["people"], key=lambda k: (store["people"][k] or {}).get("seen", 0) if isinstance(store["people"][k], dict) else 0)
+                print(f"voices: forgot {(store['people'][old] or {}).get('name', old) if isinstance(store['people'][old], dict) else old}'s voice "
+                      f"(not heard for longest) to make room: this Mac keeps {MAX_LEARNED} learned voices")
+                store["people"].pop(old)
             x = agree[0][1]
             p = _mean(_unit(x["print"]), float(x.get("seconds") or 1), v, secs)
             store["people"][key] = {"name": name, "prints": [_rounded(p)], "made": time.strftime("%Y-%m-%d"),
