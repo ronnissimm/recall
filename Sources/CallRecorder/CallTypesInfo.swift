@@ -43,7 +43,12 @@ struct CallTypesInfo: Codable, Equatable {
     var types: [Row]
     /// Calls of every other type (sharingDefault); its name is "".
     var other: Row
+    /// Personal calls: on this Mac only unless the owner picks a place (sharing.personal). Absent
+    /// from an older pipeline's answer.
+    var personal: Row?
     var options: [Option]
+    /// What the personal row offers: the places, without "Ask after the call".
+    var personalOptions: [Option]?
     var defaultLabel: String
 
     static func parse(_ data: Data) -> CallTypesInfo? { try? JSONDecoder().decode(CallTypesInfo.self, from: data) }
@@ -52,7 +57,7 @@ struct CallTypesInfo: Codable, Equatable {
     /// up, and the row's own value when it is none of those (a place not set up, a Notion link).
     func picks(for row: Row, withDefault: Bool) -> [Option] {
         var out: [Option] = withDefault ? [Option(value: "default", label: defaultLabel)] : []
-        out += options
+        out += row.name == "personal" ? (personalOptions ?? options.filter { $0.value != "ask" }) : options
         if !out.contains(where: { $0.value == row.choice }) { out.append(Option(value: row.choice, label: row.choiceLabel)) }
         return out
     }

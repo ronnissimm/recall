@@ -30,7 +30,8 @@ What happens to the call's notes:
     scope written here: only this call's page (it must sit in one of the owner's call databases
     and carry this call's ID line), and only into the database the type now goes to. A type that
     goes to the database the page is already in moves nothing: only the Type property is set.
-  - In Notion, and the type now stays on this Mac (`local`, `personal`): the same session moves the
+  - In Notion, and the type now stays on this Mac (`local`; `personal` unless the owner sent personal
+    calls somewhere): the same session moves the
     page to the Notion trash (restorable there for 30 days). The notes stay in the call's folder.
   - In Notion, filed by another Mac (a teammate's page in the team database): this Mac can't move
     another Mac's page. Only the type changes here; the plan says so before anything happens.
@@ -137,8 +138,10 @@ def target(c, t, choice=None):
     """Where a call of type `t` goes now (the settings alone, not this call's earlier answer):
     {"place", "dests", "ask": the rule is "ask" (choice needed), "choices"} or {"error"}."""
     r = bp.routing(c, None, hold=False)
-    if t == "personal":
-        return {"place": "local", "dests": [], "ask": False, "choices": [], "r": r}
+    if t.casefold() == "personal":
+        # Where the owner's settings send personal calls (on this Mac alone unless they chose a place);
+        # never a Team/Private choice of its own.
+        return {"place": r["place"]["personal"], "dests": list(r["dest"]["personal"]), "ask": False, "choices": [], "r": r}
     choices = [p for p in ("shared", "private") if _settle(r, p) == p]
     if t not in r["types"]:
         hit = [k for k in r["types"] if k.casefold() == t.casefold()]
@@ -266,7 +269,7 @@ def plan(c, d, t, choice=None):
                               "Open it in Notion to move or delete it, or ask them to.")
         lines.append("The type changes on this Mac.")
     elif cur["kind"] in ("local", "notfiled"):
-        if place == "local" or t == "personal":
+        if place == "local":
             out["action"] = "type"
             lines.append("It stays on this Mac; only its type changes.")
         else:
@@ -278,7 +281,7 @@ def plan(c, d, t, choice=None):
             out["warning"] = ("An earlier try at filing this call may have started a Notion page for it. "
                               "If one is there from that try, delete it in Notion.")
         lines.append(f"It is filed to {words(place, r)} now." if place != "local" else
-                     "It is kept on this Mac as a personal call." if t == "personal" else "It is filed with this type, on this Mac.")
+                     "It is kept on this Mac as a personal call." if t == "personal" and not dests else "It is filed with this type, on this Mac.")
     had_ok = {k for k, v in delivered(d).items() if v.get("ok") is True}
     unchanged = out["action"] == "type" or (out["action"] == "move" and same_where)
     if same_type and unchanged and not out["warning"] and set(dests) == had_ok:
@@ -754,7 +757,7 @@ def _run(c, d, t, choice, p, r):
     if act == "none":
         print("nothing to change")
         return 0
-    dests = p["to"]["dests"] if t != "personal" else []
+    dests = p["to"]["dests"]
     if act == "file":
         # Filed again from the start with the owner's type (build_prompt.type_override).
         _keep_choice(c, d, t, choice)
@@ -797,19 +800,21 @@ def _run(c, d, t, choice, p, r):
             # No Type property there, no option that fits, or the session left it: said, not failed.
             log(d, "the page's Type property in Notion wasn't set (no such property or fitting option)")
     res = _json(d, "result.json")
+    # A personal call that goes nowhere (the built-in rule) is "not filed", never "kept on this Mac".
+    kept = t.casefold() == "personal" and bp.personal_kept(r)
     res["call_type"] = t
     if act == "move":
         res["destination"] = p["to"]["place"]
         # The guard let the page into that database only: its ids, for history.py's audience rule.
         res["destination_ids"] = sorted(place_ids(r, p["to"]["place"]))
     elif act == "trash":
-        res.update(filed=False, local=t != "personal", trashed_notion_url=res.pop("notion_url", ""))
+        res.update(filed=False, local=not kept, trashed_notion_url=res.pop("notion_url", ""))
         res.pop("destination", None)
         res.pop("destination_ids", None)
         _rm(d, PAGE_FILE)
     elif p["from"]["kind"] in ("local", "notfiled"):
-        res.update(filed=False, local=t != "personal")
-    if t == "personal":
+        res.update(filed=False, local=not kept)
+    if kept:
         res["local"] = False
     util.atomic_write_json(os.path.join(d, "result.json"), res, indent=1, ensure_ascii=False)
     _keep_choice(c, d, t, choice)

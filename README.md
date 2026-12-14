@@ -96,7 +96,7 @@ Nothing to start, nothing to stop, nobody to invite.
 | | |
 |---|---|
 | 🗣️ **Set up by talking** | Say *"add a hiring category, kept on this Mac"* and Claude writes the settings, after your OK. |
-| 🔒 **Your sharing rules** | Per call type: the team, your private database, its own database, "ask me after the call", or never leave the Mac. Personal calls are never filed, and a missing place falls back to the more private one. A team just shares one Notion database. |
+| 🔒 **Your sharing rules** | Per call type: the team, your private database, its own database, "ask me after the call", or never leave the Mac. Personal calls stay on this Mac unless you pick a place for them, and a missing place falls back to the more private one. A team just shares one Notion database. |
 | 🛠️ **Suggest a feature, or build it** | **Suggest a feature…** and **Report a bug…** write it up with your AI and post it on GitHub. Or **Build it myself** / **Fix it myself**: your own AI writes, tests and reviews the change, and opens a pull request only after you say yes. |
 | 🏠 **Claude, ChatGPT or local** | Same features and guards on Claude Code or Codex. With Codex, a model on your Mac (Ollama, LM Studio) can write the notes; it's slower, has no web search, and Notion filing needs a capable model. [Details](docs/GUIDE.md#using-a-local-model). |
 | 🔢 **Tokens per call** | Home shows how many AI tokens each call used, step by step. |

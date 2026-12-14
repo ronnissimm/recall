@@ -391,6 +391,8 @@ def check(c):
             out.append(f"sharing.{k}: {p}")
         if k not in types and k != "personal":
             out.append(f"sharing.{k}: no call type with that name")
+        if k == "personal" and any(isinstance(x, str) and x.strip().lower() == "ask" for x in (v if isinstance(v, list) else [v])):
+            out.append("sharing.personal: personal calls can't ask after the call (until it is fixed, they go to the private database)")
     if "sharingDefault" in c and place_problem(c["sharingDefault"]):
         out.append(f"sharingDefault: {place_problem(c['sharingDefault'])}")
     fb = c.get("feedbackCallTypes")

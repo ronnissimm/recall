@@ -65,7 +65,8 @@ def test_no_notion_but_a_destination_is_set_up(tmp_path, call, write_config):
     import build_prompt
     c = write_config(conf(tmp_path, sharing={}, sharingDefault="vault"))
     r = build_prompt.routing(c, call)   # no exit 3: there is somewhere to file
-    assert set(r["place"].values()) == {"local"} and all(v == ["vault"] for v in r["dest"].values())
+    assert set(r["place"].values()) == {"local"} and all(v == ["vault"] for t, v in r["dest"].items() if t != "personal")
+    assert r["dest"]["personal"] == []   # personal calls never follow sharingDefault
     assert build_prompt.scope_ids(r) == set()   # and nothing in Notion
     with pytest.raises(SystemExit) as e:
         build_prompt.routing({"ownerName": "Alex"}, call)
@@ -250,6 +251,15 @@ def test_personal_and_empty_go_nowhere(tmp_path, call, write_config, result):
     c = write_config(conf(tmp_path, sharingDefault="vault"))
     assert deliver.deliver(c, call)
     assert not os.path.exists(tmp_path / "Vault" / "Calls") and not os.path.exists(os.path.join(call, ".delivered.json"))
+
+
+def test_personal_goes_where_the_owner_sends_it(tmp_path, call, write_config):
+    import deliver
+    json.dump({"filed": False, "local": True, "call_type": "personal", "title": "Mum", "one_line": "x"},
+              open(os.path.join(call, "result.json"), "w"))
+    c = write_config(conf(tmp_path, sharingDefault="vault", sharing={"personal": "vault"}))
+    assert deliver.due(c, call)[1].keys() == {"vault"}
+    assert deliver.deliver(c, call) and os.path.isdir(tmp_path / "Vault" / "Calls")
 
 
 def test_not_filed_yet_goes_nowhere(tmp_path, call, write_config):

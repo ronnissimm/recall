@@ -8,7 +8,9 @@
                                              settings didn't ask for that, "notion": whether any
                                              type goes to Notion, "held", "unused": destinations
                                              no call type is sent to}
-  calltypes.py set-place <type> <place|default>   where that type goes ("default": no rule of its own)
+  calltypes.py set-place <type> <place|default>   where that type goes ("default": no rule of its own);
+                                             also `personal` (never "ask"; "local" or "default":
+                                             on this Mac only, the built-in rule)
   calltypes.py set-default <place>           where calls of every other type go (sharingDefault)
   calltypes.py automatic                     every type (and the default) set to ask goes private; also prints
                                              "note: …" saying which types changed and where they go now
@@ -33,6 +35,7 @@ import cfg  # noqa: E402
 
 NAME = re.compile(r"^[a-z][a-z0-9_]{1,29}$")   # the same rule as suggest_types.py
 RESERVED = ("empty", "personal")
+PERSONAL = "family, friends, dating, doctors, anything non-work"
 LABELS = {"shared": "Team database", "private": "Private database", "ask": "Ask after the call", "local": "Only this Mac"}
 BY_LINK = "A Notion database (by link)"
 
@@ -142,8 +145,13 @@ def show(c=None):
     for t, desc in types.items():
         row = _row(rules.get(t), r["place"][t], r["dest"][t], r, default_label)
         rows.append({"name": t, "description": desc, "coaching": t in fb, **row})
+    # Personal calls: on this Mac only unless the owner picks a place (never the default, never ask).
+    own = rules.get("personal") if isinstance(rules, dict) else None
+    prow = _row("local" if own is None else own, r["place"]["personal"], r["dest"]["personal"], r)
     return {"types": rows, "other": {"name": "", "description": "", "coaching": False, **other},
-            "options": options(r), "defaultLabel": default_label}
+            "personal": {"name": "personal", "description": PERSONAL, "coaching": False, **prow, "asks": False},
+            "options": options(r), "personalOptions": [o for o in options(r) if o["value"] != "ask"],
+            "defaultLabel": default_label}
 
 
 # --- where calls go, in a sentence ---
@@ -187,13 +195,14 @@ def summary(c=None):
     for t in types:
         groups.setdefault((r["place"][t], tuple(r["dest"][t])), []).append(t)
     out_of_mac = [k for k in groups if k[0] != "local" or k[1]]
-    used = {n for _, ds in groups for n in ds}
+    personal = None if bp.personal_kept(r) else (r["place"]["personal"], tuple(r["dest"]["personal"]))
+    used = {n for _, ds in [*groups, *([personal] if personal else [])] for n in ds}
     unused = sorted(n for n in r["destinations"] if n not in used)
     rules, default = bp.sharing_rules(c)
     local = lambda v: isinstance(v, str) and v.strip().lower() == "local"   # noqa: E731
     asked_for = (c.get("sharingDefault") is not None and local(default)) or \
         (isinstance(c.get("sharing"), dict) and all(local(rules.get(t, default)) for t in types))
-    nowhere = not out_of_mac and not asked_for
+    nowhere = not out_of_mac and not personal and not asked_for
     if r["held"]:
         line = "Not set up yet: calls wait on this Mac until you choose where they go."
     elif not out_of_mac:
@@ -209,7 +218,11 @@ def summary(c=None):
         if len(rest) > 4:
             parts.append("the other types elsewhere")
         line = "; ".join(parts) + "."
-    return {"line": line, "nowhere": nowhere, "notion": any(k[0] != "local" for k in groups), "held": bool(r["held"]),
+    if personal and not r["held"]:
+        # Only when the owner sent personal calls somewhere (otherwise never filed), named on their own.
+        line = line[:-1] + f"; personal calls {_goes(personal[0], personal[1], r, False, False)}."
+    return {"line": line, "nowhere": nowhere, "notion": any(k[0] != "local" for k in [*groups, *([personal] if personal else [])]),
+            "held": bool(r["held"]),
             "unused": unused}
 
 
@@ -260,13 +273,20 @@ def _text(s):
 
 def set_place(t, place):
     def change(data):
-        types, err = _need_type(data, t)
-        if err:
-            return err
+        if t == "personal":
+            types = _types(data)
+            if types is None:
+                return "callTypes in the settings file isn't an object of name → description; fix it first"
+        else:
+            types, err = _need_type(data, t)
+            if err:
+                return err
         rules, err = _rules(data, types)
         if err:
             return err
-        if place == "default":
+        if t == "personal" and place == "ask":
+            return "personal calls can't ask after the call: pick a place, or this Mac only"
+        if place == "default" or (t == "personal" and place == "local"):
             if t not in rules:
                 return None
             del rules[t]

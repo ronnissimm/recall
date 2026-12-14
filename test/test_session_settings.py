@@ -58,7 +58,7 @@ def test_cli(write_config, tmp_path):
     team = ["1a" * 16]
     assert rc == 0 and json.loads(out) == {"destinations": team, "voice_lines": [], "default": [],
                                            "places": {"sales": team, "investor": [], "partner": [], "internal": team,
-                                                      "other_business": []}}
+                                                      "other_business": [], "personal": []}}
 
 
 ASNAP = os.path.join(HERE, "snapshots", "analysis_settings.json")
@@ -164,6 +164,15 @@ def test_other_results_as_before(tmp_path):
     for r in ({"filed": False, "call_type": "sales"}, {"local": True, "call_type": "sales"}, {"filed": "false", "local": True},
               {"filed": False, "local": True, "call_type": ["sales"]}, [1], "{half"):
         assert ss.result_problem(c, _result(tmp_path, r)) is not None, r
+
+
+def test_personal_must_be_filed_where_the_owner_sends_it(tmp_path):
+    import session_settings as ss
+    c = {"notionCallsURL": TEAM, "privateNotionURL": "https://www.notion.so/me/P-" + "3c" * 16, "sharing": {"personal": "private"}}
+    assert ss.result_problem(c, _result(tmp_path, {"filed": False, "call_type": "personal"})) is not None
+    assert ss.result_problem(c, _result(tmp_path, {"filed": False, "local": True, "call_type": "personal"})) is not None
+    c["sharing"] = {"personal": "local"}
+    assert ss.result_problem(c, _result(tmp_path, {"filed": False, "call_type": "personal"})) is None
 
 
 def test_result_cli(write_config, tmp_path):

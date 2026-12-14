@@ -300,8 +300,10 @@ def result_problem(c, d):
     if typed and not (isinstance(t, str) and t.strip().casefold() in typed):
         return (f"it says not filed as {t!r}, but it wrote on a Notion page when call.json said "
                 f"{sorted(typed)[0]!r}")
-    if t in ("empty", "personal"):
+    if t == "empty":
         return None
+    if t == "personal" and build_prompt.personal_kept(build_prompt.routing(c, d, hold=False)):
+        return None   # the built-in rule: personal calls go nowhere
     if r.get("local") is not True:
         return "not filed, and not a call that stays on this Mac"
     if not isinstance(t, str) or not t.strip():

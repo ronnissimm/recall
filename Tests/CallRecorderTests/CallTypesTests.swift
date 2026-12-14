@@ -48,5 +48,26 @@ import Foundation
         #expect(info.picks(for: info.types[1], withDefault: true).map(\.value) == ["default", "private", "ask", "local"])
         // The row for every other call has no Default.
         #expect(info.picks(for: info.other, withDefault: false).map(\.value) == ["private", "ask", "local"])
+        // An older pipeline's answer has no personal row.
+        #expect(info.personal == nil)
+    }
+
+    @Test func personalRowNeverOffersAsk() {
+        let json = Self.shown.replacingOccurrences(of: "\"defaultLabel\":", with: """
+            "personal": {"name": "personal", "description": "non-work", "coaching": false, "rule": "local", "asks": false,
+              "effective": {"place": "local", "destinations": [], "label": "Only this Mac"}, "several": false,
+              "note": "", "choice": "local", "choiceLabel": "Only this Mac"},
+            "personalOptions": [{"value": "private", "label": "Private database"}, {"value": "local", "label": "Only this Mac"}],
+            "defaultLabel":
+            """)
+        guard let info = CallTypesInfo.parse(Data(json.utf8)), let p = info.personal else {
+            Issue.record("the sample doesn't parse")
+            return
+        }
+        #expect(info.picks(for: p, withDefault: false).map(\.value) == ["private", "local"])
+        // Without personalOptions (never written so, but safe): the places less "ask".
+        var older = info
+        older.personalOptions = nil
+        #expect(older.picks(for: p, withDefault: false).map(\.value) == ["private", "local"])
     }
 }

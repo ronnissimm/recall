@@ -86,7 +86,7 @@ def test_show_agrees_with_routing(ct):
               {"notionCallsURL": TEAM, "sharing": {"sales": "privat"}, "sharingDefault": "Shared"}):
         route = build_prompt.routing(c, None, hold=False)
         got = ct.show(c)
-        assert {x["name"]: x["effective"]["place"] for x in got["types"]} == route["place"]
+        assert {x["name"]: x["effective"]["place"] for x in got["types"] + [got["personal"]]} == route["place"]
         assert got["other"]["effective"]["place"] == route["place_default"]
 
 
@@ -120,8 +120,28 @@ def test_set_place_refuses_what_is_not_a_place_or_a_type(ct, conf):
     before = open(path).read()
     assert ct.cfg.edit(ct.set_place("sales", "nowhere"), path).startswith("not saved: sharing.sales")
     assert ct.cfg.edit(ct.set_place("hiring", "local"), path).startswith("not saved: there is no call type")
-    assert ct.cfg.edit(ct.set_place("personal", "shared"), path).startswith("not saved")
+    assert ct.cfg.edit(ct.set_place("personal", "ask"), path).startswith("not saved: personal calls can't ask")
     assert open(path).read() == before
+
+
+def test_personal_row_and_its_place(ct, conf):
+    path = conf({"notionCallsURL": TEAM, "privateNotionURL": PRIV, "sharingDefault": "shared"})
+    s = ct.show(conf.read())
+    assert s["personal"]["choice"] == "local" and s["personal"]["effective"]["place"] == "local"
+    assert "ask" not in [o["value"] for o in s["personalOptions"]] and "private" in [o["value"] for o in s["personalOptions"]]
+    assert "personal" not in rows(s)
+    assert "personal" not in ct.summary(conf.read())["line"]
+    assert ct.cfg.edit(ct.set_place("personal", "shared"), path) == "saved"
+    assert conf.read()["sharing"]["personal"] == "shared"
+    s = ct.show(conf.read())
+    assert s["personal"]["choice"] == "shared" and s["personal"]["effective"]["place"] == "shared"
+    assert ct.summary(conf.read())["line"].endswith("; personal calls to your team database.")
+    # This Mac only is the built-in rule: the entry goes.
+    assert ct.cfg.edit(ct.set_place("personal", "local"), path) == "saved"
+    assert "personal" not in conf.read()["sharing"]
+    # Personal stays out of what only real types have.
+    assert ct.cfg.edit(ct.describe("personal", "x"), path).startswith("not saved")
+    assert ct.cfg.edit(ct.remove("personal"), path).startswith("not saved")
 
 
 def test_set_place_takes_named_databases_and_destinations(ct, conf):
@@ -312,7 +332,7 @@ def test_command_line(conf):
     h = rows(s)["hiring"]
     assert (h["description"], h["coaching"], h["choice"], h["effective"]["label"]) == ("an interview", True, "private", "Private database")
     assert s["other"]["choice"] == "local" and s["defaultLabel"] == "Default (Only this Mac)"
-    assert set(s) == {"types", "other", "options", "defaultLabel"}
+    assert set(s) == {"types", "other", "personal", "options", "personalOptions", "defaultLabel"}
     assert set(h) == {"name", "description", "coaching", "rule", "effective", "choice", "choiceLabel", "several", "note", "asks"}
     p = run(path, "set-place", "hiring", "nowhere")
     assert p.returncode == 1 and p.stdout.startswith("not saved: ")

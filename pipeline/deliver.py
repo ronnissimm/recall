@@ -222,7 +222,8 @@ def _by_type(table, t):
 
 def due(c, d):
     """(call type, the destinations this filed call goes to: name → settings). None when the call
-    isn't filed or doesn't leave the Mac (empty, personal, not yet decided)."""
+    isn't filed or doesn't leave the Mac (empty, personal unless the owner sent personal calls
+    somewhere, not yet decided)."""
     import build_prompt
     if not os.path.exists(os.path.join(d, ".filed")):
         return None
@@ -230,11 +231,13 @@ def due(c, d):
     if not isinstance(r, dict):
         return None
     t = r.get("call_type")
-    if t in ("empty", "personal") or not isinstance(t, str):
+    if t == "empty" or not isinstance(t, str):
         return None
     if r.get("filed") is not True and r.get("local") is not True:
         return None
     route = build_prompt.routing(c, d, hold=False)
+    if t.strip().casefold() == "personal" and build_prompt.personal_kept(route):
+        return None
     names = _by_type(route["dest"], t)
     if names is None:   # a type the settings don't name (the model's own word): where the default goes
         names = route["dest_default"]

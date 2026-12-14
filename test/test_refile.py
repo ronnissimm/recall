@@ -88,6 +88,21 @@ def test_personal_takes_it_out_of_notion(rf, conf, tmp_path):
     assert p["action"] == "trash" and "trash" in p["lines"][0]
 
 
+def test_personal_follows_the_owners_personal_place(rf, write_config, tmp_path):
+    conf = write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "privateNotionURL": PRIV, "sharing": {"personal": "private"}})
+    d = call(tmp_path, filed())
+    p = rf.plan(conf, d, "personal")
+    assert p["action"] == "move" and p["to"]["place"] == "private"
+    (tmp_path / "x").mkdir()
+    d2 = call(tmp_path / "x", {"filed": False, "call_type": "personal"})
+    assert rf.plan(conf, d2, "personal")["action"] == "file"   # not filed back then: filed now, as the settings say
+    assert rf.plan(conf, d2, "sales")["action"] == "file"
+    (tmp_path / "y").mkdir()
+    d3 = call(tmp_path / "y", {"filed": False, "local": True, "call_type": "sales"})
+    assert rf.plan(conf, d3, "personal")["action"] == "file"
+    assert rf.guess_word(conf, "personal") == "private"
+
+
 def test_another_macs_page_is_not_moved_and_the_plan_says_so(rf, conf, tmp_path):
     d = call(tmp_path, filed(duplicate=True, filed_by="Noa"))
     p = rf.plan(conf, d, "investor")

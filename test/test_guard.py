@@ -804,6 +804,21 @@ def test_personal_ask_and_unknown_types(guard, tmp_path):
     assert create_typed(guard, env, {"database_id": TEAM_DB}) == 2
 
 
+def test_personal_only_where_the_owner_sent_personal_calls(guard, tmp_path):
+    scope = tmp_path / "scope.json"
+    # Personal calls on this Mac (the built-in rule): never a page, even with a default database.
+    scope.write_text(json.dumps({"destinations": [TEAM_DB, PRIV_DB], "voice_lines": [ME],
+                                 "places": {"sales": [TEAM_DB], "personal": []}, "default": [PRIV_DB]}))
+    (tmp_path / "call.json").write_text(json.dumps({"call_type": "personal"}))
+    env = {"CALLREC_CALL_DIR": str(tmp_path)}
+    assert create_typed(guard, env, {"database_id": PRIV_DB}) == 2
+    # The owner sent personal calls to the private database: there, and only there.
+    scope.write_text(json.dumps({"destinations": [TEAM_DB, PRIV_DB], "voice_lines": [ME],
+                                 "places": {"sales": [TEAM_DB], "personal": [PRIV_DB]}, "default": [TEAM_DB]}))
+    assert create_typed(guard, env, {"database_id": TEAM_DB}) == 2
+    assert create_typed(guard, env, {"database_id": PRIV_DB}) == 0
+
+
 def test_no_page_before_call_json_says_the_type(guard, tmp_path):
     env = typed_guard(guard, tmp_path, None)
     assert create_typed(guard, env, {"database_id": TEAM_DB}) == 2

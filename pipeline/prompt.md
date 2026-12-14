@@ -29,7 +29,7 @@ Files in the folder:
 
 3. Classify the call as one of these types:
 {{CALL_TYPES}}
-   - `personal`: family, friends, dating, doctors, anything non-work. Never put a `personal` call in Notion, whatever else these steps say: write `summary.md` locally, write `result.json` with `"filed": false`, `"call_type": "personal"`, and stop.
+{{PERSONAL}}
 {{DESTINATIONS}}
 
 4. File it in Notion, in the database step 3 chose (*the database* below). This is where the call notes live (possibly including Notion AI meeting notes). First fetch it, and look at one or two recent pages there to match their style and properties (if it has a type or category property whose existing options include a fitting value, set it; never add options to it). If it has a property called Participants, People or Guests (text or multi-select), set it to every participant's full name, spelled the same way on every call (reuse an existing option for a person already in it; add one only for someone new), so {{OWNER}} can later find every call with a person. Likewise, if it has a multi-select property called Topics, Tags or Subjects, set it to the 1–4 core subjects (step "Core subjects" below), reusing existing options where one fits and adding an option only when none does. Never add properties.
@@ -103,7 +103,7 @@ Kept on this Mac (step 3 said local):
 ```json
 {"filed": false, "local": true, "call_type": "<type>", "title": "<Guest name> (<Company>) — <short topic>", "guest": "<name, company>", "one_line": "<one sentence>"}
 ```
-Not filed (empty or personal): `{"filed": false, "call_type": "empty" | "personal", "one_line": "<why>"}`. If Notion could not be reached or written, do NOT write `result.json` at all, so the call is retried later.
+Not filed ({{NOT_FILED}}): `{"filed": false, "call_type": {{NOT_FILED_TYPES}}, "one_line": "<why>"}`. If Notion could not be reached or written, do NOT write `result.json` at all, so the call is retried later.
 
 8. Finish with your report to {{OWNER}}, which is what they see when they open this Claude session: where the call went (the Notion link, or that it stayed on this Mac), the one-line takeaway, then, where step 5 applies, the **full feedback** (all sections above, including body language) written out in this message, not only a pointer to Notion.
 

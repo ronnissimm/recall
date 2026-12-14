@@ -35,7 +35,8 @@ checked by this code against what the recorder decided before the session starte
                                       the session has written call.json (its call type, before any
                                       Notion write), the database that type goes to: an investor
                                       call can't land in the team database whatever it is called.
-                                      No page at all for a personal or empty call.
+                                      No page at all for an empty call, nor for a personal
+                                      one unless the owner sent personal calls to a database.
   PreToolUse on notion-update-page:   a page this session created: content and properties, any
                                       way. A page fetched in this session that sits directly in a
                                       destination (another Mac's page, an earlier attempt's, a
@@ -456,9 +457,13 @@ def type_place(scope, st, what):
     if st["typed"] and t.casefold() not in st["typed"]:
         block(f"Blocked: call.json said {sorted(st['typed'])[0]!r} when this session made or changed its page, and says {t!r} now. "
               "A call has one type: put call.json back, or stop and say why the type is wrong.")
-    if t.casefold() in ("personal", "empty"):
-        block(f"Blocked: a {t.casefold()} call never goes to Notion. Write result.json as step 3 says and stop.")
+    if t.casefold() == "empty":
+        block("Blocked: an empty call never goes to Notion. Write result.json as step 3 says and stop.")
     hit = [k for k in places if k.casefold() == t.casefold()]
+    if t.casefold() == "personal" and not (len(hit) == 1 and places[hit[0]]):
+        # Only the owner's own setting (sharing.personal, in the scope as "personal") opens a
+        # database to personal calls: never the default's.
+        block("Blocked: a personal call never goes to Notion here. Write result.json as step 3 says and stop.")
     want = places[hit[0]] if len(hit) == 1 else scope.get("default", set())
     if not want:
         block(f"Blocked: call.json says the call is {t!r}, and {t!r} calls don't go to a Notion database"

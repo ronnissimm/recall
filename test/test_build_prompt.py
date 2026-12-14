@@ -207,7 +207,8 @@ def test_no_sharing_keys_means_the_apps_defaults(call, write_config):
     """install.sh writes neither key: an investor call must not land in the team database."""
     import build_prompt
     r = build_prompt.routing(write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "privateNotionURL": PRIV}), call)
-    assert r["place"] == {"sales": "shared", "investor": "private", "partner": "private", "internal": "shared", "other_business": "private"}
+    assert r["place"] == {"sales": "shared", "investor": "private", "partner": "private", "internal": "shared", "other_business": "private",
+                          "personal": "local"}
     assert r["place_default"] == "private"
     # No private database: private falls to this Mac, never to the team database.
     r = build_prompt.routing(write_config({"ownerName": "Alex", "notionCallsURL": TEAM}), call)
@@ -217,13 +218,13 @@ def test_no_sharing_keys_means_the_apps_defaults(call, write_config):
     assert "→ **ask**" not in out and "**Not sure?**" in out and "write `ask.json`" in out
     # A type of the owner's own that the default rules don't name goes where sharingDefault's default says.
     c = write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "callTypes": {"sales": "a sale", "board": "the board"}})
-    assert build_prompt.routing(c, call)["place"] == {"sales": "shared", "board": "local"}
+    assert build_prompt.routing(c, call)["place"] == {"sales": "shared", "board": "local", "personal": "local"}
 
 
 def test_sharing_keys_present_behave_as_before(call, write_config):
     import build_prompt
     c = write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "privateNotionURL": PRIV, "sharing": {}, "sharingDefault": "shared"})
-    assert set(build_prompt.routing(c, call)["place"].values()) == {"shared"}
+    assert set(build_prompt.routing(c, call)["used"]) == {"shared"}
     c = write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "privateNotionURL": PRIV, "sharing": {"sales": "local"}})
     r = build_prompt.routing(c, call)   # only sharingDefault is missing: "private", as in the app
     assert r["place"]["sales"] == "local" and r["place"]["investor"] == "private"
@@ -234,7 +235,8 @@ def test_a_typo_goes_to_the_most_private_place(call, write_config, capsys):
     conf = {"ownerName": "Alex", "notionCallsURL": TEAM, "sharingDefault": "shared",
             "sharing": {"investor": "privat", "sales": "Private", "internal": " SHARED ", "partner": ["nowhere"], "other_business": 7}}
     r = build_prompt.routing(write_config({**conf, "privateNotionURL": PRIV}), call)
-    assert r["place"] == {"sales": "private", "investor": "private", "partner": "private", "internal": "shared", "other_business": "private"}
+    assert r["place"] == {"sales": "private", "investor": "private", "partner": "private", "internal": "shared", "other_business": "private",
+                          "personal": "local"}
     err = capsys.readouterr().err
     assert "sharing.investor names no known place" in err and "sharing.sales" not in err   # another letter case is understood
     # With no private database the most private place is this Mac.
@@ -243,9 +245,9 @@ def test_a_typo_goes_to_the_most_private_place(call, write_config, capsys):
     # The same for sharingDefault: a typo there is not "shared".
     build_prompt._warned.clear()
     r = build_prompt.routing(write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "sharing": {}, "sharingDefault": "Shared "}), call)
-    assert set(r["place"].values()) == {"shared"}
+    assert r["used"] == {"shared"}
     r = build_prompt.routing(write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "sharing": {}, "sharingDefault": "shard"}), call)
-    assert set(r["place"].values()) == {"local"} and "sharingDefault names no known place" in capsys.readouterr().err
+    assert r["used"] == {"local"} and "sharingDefault names no known place" in capsys.readouterr().err
 
 
 def test_names_in_another_letter_case(call, write_config, tmp_path):
@@ -428,3 +430,49 @@ def test_round8_analysis_works_only_from_what_the_recorder_wrote(call, write_con
     assert "meta.json's `invitees`" in note and "skip web search" in note
     filing = build_prompt.build(tpl(), call, "filing")
     assert "add each participant's background from step 2" in filing
+
+
+# ---------------------------------------------------------------- personal calls (sharing.personal)
+
+def test_personal_stays_on_this_mac_unless_the_owner_says_otherwise(call, write_config):
+    import build_prompt
+    # sharingDefault never reaches personal calls, and they put no place in use.
+    r = build_prompt.routing(write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "sharingDefault": "shared",
+                                           "sharing": {}}), call)
+    assert r["place"]["personal"] == "local" and r["dest"]["personal"] == [] and build_prompt.personal_kept(r)
+    assert r["used"] == {"shared"}
+    out = build_prompt.build(tpl(), call)
+    assert "Never put a `personal` call in Notion" in out and '"empty" | "personal"' in out
+    # The owner's own rule: personal calls go to the private database, like a type.
+    c = write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "privateNotionURL": PRIV, "sharing": {"personal": "private"}})
+    r = build_prompt.routing(c, call)
+    assert r["place"]["personal"] == "private" and "private" in r["used"] and not build_prompt.personal_kept(r)
+    out = build_prompt.build(tpl(), call)
+    assert "Never put a `personal` call in Notion" not in out and "→ **private**. Alex chose where personal calls go" in out
+    assert '"call_type": "empty", "one_line"' in out
+    # "ask" isn't a place for personal calls: the more private one.
+    r = build_prompt.routing(write_config({**c, "sharing": {"personal": "ask"}}), call)
+    assert r["place"]["personal"] == "private"
+    # A place that isn't set up falls back to the more private one, as for any type.
+    r = build_prompt.routing(write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "sharing": {"personal": "private"}}), call)
+    assert r["place"]["personal"] == "local" and build_prompt.personal_kept(r)
+
+
+def test_personal_override_and_team_answer(call, write_config):
+    import build_prompt
+    c = write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "privateNotionURL": PRIV})
+    open(os.path.join(call, ".call-type"), "w").write("personal\n")
+    r = build_prompt.routing(c, call)
+    assert set(r["place"].values()) == {"local"} and r["used"] == {"local"}
+    c = write_config({**c, "sharing": {"personal": "private"}})
+    r = build_prompt.routing(c, call)
+    assert set(r["place"].values()) == {"private"}
+    os.remove(os.path.join(call, ".call-type"))
+    # "File to team" for this one call never widens a personal call the settings keep on this Mac...
+    open(os.path.join(call, ".share-decision"), "w").write("shared")
+    c = write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "privateNotionURL": PRIV})
+    r = build_prompt.routing(c, call)
+    assert r["place"]["personal"] == "local" and r["place"]["sales"] == "shared"
+    # ...but moves one the owner already sends to Notion, like any type.
+    r = build_prompt.routing(write_config({**c, "sharing": {"personal": "private"}}), call)
+    assert r["place"]["personal"] == "shared"

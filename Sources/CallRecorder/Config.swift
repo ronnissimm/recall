@@ -23,7 +23,8 @@ struct Config: Codable {
     /// Where each call type goes: "shared" (the team database), "private" (your private database),
     /// "local" (stays on this Mac: summary and feedback in the call folder only) or "ask" (a
     /// notification after the call asks; no answer in a day means private). Types not listed use
-    /// sharingDefault. Personal calls never leave the Mac. A place that is not set up falls back
+    /// sharingDefault. Personal calls stay on this Mac unless "personal" is listed here (never
+    /// sharingDefault, never "ask"). A place that is not set up falls back
     /// to the more private one.
     /// A list sends a type to several places: at most one Notion place plus any `destinations`.
     var sharing: [String: Place] = ["sales": "shared", "investor": "private", "partner": "private", "internal": "shared", "other_business": "private"]

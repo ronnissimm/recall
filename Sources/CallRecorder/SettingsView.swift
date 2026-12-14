@@ -461,7 +461,7 @@ struct CallTypesCard: View {
                 Button("Change with \(AI.name)…") { model.actions.setUp() }.controlSize(.small)
                     .help("In plain words, for example “add a board-meeting category”")
             }
-            Note("\(AI.name) sorts each call into one of these and files it where you pick. Personal calls never leave this Mac.")
+            Note("\(AI.name) sorts each call into one of these and files it where you pick. Personal calls stay on this Mac unless you pick a place for them below.")
             // What the setup set besides the types themselves (listed below): where calls go, languages.
             let lines = model.setup.lines.filter { $0.0 != "Call types" && $0.0 != "Coaching on" }
             if !lines.isEmpty {
@@ -488,6 +488,23 @@ struct CallTypesCard: View {
             ForEach(info.types) { t in
                 Divider()
                 CallTypeRow(model: model, info: info, row: t)
+            }
+            if let p = info.personal {
+                Divider()
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Personal").font(.body.weight(.medium))
+                        Text("Family, friends, doctors, anything non-work. Never coached, and never used in briefs or other calls' notes.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if !p.note.isEmpty {
+                            Text(p.note).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.leading, 16)
+                    Spacer(minLength: 8)
+                    PlacePicker(model: model, info: info, row: p, withDefault: false)
+                        .help("Where personal calls go. “Only this Mac” keeps them out of Notion and every other place.")
+                }
             }
             Divider()
             HStack(alignment: .firstTextBaseline, spacing: 10) {

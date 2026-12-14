@@ -398,15 +398,21 @@ def routing(c, d, hold=True):
     rules, default_value = sharing_rules(c)
     default = rule("sharingDefault", default_value)
     chosen = {t: rule(f"sharing.{t}", rules[t]) if t in rules else default for t in types}
+    # Personal calls stay on this Mac unless the owner's own `sharing.personal` says otherwise: never
+    # sharingDefault, and never "ask" (a personal call isn't put to a Team/Private question).
+    personal = rule("sharing.personal", rules["personal"]) if isinstance(rules, dict) and "personal" in rules else ("local", [])
+    if personal[0] == "ask":
+        personal = ("private", personal[1])
     override = type_override(c, d)
     if override:
         # The owner said what this call is: whatever type the session picks, it goes where that
-        # type goes (and the guard's scope holds only that place). Personal: nowhere.
-        pick = ("local", []) if override == "personal" else chosen[override]
+        # type goes (and the guard's scope holds only that place).
+        pick = personal if override == "personal" else chosen[override]
         chosen = dict.fromkeys(types, pick)
-        default = pick
+        default = personal = pick
+    chosen["personal"] = personal
     held = not shared_url and not shared_ds and not private_url and not private_ds and not named \
-        and not any(n == "local" or link(n) or ds for n, ds in [default, *chosen.values()])
+        and not any(n == "local" or link(n) or ds for n, ds in [default, *(v for k, v in chosen.items() if k != "personal")])
     if hold and held:
         # Not set up yet: hold the call (exit 3) rather than file it nowhere; it goes once a place is set.
         print("no Notion database or other destination set: run install.sh --notion <url>, or set notionCallsURL or destinations", file=sys.stderr)
@@ -434,7 +440,8 @@ def routing(c, d, hold=True):
     # For a type the settings don't name (deliver.py: the model's own word), as sharingDefault says.
     place_default = settle(default[0]) if default[0] else "local"
     if decided in ("shared", "private"):
-        place = {t: settle(decided) for t in types}
+        # The owner's answer for this one call. A personal call the settings keep on this Mac stays here.
+        place = {t: settle(decided) if t != "personal" or place[t] != "local" else place[t] for t in place}
         place_default = settle(decided)
     other = {}   # label → database for each other database in use
     for t, p in place.items():
@@ -444,11 +451,19 @@ def routing(c, d, hold=True):
                 p if p in named else f"database {1 + sum(l.startswith('database ') for l in other)}")
             other[label] = url
             place[t] = label
-    return {"types": types, "place": place, "used": set(place.values()), "other": other, "decided": decided, "held": held,
+    # A personal call that goes nowhere (the built-in rule) puts no place in use.
+    kept = place["personal"] == "local" and not dest["personal"]
+    return {"types": types, "place": place, "used": {p for t, p in place.items() if t != "personal" or not kept}, "other": other, "decided": decided, "held": held,
             "override": override,
             "shared_url": shared_url, "shared_ds": shared_ds, "private_url": private_url, "private_ds": private_ds,
             "dest": dest, "dest_default": default[1], "destinations": dests, "named": named,
             "place_default": place_default if place_default in PLACES else (place_default if place_default in named else "database")}
+
+
+def personal_kept(r):
+    """Personal calls stay on this Mac and go nowhere (no `sharing.personal` of the owner's, or it says
+    local with no other destination): the built-in rule, never filed."""
+    return r["place"].get("personal", "local") == "local" and not r["dest"].get("personal")
 
 
 def place_ids(r, p):
@@ -647,6 +662,16 @@ def build(tpl, d, role=None):
     # A type's description is the settings' word for what the type covers: quoted, as data.
     types_md = "\n".join(f"   - {type_ref(k)}: «{as_data(v, 300)}» → **{place[k]}**" + (f" (+ {', '.join(dest[k])})" if dest.get(k) else "")
                          for k, v in types.items())
+    if personal_kept(r):
+        personal_md = ("   - `personal`: family, friends, dating, doctors, anything non-work. Never put a `personal` call in Notion, whatever else "
+                       'these steps say: write `summary.md` locally, write `result.json` with `"filed": false`, `"call_type": "personal"`, and stop.')
+    else:
+        # The owner chose where personal calls go (Settings → Call types). Still no coaching, follow-up
+        # or earlier calls for them: only where the notes are kept changes.
+        personal_md = (f"   - `personal`: «family, friends, dating, doctors, anything non-work» → **{place['personal']}**"
+                       + (f" (+ {', '.join(dest['personal'])})" if dest.get("personal") else "")
+                       + f". {owner} chose where personal calls go: file it like the other types, by its arrow, with `personal` as its "
+                       "type (in call.json and result.json). Keep a personal page to the summary, participants and notes; no coaching.")
     where = ["   Where the call goes is the word after its type's arrow. If two types fit and they go to different places, classify the call as the type that goes to the more private place "
              "(local, then private, then ask, then a named database, then shared): the recorder checks the place against the type you report."]
     if "shared" in used:
@@ -667,7 +692,7 @@ def build(tpl, d, role=None):
         where.append(f"   - **ask**: {owner} decides after the call. Skip step 4; do steps 5 and 6 into the call folder; then, instead of `result.json`, write `ask.json` with "
                      '`{"call_type": "<type>", "title": "<Guest name> (<Company>) — <short topic>", "one_line": "<one sentence on what the call was>"}` '
                      f"and stop with a short report. The recorder asks {owner} and runs this session again with the answer.")
-    if not decided and not r.get("override") and (r["shared_url"] or r["shared_ds"]) and len(set(place.values())) > 1:
+    if not decided and not r.get("override") and (r["shared_url"] or r["shared_ds"]) and len({place[t] for t in types}) > 1:
         # Asked only when it is unclear: a confident type is filed by itself, and the owner can
         # change it with one click afterwards.
         where.append(f"   - **Not sure?** If you really can't tell which of these types the call is (two types that go to different places fit "
@@ -726,6 +751,9 @@ def build(tpl, d, role=None):
         "DIR": d, "FOLDER": os.path.basename(d), "OWNER": owner, "MAC_NO": str(cfg.mac_number()),
         # meta.json's title and address come from the call window: keep them inside the code block.
         "META": json.dumps(m, indent=2, ensure_ascii=False, sort_keys=True).replace("`", "\\u0060"),
+        "PERSONAL": personal_md,
+        "NOT_FILED": "empty or personal" if personal_kept(r) else "empty",
+        "NOT_FILED_TYPES": '"empty" | "personal"' if personal_kept(r) else '"empty"',
         "FOLLOWUP": followup_step(c, owner, types, "invitees" in m, role, call_emails(m)), "ABOUT": about, "CALL_TYPES": types_md, "DESTINATIONS": "\n".join(where),
         "FEEDBACK_SCOPE": scope, "FEEDBACK_HEADING": as_data(c.get("feedbackHeading"), 60).replace("#", "") or "Call feedback",
         "EXTRA_TOOLS": extra, "ANALYSIS_BACKGROUND": ("\n- **Background**, right after `analysis/speakers.json`: " + abg
