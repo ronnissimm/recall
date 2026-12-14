@@ -1,3 +1,3 @@
 # Choose what gets recorded, app by app
 
-**Settings → Recording → What gets recorded** now has a line per app: **Record**, **Ask first** or **Off**. Every call app records by default, WhatsApp asks first and FaceTime is off. Settings' parts are now in the sidebar.
+**Settings → Recording → What gets recorded** has a line per app: **Automatically record**, **Ask every call** or **Don't record**. WhatsApp and FaceTime ask every call (FaceTime used to be never), everything else records. Settings' parts are now in the sidebar.

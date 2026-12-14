@@ -612,7 +612,8 @@ struct AfterCallSettings: View {
     }
 }
 
-/// What gets recorded: one line per call app (and browser meetings) with Record / Ask first / Off.
+/// What gets recorded: one line per call app (and browser meetings): Automatically record, Ask
+/// every call or Don't record.
 /// Ask first is the popup "Record this call?" with Record / Skip.
 struct RecordAppsRows: View {
     @ObservedObject var model: MainModel
@@ -620,15 +621,15 @@ struct RecordAppsRows: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("What gets recorded").font(.headline)
             Note(model.switchNote["app-modes"]
-                 ?? "Record starts by itself when the call starts. Ask first shows a card with Record and Skip. Off never records that app.")
+                 ?? "Automatically record starts when the call does. Ask every call shows a card with Record and Skip. Don't record leaves that app's calls alone.")
             ForEach(model.recordApps, id: \.name) { a in
                 HStack {
                     Text(a.name == Config.browserMeetingsName ? "Browser meetings (Meet, Zoom, Teams…)" : a.name)
                     Spacer(minLength: 8)
                     Picker("", selection: Binding(get: { a.mode }, set: { model.setAppMode(a.name, $0) })) {
-                        Text("Record").tag("record")
-                        Text("Ask first").tag("ask")
-                        Text("Off").tag("off")
+                        Text("Automatically record").tag("record")
+                        Text("Ask every call").tag("ask")
+                        Text("Don't record").tag("off")
                     }
                     .labelsHidden().fixedSize()
                 }

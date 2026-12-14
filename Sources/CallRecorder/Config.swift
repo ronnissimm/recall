@@ -81,6 +81,7 @@ struct Config: Codable {
     var askApps: [String: String] = [
         "net.whatsapp.WhatsApp": "WhatsApp",
         "desktop.WhatsApp": "WhatsApp",
+        "com.apple.FaceTime": "FaceTime",
     ]
     /// Native call apps whose call has a window of its own: case-insensitive pieces of that window's
     /// title, by bundle-id prefix. Then only the call window is filmed, not the app's other windows
@@ -91,19 +92,19 @@ struct Config: Codable {
         "desktop.WhatsApp": ["voice call", "video call", "audio call", "שיחה קולית", "שיחת וידאו", "שיחת קול"],
         "us.zoom": ["Zoom Meeting", "Zoom Webinar"],
     ]
-    /// Personal call apps, never recorded. Move them into callApps (or askApps) to record them.
-    var ignoredApps: [String: String] = [
-        "com.apple.FaceTime": "FaceTime",
-    ]
+    /// Call apps never recorded (none by default; FaceTime asks, like WhatsApp). Move them into
+    /// callApps (or askApps) to record them.
+    var ignoredApps: [String: String] = [:]
     /// What gets recorded, per app, as switched in Settings → Recording: an app's name as those lists
     /// show it (a callApps, askApps or ignoredApps value), or "Browser meetings", to "record", "ask"
     /// or "off". It moves the app between callApps (record), askApps (ask) and ignoredApps (off):
     /// see withAppModes, applied whenever the settings are read. An app it doesn't name stays where
-    /// its list has it, so FaceTime is off and WhatsApp asks until switched.
+    /// its list has it, so WhatsApp and FaceTime ask until switched.
     var appModes: [String: String] = [:]
     static let browserMeetingsName = "Browser meetings"
-    /// The apps that ask by default (bundle-id prefixes): see CallDetector.calls.
-    static let builtInAskApps = Array(Config().askApps.keys)
+    /// Apps that also hold the mic for a voice note (bundle-id prefixes): a call only while they
+    /// play sound too (CallDetector).
+    static let voiceNoteApps = ["net.whatsapp.WhatsApp", "desktop.WhatsApp"]
     static let appModeValues: Set<String> = ["record", "ask", "off"]
 
     /// The lists with appModes applied. An unknown mode is ignored.

@@ -40,8 +40,8 @@ import Foundation
     @Test func appModesMoveAppsBetweenLists() {
         let c = modes(["Zoom": "off", "FaceTime": "record", "WhatsApp": "off", "Webex": "ask", "Nope": "record", "Discord": "bogus"])
         #expect(c.ignoredApps["us.zoom"] == "Zoom" && c.callApps["us.zoom"] == nil)
-        #expect(c.callApps["com.apple.FaceTime"] == "FaceTime" && c.ignoredApps["com.apple.FaceTime"] == nil)
-        #expect(c.askApps.isEmpty && c.ignoredApps["net.whatsapp.WhatsApp"] == "WhatsApp")
+        #expect(c.callApps["com.apple.FaceTime"] == "FaceTime" && c.askApps["com.apple.FaceTime"] == nil)
+        #expect(c.askApps.isEmpty && c.ignoredApps["net.whatsapp.WhatsApp"] == "WhatsApp")   // FaceTime moved to record
         #expect(c.askApps["com.cisco.webex"] == "Webex" && c.askApps["Cisco-Systems.Spark"] == "Webex")
         #expect(c.callApps["com.hnc.Discord"] == "Discord")   // an unknown mode changes nothing
         #expect(Config().withAppModes().callApps == Config().callApps)   // nothing named: as built in
@@ -81,8 +81,9 @@ import Foundation
         #expect(c.first?.ask == true)
     }
 
-    @Test func faceTimeIsIgnored() {
-        #expect(CallDetector.calls(config: config, in: world([("com.apple.FaceTime", true, true)])).isEmpty)
+    @Test func faceTimeIsAskedAbout() {
+        let c = CallDetector.calls(config: config, in: world([("com.apple.FaceTime", true, false)]))   // the mic alone is a FaceTime call
+        #expect(c.count == 1 && c.first?.ask == true && c.first?.service == "FaceTime")
     }
 
     @Test func browserNeedsAMeeting() {
