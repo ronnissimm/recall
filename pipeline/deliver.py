@@ -32,6 +32,7 @@ Destination types:
            "actionItemsNote": "Action items" also adds the owner's action items (and those nobody
            owns) from every call to one note of that title; "peopleNotes": true keeps one note per
            person the owner has 1:1s with (see "Apple Notes: action items and people" below).
+           "checklists": true makes the action items in those two real checklists (notes_shortcut.py).
 
 include: what goes besides the participants, subjects, action items and follow-ups: "summary"
 (summary.md), "feedback" (feedback.md and moments.json, where the call got coaching), "transcript"
@@ -57,6 +58,7 @@ import re
 import subprocess
 import stat
 import sys
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -123,6 +125,8 @@ def problem(name, v):
             return f"destinations.{name}.actionItemsNote must be the title of the note that collects your action items (like \"Action items\"), or left out"
         if v.get("peopleNotes") is not None and not isinstance(v.get("peopleNotes"), bool):
             return f"destinations.{name}.peopleNotes must be true or false"
+        if v.get("checklists") is not None and not isinstance(v.get("checklists"), bool):
+            return f"destinations.{name}.checklists must be true or false"
     return None
 
 
@@ -890,7 +894,7 @@ NOTE_ID = re.compile(r"^x-coredata://[\w./-]{1,280}$")
 
 def _inline(s):
     import html
-    s = MD_LINK.sub(lambda m: m.group(1) + (f" ({m.group(2)})" if m.group(2) and m.group(2) != m.group(1) else ""), s)
+    s = MD_LINK.sub(_link_words, s)
     s = html.escape(s, quote=True)
     return BOLD.sub(r"<b>\1</b>", s)
 
@@ -1190,6 +1194,7 @@ def remove_apple_note(v, dest=None):
 # never holds one, since "Call Recorder:" in it is broken (MARKER_WORDS), as in the calls' own notes.
 ACTIONS_MARK = "Call Recorder: [action items]"
 PEOPLE_MAX = 20     # people on one call looked at (the app keeps at most 20 invitees)
+SHORTCUT_WAITS = (1, 3, 6)   # s: between looks for a note the shortcut didn't find
 ROLL_TIMEOUT = 300  # s: the one osascript run for all of a call's rolling notes, at most
 NOT_OWNED = re.compile(r"^\s*(unassigned|not assigned|no one|nobody|not known|unknown|n/?a|none|tbd|-+|—|\?+)\s*\.?\s*$", re.I)
 
@@ -1211,6 +1216,16 @@ def _plain(v, n=100):
     return re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f]", " ", v)).strip()[:n] if isinstance(v, str) else ""
 
 
+def _person(name, address):
+    """What to call someone on the invite: their name, or one made from their address when the invite
+    has none or only repeats an address ("dana.cohen@example.com" → "Dana Cohen")."""
+    name = _plain(name)
+    if name and "@" not in name:
+        return name
+    words = re.sub(r"[._+\d-]+", " ", address.split("@")[0]).split()
+    return " ".join(w.capitalize() for w in words) or address.split("@")[0]
+
+
 def call_people(c, d):
     """The people on the call besides the owner, as the recorder knows them: [(key, name)], one per
     invited address and one for the Contacts card (key: its first address, else "tel:<digits>").
@@ -1226,20 +1241,21 @@ def call_people(c, d):
         if 7 <= len(digits) <= 15 and digits not in phones:
             phones.append(digits)
     out, seen, card_name = [], set(), _plain(card.get("name"))
+    card_name = "" if "@" in card_name else card_name
     for a in who.invitees(d, m, older=False):
         e = who.email(a.get("email")).lower()
         if not e or e == own or e in seen:
             continue
         seen.add(e)
         if e in cmails:
-            card_name = card_name or _plain(a.get("name"))
+            card_name = card_name or _person(a.get("name"), e)
             continue
-        out.append((e, _plain(a.get("name")) or e.split("@")[0]))
+        out.append((e, _person(a.get("name"), e)))
     keys = cmails + ["tel:" + p for p in phones]
     if keys and not cmails and card_name and any(_name_key(n) == _name_key(card_name) for _, n in out):
         keys = []   # a phone-only card of someone on the invite (by the same name): the same person
     if keys:
-        out.append((keys[0], card_name or (cmails[0].split("@")[0] if cmails else "+" + phones[0])))
+        out.append((keys[0], card_name or (_person("", cmails[0]) if cmails else "+" + phones[0])))
     return out[:PEOPLE_MAX]
 
 
@@ -1266,30 +1282,77 @@ def _esc(s):
     return html.escape(s, quote=True)
 
 
+# A block is made of rows, (kind, text, words after it), written as HTML for AppleScript or as Markdown
+# for the checklists' shortcut. kind: "text", "small", "bold", "bullet" or "todo" (an action item).
+
 def _item(x, tail=""):
-    text = _s(x.get("text"), 1000)
     due = _s(x.get("due"), 100)
-    return f"<li>☐ {_inline(text)}{_esc(f' (due {due})') if due else ''}{_esc(tail)}</li>"
+    return ("todo", _s(x.get("text"), 1000), (f" (due {due})" if due else "") + tail)
 
 
-def _entry(d, p, lines):
-    """One call's block for a rolling note: a heading with when and what the call was, `lines` (HTML
-    made here), and the block's marker. The model's "Call Recorder:" is broken, as in notes_html."""
+def _broken(s):
+    """The model's "Call Recorder:" broken, as in notes_html: no text can pass for a marker."""
+    return MARKER_WORDS.sub(lambda m: m.group(1) + ZWSP + ":", s)
+
+
+def _head(p):
     when = p["started_at"][:16].replace("T", " ") if p["started_at"] else ""
-    head = " · ".join(x for x in (when, _plain(p["title"], 300)) if x)
-    body = "\n".join([f"<div><h2>{_esc(head)}</h2></div>"] + lines)
-    body = MARKER_WORDS.sub(lambda m: m.group(1) + ZWSP + ":", body)
-    return f"<div><br></div>\n{body}\n<div>{entry_marker(d)}</div>\n"
+    return " · ".join(x for x in (when, _plain(p["title"], 300)) if x)
+
+
+def _entry(d, p, rows):
+    """One call's block for a rolling note, as HTML: a heading with when and what the call was, the
+    rows, and the block's marker."""
+    out, in_list = [f"<div><h2>{_esc(_head(p))}</h2></div>"], False
+    for kind, text, tail in rows:
+        if (kind in ("bullet", "todo")) != in_list:
+            in_list = not in_list
+            out.append("<ul>" if in_list else "</ul>")
+        words = _inline(text) + _esc(tail)
+        out.append({"text": f"<div>{words}</div>", "small": f"<div><i>{words}</i></div>", "bold": f"<div><b>{words}</b></div>",
+                    "bullet": f"<li>{words}</li>", "todo": f"<li>☐ {words}</li>"}[kind])
+    if in_list:
+        out.append("</ul>")
+    return "<div><br></div>\n" + _broken("\n".join(out)) + f"\n<div>{entry_marker(d)}</div>\n"
+
+
+MD_SPECIAL = re.compile(r"([!-/:-@\[-`{-~])")   # every ASCII punctuation mark: Markdown takes \ before any of them
+
+
+def _md(s):
+    """Text as Markdown that shows as that text: one line, nothing in it a mark (no image to load, no
+    link, no item or heading of its own)."""
+    return MD_SPECIAL.sub(r"\\\1", " ".join(_broken(s).split()))
+
+
+def _entry_md(d, p, rows):
+    """The same block as Markdown: an action item is "- [ ]", which Notes makes a checklist item."""
+    form = {"text": "{}", "small": "*{}*", "bold": "**{}**", "bullet": "- {}", "todo": "- [ ] {}"}
+    out, last = ["", "## " + _md(_head(p))], ""
+    for kind, text, tail in rows:
+        if not (kind == last and kind in ("bullet", "todo")):
+            out.append("")
+        out.append(form[kind].format(_md(MD_LINK.sub(_link_words, text).replace("**", "") + tail)))
+        last = kind
+    return "\n".join(out + ["", _md_marker(entry_marker(d)), ""])
+
+
+def _md_marker(mark):
+    return MD_SPECIAL.sub(r"\\\1", mark)
+
+
+def _link_words(m):
+    return m.group(1) + (f" ({m.group(2)})" if m.group(2) and m.group(2) != m.group(1) else "")
 
 
 def _new_note(title, mark):
     # A person's name is the invite's (its sender chose it): "Call Recorder:" in it is broken too.
-    title = MARKER_WORDS.sub(lambda m: m.group(1) + ZWSP + ":", _esc(title))
-    return f"<div><h1>{title}</h1></div>\n<div>{mark}</div>\n"
+    return f"<div><h1>{_broken(_esc(title))}</h1></div>\n<div>{mark}</div>\n"
 
 
 def roll_targets(c, d, v, p):
     """What this call adds to the rolling notes: [(marker, make it when missing, new note's body, block)]."""
+    entry = _entry_md if v.get("checklists") is True else _entry
     actions = [x for x in p["actions"] if _s(x.get("text"))]
     people = call_people(c, d) if v.get("peopleNotes") is True else []
     me = p["owner"] or _plain(c.get("ownerName"))   # meta.json's, else the settings'
@@ -1300,33 +1363,32 @@ def roll_targets(c, d, v, p):
         mine = [_item(x, "" if k == "me" else " (no owner)") for x, k in owned if k in ("me", "none")]
         if mine:
             out.append((ACTIONS_MARK, True, _new_note(title.strip(), ACTIONS_MARK),
-                        _entry(d, p, ["<ul>"] + mine + ["</ul>"])))
+                        entry(d, p, mine)))
     if v.get("peopleNotes") is not True:
         return out
-    one_line = [f"<div>{_inline(_s(p['one_line'], 1000))}</div>"] if _s(p["one_line"]) else []
+    one_line = [("text", _s(p["one_line"], 1000), "")] if _s(p["one_line"]) else []
     if len(people) == 1:
         key, name = people[0]
         names = dict(people)
-        subjects = [f"<li>{_inline(_s(x.get('title'), 300))}{_esc(': ' + _s(x.get('detail'), 500)) if _s(x.get('detail')) else ''}</li>"
+        subjects = [("bullet", _s(x.get("title"), 300), ": " + _s(x.get("detail"), 500) if _s(x.get("detail")) else "")
                     for x in p["subjects"] if _s(x.get("title"))]
         items = [_item(x, " — " + ((me or "you") if k == "me" else names.get(k) or _plain(x.get("owner")) or "no owner")
                        if k != "none" else " (no owner)") for x, k in owned]
-        lines = one_line + (["<ul>"] + subjects + ["</ul>"] if subjects else []) \
-            + (["<div><b>Action items</b></div>", "<ul>"] + items + ["</ul>"] if items else [])
-        out.append((person_marker(key), True, _new_note(f"1:1 · {name}", person_marker(key)), _entry(d, p, lines)))
+        rows = one_line + subjects + ([("bold", "Action items", "")] + items if items else [])
+        out.append((person_marker(key), True, _new_note(f"1:1 · {name}", person_marker(key)), entry(d, p, rows)))
     elif len(people) > 1:
         for key, _ in people:
             theirs = [_item(x) for x, k in owned if k == key]
             if theirs:
-                lines = ["<div><i>From a group call</i></div>"] + one_line + ["<ul>"] + theirs + ["</ul>"]
-                out.append((person_marker(key), False, "", _entry(d, p, lines)))
+                out.append((person_marker(key), False, "", entry(d, p, [("small", "From a group call", "")] + one_line + theirs)))
     return out
 
 
 # Run by /usr/bin/osascript with every value as an argument (never pasted into the script): the account,
 # the folder (its number of parts, then the parts), then five per note: its marker, "1" to make it when
 # missing, the file with a new note's body, the file with this call's block, the block's marker. A note
-# is the one in that folder with the marker as a whole line. Prints one answer per note: added, had, none.
+# is the one in that folder with the marker as a whole line. Prints one answer per note: added, had, none;
+# with no block's file ("": the shortcut will add it), "ready " and the note's title instead of adding.
 ROLL_SCRIPT = r"""
 -- callrec-roll
 on run argv
@@ -1338,7 +1400,8 @@ on run argv
 	repeat while i + 4 ≤ (count of argv)
 		set newBody to ""
 		if item (i + 1) of argv is "1" then set newBody to read (POSIX file (item (i + 2) of argv)) as «class utf8»
-		set entryBody to read (POSIX file (item (i + 3) of argv)) as «class utf8»
+		set entryBody to ""
+		if item (i + 3) of argv is not "" then set entryBody to read (POSIX file (item (i + 3) of argv)) as «class utf8»
 		set end of todo to {item i of argv, item (i + 1) of argv, newBody, entryBody, item (i + 4) of argv}
 		set i to i + 5
 	end repeat
@@ -1378,6 +1441,8 @@ on run argv
 					set end of answers to "none"
 				else if body of theNote contains entryMarker then
 					set end of answers to "had"
+				else if entryBody is "" then
+					set end of answers to "ready " & (name of theNote)
 				else
 					set body of theNote to (body of theNote) & entryBody
 					set end of answers to "added"
@@ -1407,6 +1472,13 @@ def roll(c, d, v, p, account, folder):
     todo = roll_targets(c, d, v, p)
     if not todo:
         return 0
+    ticks = v.get("checklists") is True
+    if ticks:
+        # Never the AppleScript way instead: it would turn the note's checklists into plain bullets.
+        import notes_shortcut
+        wrong = notes_shortcut.problem()
+        if wrong:
+            raise RuntimeError(wrong)
     tmp = tempfile.mkdtemp(prefix="callrec-roll-")
     try:
         args = []
@@ -1417,7 +1489,7 @@ def roll(c, d, v, p, account, folder):
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(text)
                 paths.append(path)
-            args += [mark, "1" if make else "0", *paths, entry_marker(d)]
+            args += [mark, "1" if make else "0", paths[0], "" if ticks else paths[1], entry_marker(d)]
         try:
             # Each note is a search of the folder: more time for more of them, within one run's limit.
             r = subprocess.run(["/usr/bin/osascript", "-e", ROLL_SCRIPT, account, str(len(folder)), *folder, *args],
@@ -1430,7 +1502,21 @@ def roll(c, d, v, p, account, folder):
         shutil.rmtree(tmp, ignore_errors=True)
     if r.returncode != 0:
         raise RuntimeError(_notes_error(r.stderr or "") + " (action items and people notes)")
-    return r.stdout.split().count("added")
+    answers = r.stdout.rstrip("\n").split("\n")
+    if not ticks:
+        return answers.count("added")
+    if len(answers) != len(todo):
+        raise RuntimeError("Notes gave an answer that wasn't expected (action items and people notes)")
+    ready = [(a[len("ready "):], mark, block) for a, (mark, _, _, block) in zip(answers, todo) if a.startswith("ready ")]
+    for title, mark, block in ready:
+        for wait in (*SHORTCUT_WAITS, None):   # a note just made takes a moment to be found
+            if notes_shortcut.add(title, mark, block):
+                break
+            if wait is None:
+                raise RuntimeError("the checklists shortcut found no note, or several, with Call Recorder's line "
+                                   "(a copy, or one in another folder?)")
+            time.sleep(wait)
+    return len(ready)
 
 
 SEND = {"folder": to_folder, "webhook": to_webhook, "apple-notes": to_apple_notes}

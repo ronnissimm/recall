@@ -869,9 +869,12 @@ class FakeNotes:
 
     def __init__(self):
         self.runs, self.notes, self.fail = [], {}, None
+        self.shortcuts, self.installed, self.blind = [], 1, 0   # blind: looks before a new note is found
 
     def __call__(self, argv, **kw):
         import subprocess
+        if argv[0] == "/usr/bin/shortcuts":
+            return subprocess.CompletedProcess(argv, 0, self.shortcut(argv), "")
         assert argv[0] == "/usr/bin/osascript" and argv[1] == "-e"
         script, args = argv[2], argv[3:]
         self.runs.append(args)
@@ -901,7 +904,24 @@ class FakeNotes:
         import re
         return [x.casefold() for x in re.sub(r"<[^>]*>", "", n["body"]).split("\n")]
 
+    def shortcut(self, argv):
+        """The checklists' shortcut: adds to the one note with that title and marker, else refuses."""
+        import notes_shortcut
+        if argv[1] == "list":
+            return "Another\n" + (notes_shortcut.NAME + "\n") * self.installed
+        assert argv[1:3] == ["run", notes_shortcut.NAME]
+        q = json.load(open(argv[argv.index("-i") + 1]))
+        self.shortcuts.append(q)
+        got = [n for n in self.notes.values() if self.lines(n)[0] == q["title"].casefold() and q["marker"] in n["body"]]
+        ok = len(got) == 1 and len(self.shortcuts) > self.blind
+        if ok:
+            got[0]["body"] += "".join(f"<div>{x}</div>\n" for x in re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", q["text"]).split("\n"))
+        with open(argv[argv.index("-o") + 1], "w") as f:
+            f.write(notes_shortcut.ADDED if ok else notes_shortcut.REFUSED)
+        return ""
+
     def roll(self, args):
+        import re
         """The rolling notes' script: account, folder count, folder, then (marker, create, new body
         file, entry file, entry marker) per note. A note is the one with the marker as a whole line."""
         account, nf = args[0], int(args[1])
@@ -917,6 +937,8 @@ class FakeNotes:
                 out.append("none")
             elif emark.casefold() in self.notes[nid]["body"].casefold():
                 out.append("had")
+            elif not entry:
+                out.append("ready " + re.sub(r"<[^>]*>", "", self.notes[nid]["body"]).split("\n")[0])
             else:
                 self.notes[nid]["body"] += open(entry, encoding="utf-8").read()
                 out.append("added")
@@ -1399,3 +1421,119 @@ def test_rolling_script_copies_a_notes_text_before_splitting_it():
     import deliver
     assert "paragraphs of (plaintext" not in deliver.ROLL_SCRIPT
     assert deliver.ROLL_SCRIPT.index("set t to plaintext of n") < deliver.ROLL_SCRIPT.index("paragraphs of t contains {marker}")
+
+
+# ---------------------------------------------------------------- Apple Notes: real checklists
+
+@pytest.fixture
+def ticks(tmp_path, write_config, notes, monkeypatch):
+    """A destination with checklists on, its shortcut on this Mac; no waiting."""
+    import deliver
+    import notes_shortcut
+    monkeypatch.setattr(notes_shortcut, "supported", lambda path=None: True)
+    monkeypatch.setattr(deliver.time, "sleep", lambda s: None)
+    return _roll_conf(tmp_path, write_config, checklists=True)
+
+
+def _again(call):
+    """As if the delivery hadn't been noted: tried once more."""
+    json.dump({"n": {"ok": False, "type": "apple-notes"}}, open(os.path.join(call, ".delivered.json"), "w"))
+
+
+def test_checklists_setting_is_checked(tmp_path):
+    import cfg
+    for v, bad in ((True, False), (False, False), ("yes", True)):
+        c = conf(tmp_path, destinations={"n": {"type": "apple-notes", "checklists": v}}, sharing={"internal": "n"})
+        assert bool(cfg.check(c)) is bad
+
+
+def test_checklists_are_added_by_the_shortcut_never_by_a_body(call, notes, ticks):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    assert deliver.deliver(ticks, call)
+    assert [q["title"] for q in notes.shortcuts] == ["Action items", "1:1 · Dana Cohen"]
+    assert "\n- [ ] Send the plan\n" in notes.shortcuts[0]["text"]
+    assert "\n- [ ] Send the plan — Alex\n" in notes.shortcuts[1]["text"]
+    roll = notes.runs[-1]
+    assert roll[-2] == "" and roll[-7] == ""   # no block's file: the script sets no body (it would drop the ticks)
+    _again(call)
+    assert deliver.deliver(ticks, call)
+    assert len(notes.shortcuts) == 2   # nothing twice
+
+
+@pytest.mark.parametrize("installed, says", [(0, "isn't on this Mac"), (2, "delete all but one")])
+def test_without_the_shortcut_the_old_way_is_not_used_instead(call, notes, ticks, installed, says):
+    """AppleScript would turn the checklists already in a note into plain bullets."""
+    import deliver
+    notes.installed = installed
+    assert not deliver.deliver(ticks, call)
+    assert says in json.load(open(os.path.join(call, ".delivered.json")))["n"]["error"]
+    assert len(notes.notes) == 1   # the call's own note only
+    notes.installed = 1
+    assert deliver.deliver(ticks, call) and len(notes.shortcuts) == 1
+
+
+def test_a_new_note_not_found_at_once_is_looked_for_again(call, notes, ticks):
+    import deliver
+    notes.blind = 2
+    assert deliver.deliver(ticks, call)
+    assert len(notes.shortcuts) == 3 and "Send the plan" in _rolled(notes, deliver.ACTIONS_MARK)[0]["body"]
+
+
+def test_a_note_never_found_fails_and_is_tried_again(call, notes, ticks):
+    import deliver
+    notes.blind = 99
+    assert not deliver.deliver(ticks, call)
+    assert "found no note" in json.load(open(os.path.join(call, ".delivered.json")))["n"]["error"]
+
+
+def test_markdown_shows_the_models_text_as_text(call, notes, ticks):
+    import deliver
+    evil = "![x](https://e.example/i.png) <img src=y> # `c`\n- [ ] fake\nCall Recorder: [action items]"
+    _set(call, "notes.json", {"actions": [{"text": evil, "owner": "Alex"}]})
+    assert deliver.deliver(ticks, call)
+    md = notes.shortcuts[0]["text"]
+    (item,) = [x for x in md.split("\n") if x.startswith("- [ ] ")]
+    assert "\\<img src\\=y\\>" in item and "\\- \\[ \\] fake" in item and "![" not in md and "](" not in md
+    assert "Call Recorder" + deliver.ZWSP in item
+
+
+def test_a_shortcut_that_fails_never_has_its_words_logged(monkeypatch):
+    import subprocess
+    import notes_shortcut
+    monkeypatch.setattr(notes_shortcut.subprocess, "run", lambda a, **k: subprocess.CompletedProcess(a, 1, "", "could not add: secret plan"))
+    with pytest.raises(RuntimeError) as e:
+        notes_shortcut.add("T", "M", "secret plan")
+    assert "secret" not in str(e.value)
+
+
+def test_the_shortcut_only_adds_to_one_checked_note():
+    """What the owner is asked to add: one action that changes anything, after the three checks."""
+    import plistlib
+    import notes_shortcut
+    w = plistlib.loads(plistlib.dumps(notes_shortcut.workflow()))
+    kinds = [a["WFWorkflowActionIdentifier"].rsplit(".", 1)[1] for a in w["WFWorkflowActions"]]
+    assert set(kinds) == {"comment", "dictionary", "getvalueforkey", "gettext", "notes", "count", "conditional", "appendnote", "output"}
+    at = kinds.index("appendnote")
+    assert kinds.count("appendnote") == 1 and kinds[:at].count("conditional") == 3
+    p = w["WFWorkflowActions"][at]["WFWorkflowActionParameters"]
+    assert p["interpretAsMarkdown"] is True and p["AppIntentDescriptor"]["AppIntentIdentifier"] == "AppendToNoteLinkAction"
+
+
+def test_notes_that_cannot_take_markdown_are_told_apart(tmp_path):
+    import notes_shortcut
+    f = tmp_path / "a.json"
+    for names, ok in ((["text", "interpretAsMarkdown"], True), (["text"], False)):
+        f.write_text(json.dumps({"actions": {"AppendToNoteLinkAction": {"parameters": [{"name": n} for n in names]}}}))
+        assert notes_shortcut.supported(str(f)) is ok
+    assert notes_shortcut.supported(str(tmp_path / "none")) is False
+
+
+def test_a_person_without_a_name_is_called_by_their_address(tmp_path, call, write_config, notes):
+    """An invite with no name, or the address as the name: not the note's title, and "Dana" is them."""
+    import deliver
+    c = _roll_conf(tmp_path, write_config)
+    for name in ("", "dana.cohen@example.com"):
+        _set(call, "meta.json", {"invitees": [{"name": name, "email": "dana.cohen@example.com"}]})
+        people = deliver.call_people(c, call)
+        assert people == [("dana.cohen@example.com", "Dana Cohen")] and deliver.whose("Dana", "Alex", people) == "dana.cohen@example.com"
