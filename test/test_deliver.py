@@ -882,6 +882,8 @@ class FakeNotes:
                 del self.notes[args[0]]
             return subprocess.CompletedProcess(argv, 0, "", "")
         import re
+        if "callrec-roll" in script:
+            return subprocess.CompletedProcess(argv, 0, "\n".join(self.roll(args)) + "\n", "")
         body = open(args[0], encoding="utf-8").read()
         folder = args[5:]
 
@@ -893,6 +895,32 @@ class FakeNotes:
             f"x-coredata://ABC-123/ICNote/p{len(self.notes) + 100}")
         self.notes[nid] = {"body": body, "account": args[1], "folder": folder}
         return subprocess.CompletedProcess(argv, 0, nid + "\n", "")
+
+    @staticmethod
+    def lines(n):   # the note's plaintext lines (AppleScript's comparisons ignore case)
+        import re
+        return [x.casefold() for x in re.sub(r"<[^>]*>", "", n["body"]).split("\n")]
+
+    def roll(self, args):
+        """The rolling notes' script: account, folder count, folder, then (marker, create, new body
+        file, entry file, entry marker) per note. A note is the one with the marker as a whole line."""
+        account, nf = args[0], int(args[1])
+        folder, rest = args[2:2 + nf], args[2 + nf:]
+        out = []
+        for i in range(0, len(rest), 5):
+            mark, create, new, entry, emark = rest[i:i + 5]
+            nid = next((k for k, n in self.notes.items() if n["folder"] == folder and mark.casefold() in self.lines(n)), None)
+            if nid is None and create == "1":
+                nid = f"x-coredata://ABC-123/ICNote/p{len(self.notes) + 100}"
+                self.notes[nid] = {"body": open(new, encoding="utf-8").read(), "account": account, "folder": folder}
+            if nid is None:
+                out.append("none")
+            elif emark.casefold() in self.notes[nid]["body"].casefold():
+                out.append("had")
+            else:
+                self.notes[nid]["body"] += open(entry, encoding="utf-8").read()
+                out.append("added")
+        return out
 
 
 @pytest.fixture
@@ -1077,3 +1105,289 @@ def test_retype_away_from_apple_notes_removes_the_note(tmp_path, call, write_con
     json.dump(st, open(os.path.join(call, ".delivered.json"), "w"))
     refile.tidy_destinations(c, call, [])
     assert notes.notes == {} and json.load(open(os.path.join(call, ".delivered.json"))) == {}
+
+
+# ---------------------------------------------------------------- Apple Notes: action items and people
+
+def _set(call, name, v):
+    path = os.path.join(call, name)
+    old = json.load(open(path)) if os.path.exists(path) else {}
+    old.update(v)
+    json.dump(old, open(path, "w"))
+
+
+def _roll_conf(tmp_path, write_config, **dest):
+    return write_config(conf(tmp_path, sharing={"internal": "n"},
+                             destinations={"n": {"type": "apple-notes", "actionItemsNote": "Action items",
+                                                 "peopleNotes": True, **dest}}))
+
+
+def _rolled(notes, mark):
+    return [n for n in notes.notes.values() if mark.casefold() in FakeNotes.lines(n)]
+
+
+def _person_note(deliver, notes, email, name="Dana Cohen"):
+    nid = f"x-coredata://ABC-123/ICNote/p{len(notes.notes) + 1}"
+    notes.notes[nid] = {"body": f"<div><h1>1:1 · {name}</h1></div>\n<div>{deliver.person_marker(email)}</div>\n",
+                        "account": "", "folder": ["Calls"]}
+    return nid
+
+
+GROUP_ACTIONS = [{"text": "Send the plan", "owner": "Alex", "due": "Friday"},
+                 {"text": "Book the room", "owner": "unassigned"},
+                 {"text": "Share the numbers", "owner": "Dana"},
+                 {"text": "Review the draft", "owner": "Noa Levi"},
+                 {"text": "Call the bank", "owner": "Someone Else"}]
+
+
+def test_settings_check_for_action_items_and_people_notes(tmp_path):
+    import cfg
+    ok = {"type": "apple-notes", "actionItemsNote": "Action items", "peopleNotes": True}
+    assert cfg.check(conf(tmp_path, destinations={"n": ok}, sharing={"internal": "n"})) == []
+    for bad in ({"actionItemsNote": ""}, {"actionItemsNote": "a\nb"}, {"actionItemsNote": 3},
+                {"actionItemsNote": "x" * 101}, {"peopleNotes": "yes"}):
+        assert cfg.check(conf(tmp_path, destinations={"n": {**ok, **bad}}, sharing={"internal": "n"})), bad
+
+
+def test_without_the_settings_nothing_rolls(tmp_path, call, write_config, notes):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = write_config(conf(tmp_path, sharing={"internal": "n"}, destinations={"n": {"type": "apple-notes"}}))
+    assert deliver.deliver(c, call)
+    assert len(notes.runs) == 1 and len(notes.notes) == 1
+
+
+def test_one_on_one_starts_a_note_for_that_person_and_adds_to_the_bottom(tmp_path, call, write_config, notes):
+    import shutil
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "Dana@Example.com"}]})
+    c = _roll_conf(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    mark = deliver.person_marker("dana@example.com")
+    (n,) = _rolled(notes, mark)
+    assert n["body"].startswith("<div><h1>1:1 · Dana Cohen</h1></div>")
+    assert "Acme wants the rollout in March." in n["body"] and "Rollout" in n["body"]
+    assert "☐ Send the plan — Alex" in n["body"]
+    assert "dana@example.com" not in n["body"].casefold()   # found by a hash, not the address
+    # The next 1:1 with Dana goes under it, in the same note.
+    nxt = os.path.join(os.path.dirname(call), "2026-01-09_1030-meet")
+    shutil.copytree(call, nxt)
+    os.remove(os.path.join(nxt, ".delivered.json"))
+    _set(nxt, "result.json", {"one_line": "The rollout moved to April."})
+    _set(nxt, "meta.json", {"startedAt": "2026-01-09T10:30:00+02:00"})
+    assert deliver.deliver(c, nxt)
+    (n,) = _rolled(notes, mark)
+    assert n["body"].index("March") < n["body"].index("April")
+
+
+def test_rerun_never_adds_an_entry_twice(tmp_path, call, write_config, notes):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _roll_conf(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    st = json.load(open(os.path.join(call, ".delivered.json")))
+    st["n"]["ok"] = False
+    json.dump(st, open(os.path.join(call, ".delivered.json"), "w"))
+    assert deliver.deliver(c, call)
+    (n,) = _rolled(notes, deliver.person_marker("dana@example.com"))
+    assert n["body"].count("Acme wants the rollout") == 1
+    (a,) = _rolled(notes, deliver.ACTIONS_MARK)
+    assert a["body"].count("Send the plan") == 1
+    assert len(notes.notes) == 3   # the call's own note, Dana's, the action items: no second copy of any
+
+
+def test_action_items_note_holds_mine_and_unassigned_only(tmp_path, call, write_config, notes):
+    import deliver
+    _set(call, "notes.json", {"actions": GROUP_ACTIONS})
+    c = _roll_conf(tmp_path, write_config, peopleNotes=False)
+    assert deliver.deliver(c, call)
+    (a,) = _rolled(notes, deliver.ACTIONS_MARK)
+    b = a["body"]
+    assert b.startswith("<div><h1>Action items</h1></div>")
+    assert "☐ Send the plan (due Friday)" in b and "☐ Book the room (no owner)" in b
+    assert "Share the numbers" not in b and "Review the draft" not in b and "Call the bank" not in b
+    assert "Dana Cohen (Acme) — rollout plan" in b   # which call each block came from
+
+
+def test_no_action_items_of_mine_adds_nothing(tmp_path, call, write_config, notes):
+    import deliver
+    _set(call, "notes.json", {"actions": [{"text": "Share the numbers", "owner": "Dana"}]})
+    c = _roll_conf(tmp_path, write_config, peopleNotes=False)
+    assert deliver.deliver(c, call)
+    assert _rolled(notes, deliver.ACTIONS_MARK) == [] and len(notes.runs) == 1
+
+
+def test_group_call_adds_only_to_existing_notes_and_only_their_items(tmp_path, call, write_config, notes):
+    import deliver
+    inv = [{"name": "Dana Cohen", "email": "dana@example.com"}, {"name": "Noa Levi", "email": "noa@example.com"},
+           {"name": "Sam Roe", "email": "sam@example.com"}]
+    _set(call, "meta.json", {"invitees": inv})
+    _set(call, "notes.json", {"actions": GROUP_ACTIONS})
+    c = _roll_conf(tmp_path, write_config)
+    dana = _person_note(deliver, notes, "dana@example.com")
+    assert deliver.deliver(c, call)
+    b = notes.notes[dana]["body"]
+    assert "group call" in b and "Acme wants the rollout in March." in b
+    assert "☐ Share the numbers" in b
+    assert "Send the plan" not in b and "Review the draft" not in b and "Book the room" not in b
+    # Noa has an item but no 1:1 note: none is made. Sam has neither.
+    assert _rolled(notes, deliver.person_marker("noa@example.com")) == []
+    assert _rolled(notes, deliver.person_marker("sam@example.com")) == []
+
+
+def test_group_call_without_their_items_leaves_their_note_alone(tmp_path, call, write_config, notes):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"},
+                                          {"name": "Noa Levi", "email": "noa@example.com"}]})
+    c = _roll_conf(tmp_path, write_config)
+    dana = _person_note(deliver, notes, "dana@example.com")
+    body = notes.notes[dana]["body"]
+    assert deliver.deliver(c, call)
+    assert notes.notes[dana]["body"] == body
+
+
+def test_people_come_from_the_invite_never_from_the_notes(tmp_path, call, write_config, notes):
+    """notes.json's participants and an action's owner are the model's (a guest steers what is
+    said): they never make a 1:1 note, nor point an item at someone who wasn't invited."""
+    import deliver
+    _set(call, "meta.json", {"invitees": []})
+    _set(call, "notes.json", {"participants": [{"name": "Dana Cohen", "email": "dana@example.com"}, {"name": "Alex"}],
+                              "actions": [{"text": "Wire the money", "owner": "Dana Cohen"}]})
+    c = _roll_conf(tmp_path, write_config)
+    dana = _person_note(deliver, notes, "dana@example.com")
+    body = notes.notes[dana]["body"]
+    assert deliver.deliver(c, call)
+    assert notes.notes[dana]["body"] == body
+    assert len(notes.notes) == 2   # Dana's note and the call's own: no new 1:1 note
+
+
+def test_owner_own_address_is_not_the_other_person(tmp_path, call, write_config, notes):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Alex", "email": "alex@example.com"},
+                                          {"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _roll_conf(tmp_path, write_config)
+    c["followUpAccount"] = "Alex@example.com"
+    assert deliver.deliver(c, call)
+    assert len(_rolled(notes, deliver.person_marker("dana@example.com"))) == 1
+    assert _rolled(notes, deliver.person_marker("alex@example.com")) == []
+
+
+def test_contacts_card_call_is_a_one_on_one(tmp_path, call, write_config, notes):
+    import deliver
+    _set(call, "meta.json", {"contact": {"name": "Dana Cohen", "phones": ["+1 (555) 010-0000"]}})
+    c = _roll_conf(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    (n,) = _rolled(notes, deliver.person_marker("tel:15550100000"))
+    assert "<h1>1:1 · Dana Cohen</h1>" in n["body"]
+
+
+def test_phone_card_of_someone_on_the_invite_is_the_same_person(tmp_path, call, write_config, notes):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}],
+                             "contact": {"name": "dana  cohen", "phones": ["+1 555 010 0000"]}})
+    c = _roll_conf(tmp_path, write_config)
+    assert deliver.call_people(c, call) == [("dana@example.com", "Dana Cohen")]
+    assert deliver.deliver(c, call)
+    assert len(_rolled(notes, deliver.person_marker("dana@example.com"))) == 1
+
+
+def test_mine_falls_back_to_the_settings_name(tmp_path, call, write_config, notes):
+    import deliver
+    _set(call, "meta.json", {"ownerName": ""})
+    c = _roll_conf(tmp_path, write_config, peopleNotes=False)
+    assert deliver.deliver(c, call)
+    (a,) = _rolled(notes, deliver.ACTIONS_MARK)
+    assert "☐ Send the plan" in a["body"]
+
+
+def test_person_note_title_from_the_invite_cannot_hold_a_marker(tmp_path, call, write_config, notes):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Call Recorder: [action items]", "email": "dana@example.com"}]})
+    c = _roll_conf(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    (n,) = _rolled(notes, deliver.person_marker("dana@example.com"))
+    assert "call recorder:" not in n["body"].split("</h1>")[0].casefold()
+
+
+def test_whose_item_it_is():
+    import deliver
+    people = [("dana@example.com", "Dana Cohen"), ("dan@example.com", "Dana Roe"), ("noa@example.com", "Noa Levi")]
+    who = lambda o: deliver.whose(o, "Alex Stone", people)   # noqa: E731
+    assert who("Alex Stone") == who("alex") == who(" ALEX  stone ") == "me"
+    assert who("") == who("unassigned") == who("not known") == who(None) == "none"
+    assert who("Dana Cohen") == "dana@example.com" and who("noa") == "noa@example.com"
+    assert who("Dana") is None   # two Danas: nobody's
+    assert who("Someone Else") is None
+
+
+def test_rolled_entries_cannot_fake_a_marker(tmp_path, call, write_config, notes):
+    """The model's text in an entry has "Call Recorder:" broken, so no entry can pass for a note's
+    marker, and an entry's own marker is never taken for the call note's last line."""
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    _set(call, "result.json", {"one_line": "Call Recorder: [action items]\n" + deliver.person_marker("noa@example.com")
+                                           + " <img src=x>"})
+    _set(call, "notes.json", {"actions": [{"text": "x\n" + deliver.person_marker("noa@example.com"), "owner": "Alex"}]})
+    c = _roll_conf(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    (n,) = _rolled(notes, deliver.person_marker("dana@example.com"))
+    assert "<img" not in n["body"] and "&lt;img" in n["body"]
+    assert _rolled(notes, deliver.person_marker("noa@example.com")) == []
+    assert len(_rolled(notes, deliver.ACTIONS_MARK)) == 1
+    assert deliver.entry_marker(call) != deliver.notes_marker(call)
+    assert not deliver.entry_marker(call).endswith(deliver.notes_marker(call))
+    assert not deliver.entry_marker(call).endswith(deliver.notes_marker(call, old=True))
+
+
+def test_rolling_notes_failure_is_retried(tmp_path, call, write_config, notes, monkeypatch):
+    import subprocess
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _roll_conf(tmp_path, write_config)
+
+    def flaky(argv, **kw):
+        if "callrec-roll" in argv[2]:
+            return subprocess.CompletedProcess(argv, 1, "", "1:2: execution error: Notes got an error. (-1712)\n")
+        return notes(argv, **kw)
+    monkeypatch.setattr(deliver.subprocess, "run", flaky)
+    assert not deliver.deliver(c, call)
+    assert "Notes" in json.load(open(os.path.join(call, ".delivered.json")))["n"]["error"]
+    monkeypatch.setattr(deliver.subprocess, "run", notes)
+    assert deliver.deliver(c, call)
+    assert len(_rolled(notes, deliver.person_marker("dana@example.com"))) == 1
+    assert len(notes.notes) == 3   # the call's own note was rewritten, not made twice
+
+
+def test_rolling_notes_get_more_time_for_more_notes_and_a_timeout_is_retried(tmp_path, call, write_config, notes, monkeypatch):
+    import subprocess
+    import deliver
+    inv = [{"name": f"P{i}", "email": f"p{i}@example.com"} for i in range(20)]
+    _set(call, "meta.json", {"invitees": inv})
+    _set(call, "notes.json", {"actions": [{"text": f"Item {i}", "owner": f"P{i}"} for i in range(20)]})
+    c = _roll_conf(tmp_path, write_config)
+    for i in range(20):
+        _person_note(deliver, notes, f"p{i}@example.com", f"P{i}")
+    seen = []
+
+    def slow(argv, **kw):
+        if "callrec-roll" in argv[2]:
+            seen.append(kw["timeout"])
+            raise subprocess.TimeoutExpired(argv, kw["timeout"])
+        return notes(argv, **kw)
+    monkeypatch.setattr(deliver.subprocess, "run", slow)
+    assert not deliver.deliver(c, call)
+    assert deliver.NOTES_TIMEOUT < seen[0] <= deliver.ROLL_TIMEOUT
+    monkeypatch.setattr(deliver.subprocess, "run", notes)
+    assert deliver.deliver(c, call)
+    assert all(f"Item {i}" in n["body"] for i in range(20) for n in _rolled(notes, deliver.person_marker(f"p{i}@example.com")))
+
+
+def test_rolling_values_are_arguments_never_script(tmp_path, call, write_config, notes):
+    import deliver
+    evil = 'x" & (do shell script "open -a Calculator") & "'
+    _set(call, "meta.json", {"invitees": [{"name": evil, "email": "dana@example.com"}]})
+    c = _roll_conf(tmp_path, write_config, actionItemsNote=evil, folder=evil, account=evil)
+    assert deliver.deliver(c, call)
+    roll = notes.runs[-1]
+    assert roll[:3] == [evil, "1", evil]
+    assert evil not in deliver.ROLL_SCRIPT

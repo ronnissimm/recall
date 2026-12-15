@@ -29,6 +29,9 @@ Destination types:
            Notes' default account). A re-run rewrites the same note. macOS asks once to let Call Recorder
            control Notes. The note is plain formatted text: no links or anything that loads; the key
            screenshots, if any, are inside the note itself (data: pictures, never an address).
+           "actionItemsNote": "Action items" also adds the owner's action items (and those nobody
+           owns) from every call to one note of that title; "peopleNotes": true keeps one note per
+           person the owner has 1:1s with (see "Apple Notes: action items and people" below).
 
 include: what goes besides the participants, subjects, action items and follow-ups: "summary"
 (summary.md), "feedback" (feedback.md and moments.json, where the call got coaching), "transcript"
@@ -115,6 +118,11 @@ def problem(name, v):
             return f"destinations.{name}.folder must be a Notes folder's name (like \"Calls\", or \"Work/Calls\" for one inside another)"
         if a is not None and not (isinstance(a, str) and a.strip() and len(a) <= 100 and not CONTROL.search(a)):
             return f"destinations.{name}.account must be the name of an account in Notes (like \"iCloud\"), or left out for the default"
+        t = v.get("actionItemsNote")
+        if t is not None and not (isinstance(t, str) and t.strip() and len(t) <= 100 and not CONTROL.search(t)):
+            return f"destinations.{name}.actionItemsNote must be the title of the note that collects your action items (like \"Action items\"), or left out"
+        if v.get("peopleNotes") is not None and not isinstance(v.get("peopleNotes"), bool):
+            return f"destinations.{name}.peopleNotes must be true or false"
     return None
 
 
@@ -1102,6 +1110,9 @@ def to_apple_notes(c, d, name, v, before):
     where = "Notes › " + " › ".join(([account] if account else []) + folder)
     if not NOTE_ID.match(nid):
         raise RuntimeError("Notes answered with something that isn't a note's id")
+    # After the call's own note: a failure here is tried again with it (that note is found again by
+    # its marker; a block a note already holds is not added twice).
+    roll(c, d, v, p, account, folder)
     return {"where": where, "id": nid}
 
 
@@ -1158,6 +1169,267 @@ def remove_apple_note(v, dest=None):
     except (OSError, subprocess.SubprocessError):
         return False
     return r.returncode == 0
+
+
+# ---------------------------------------------------------------- Apple Notes: action items and people
+
+# Two long notes that every call adds to, in the destination's folder, beside the calls' own notes:
+#   actionItemsNote: "<title>"   the owner's action items (theirs, and those nobody owns) from every call
+#   peopleNotes: true            one note per person the owner has 1:1s with: each 1:1's summary and
+#                                action items, and from a group call with them, its one line and their items
+# Each call's block goes at the bottom, once: it ends with entry_marker(d), and a note that already holds
+# it gets nothing (a re-run, another try). The owner's own edits to these notes stay.
+#
+# Who a call was with is the recorder's own word (meta.json's invitees and Contacts card, people.py),
+# never notes.json's participants: the model read the call, and a guest steers what is said. So no
+# call starts a note for, or adds to the note of, someone who wasn't invited. Who owns an item is the
+# model's word (notes.json "owner"), matched only against those invited people and the owner's name.
+# A group call adds only to a note that already exists (the owner had a 1:1 with that person).
+#
+# A note is found by its marker line (ACTIONS_MARK, person_marker), as a whole line: the model's text
+# never holds one, since "Call Recorder:" in it is broken (MARKER_WORDS), as in the calls' own notes.
+ACTIONS_MARK = "Call Recorder: [action items]"
+PEOPLE_MAX = 20     # people on one call looked at (the app keeps at most 20 invitees)
+ROLL_TIMEOUT = 300  # s: the one osascript run for all of a call's rolling notes, at most
+NOT_OWNED = re.compile(r"^\s*(unassigned|not assigned|no one|nobody|not known|unknown|n/?a|none|tbd|-+|—|\?+)\s*\.?\s*$", re.I)
+
+
+def person_marker(key):
+    """The line under a person's note's title that tells it apart: a hash of their address (or
+    "tel:<digits>"), so the note never shows the address and the same person finds the same note."""
+    return "Call Recorder: [person " + hashlib.sha256(key.strip().lower().encode()).hexdigest()[:16] + "]"
+
+
+def entry_marker(d):
+    """The line that ends one call's block in a rolling note. Never a call note's marker: that ends
+    with "[<folder>]", this with "[entry <folder>]"."""
+    return "Call Recorder: [entry " + re.sub(r"[^\w.-]", "_", os.path.basename(d))[:120] + "]"
+
+
+def _plain(v, n=100):
+    """A name as one plain line."""
+    return re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f]", " ", v)).strip()[:n] if isinstance(v, str) else ""
+
+
+def call_people(c, d):
+    """The people on the call besides the owner, as the recorder knows them: [(key, name)], one per
+    invited address and one for the Contacts card (key: its first address, else "tel:<digits>").
+    The owner's own address (followUpAccount) is never one. Nothing a session wrote counts."""
+    import people as who
+    m = who.meta(d)
+    own = who.email(c.get("followUpAccount") if isinstance(c.get("followUpAccount"), str) else "").lower()
+    card = who.card(m)
+    cmails = sorted({e.lower() for e in (who.email(x) for x in who.rows_of(card.get("emails"))) if e} - {own})
+    phones = []
+    for p in who.rows_of(card.get("phones")):
+        digits = re.sub(r"\D", "", p)
+        if 7 <= len(digits) <= 15 and digits not in phones:
+            phones.append(digits)
+    out, seen, card_name = [], set(), _plain(card.get("name"))
+    for a in who.invitees(d, m, older=False):
+        e = who.email(a.get("email")).lower()
+        if not e or e == own or e in seen:
+            continue
+        seen.add(e)
+        if e in cmails:
+            card_name = card_name or _plain(a.get("name"))
+            continue
+        out.append((e, _plain(a.get("name")) or e.split("@")[0]))
+    keys = cmails + ["tel:" + p for p in phones]
+    if keys and not cmails and card_name and any(_name_key(n) == _name_key(card_name) for _, n in out):
+        keys = []   # a phone-only card of someone on the invite (by the same name): the same person
+    if keys:
+        out.append((keys[0], card_name or (cmails[0].split("@")[0] if cmails else "+" + phones[0])))
+    return out[:PEOPLE_MAX]
+
+
+def whose(owner, me, people):
+    """Whose an action item is, from its "owner" text: "me" (the recorder's owner), "none" (nobody's),
+    one of `people`'s keys, or None (someone else, or a first name more than one person has)."""
+    o = _name_key(owner) if isinstance(owner, str) else ""
+    if not o or NOT_OWNED.match(o) or UNKNOWN.match(o):
+        return "none"
+    named = [("me", _name_key(me))] + [(k, _name_key(n)) for k, n in people]
+    named = [(k, n) for k, n in named if n]
+    full = [k for k, n in named if n == o]
+    if full:
+        return full[0] if len(set(full)) == 1 else None
+    if " " not in o:
+        first = {k for k, n in named if n.split()[0] == o}
+        if len(first) == 1:
+            return first.pop()
+    return None
+
+
+def _esc(s):
+    import html
+    return html.escape(s, quote=True)
+
+
+def _item(x, tail=""):
+    text = _s(x.get("text"), 1000)
+    due = _s(x.get("due"), 100)
+    return f"<li>☐ {_inline(text)}{_esc(f' (due {due})') if due else ''}{_esc(tail)}</li>"
+
+
+def _entry(d, p, lines):
+    """One call's block for a rolling note: a heading with when and what the call was, `lines` (HTML
+    made here), and the block's marker. The model's "Call Recorder:" is broken, as in notes_html."""
+    when = p["started_at"][:16].replace("T", " ") if p["started_at"] else ""
+    head = " · ".join(x for x in (when, _plain(p["title"], 300)) if x)
+    body = "\n".join([f"<div><h2>{_esc(head)}</h2></div>"] + lines)
+    body = MARKER_WORDS.sub(lambda m: m.group(1) + ZWSP + ":", body)
+    return f"<div><br></div>\n{body}\n<div>{entry_marker(d)}</div>\n"
+
+
+def _new_note(title, mark):
+    # A person's name is the invite's (its sender chose it): "Call Recorder:" in it is broken too.
+    title = MARKER_WORDS.sub(lambda m: m.group(1) + ZWSP + ":", _esc(title))
+    return f"<div><h1>{title}</h1></div>\n<div>{mark}</div>\n"
+
+
+def roll_targets(c, d, v, p):
+    """What this call adds to the rolling notes: [(marker, make it when missing, new note's body, block)]."""
+    actions = [x for x in p["actions"] if _s(x.get("text"))]
+    people = call_people(c, d) if v.get("peopleNotes") is True else []
+    me = p["owner"] or _plain(c.get("ownerName"))   # meta.json's, else the settings'
+    owned = [(x, whose(x.get("owner"), me, people)) for x in actions]
+    out = []
+    title = v.get("actionItemsNote")
+    if isinstance(title, str) and title.strip():
+        mine = [_item(x, "" if k == "me" else " (no owner)") for x, k in owned if k in ("me", "none")]
+        if mine:
+            out.append((ACTIONS_MARK, True, _new_note(title.strip(), ACTIONS_MARK),
+                        _entry(d, p, ["<ul>"] + mine + ["</ul>"])))
+    if v.get("peopleNotes") is not True:
+        return out
+    one_line = [f"<div>{_inline(_s(p['one_line'], 1000))}</div>"] if _s(p["one_line"]) else []
+    if len(people) == 1:
+        key, name = people[0]
+        names = dict(people)
+        subjects = [f"<li>{_inline(_s(x.get('title'), 300))}{_esc(': ' + _s(x.get('detail'), 500)) if _s(x.get('detail')) else ''}</li>"
+                    for x in p["subjects"] if _s(x.get("title"))]
+        items = [_item(x, " — " + ((me or "you") if k == "me" else names.get(k) or _plain(x.get("owner")) or "no owner")
+                       if k != "none" else " (no owner)") for x, k in owned]
+        lines = one_line + (["<ul>"] + subjects + ["</ul>"] if subjects else []) \
+            + (["<div><b>Action items</b></div>", "<ul>"] + items + ["</ul>"] if items else [])
+        out.append((person_marker(key), True, _new_note(f"1:1 · {name}", person_marker(key)), _entry(d, p, lines)))
+    elif len(people) > 1:
+        for key, _ in people:
+            theirs = [_item(x) for x, k in owned if k == key]
+            if theirs:
+                lines = ["<div><i>From a group call</i></div>"] + one_line + ["<ul>"] + theirs + ["</ul>"]
+                out.append((person_marker(key), False, "", _entry(d, p, lines)))
+    return out
+
+
+# Run by /usr/bin/osascript with every value as an argument (never pasted into the script): the account,
+# the folder (its number of parts, then the parts), then five per note: its marker, "1" to make it when
+# missing, the file with a new note's body, the file with this call's block, the block's marker. A note
+# is the one in that folder with the marker as a whole line. Prints one answer per note: added, had, none.
+ROLL_SCRIPT = r"""
+-- callrec-roll
+on run argv
+	set accountName to item 1 of argv
+	set nf to (item 2 of argv) as integer
+	set folderPath to items 3 thru (2 + nf) of argv
+	set todo to {}
+	set i to 3 + nf
+	repeat while i + 4 ≤ (count of argv)
+		set newBody to ""
+		if item (i + 1) of argv is "1" then set newBody to read (POSIX file (item (i + 2) of argv)) as «class utf8»
+		set entryBody to read (POSIX file (item (i + 3) of argv)) as «class utf8»
+		set end of todo to {item i of argv, item (i + 1) of argv, newBody, entryBody, item (i + 4) of argv}
+		set i to i + 5
+	end repeat
+	set answers to {}
+	set wasRunning to application "Notes" is running
+	try
+		tell application "Notes"
+			if accountName is "" then
+				set acc to default account
+			else
+				if not (exists account accountName) then error "no account named " & accountName & " in Notes" number 1001
+				set acc to account accountName
+			end if
+			set f to missing value
+			repeat with seg in folderPath
+				set segName to seg as text
+				if f is missing value then
+					if not (exists folder segName of acc) then make new folder at acc with properties {name:segName}
+					set f to folder segName of acc
+				else
+					if not (exists folder segName of f) then make new folder at f with properties {name:segName}
+					set f to folder segName of f
+				end if
+			end repeat
+			repeat with job in todo
+				set {marker, makeIt, newBody, entryBody, entryMarker} to contents of job
+				set theNote to missing value
+				repeat with n in (notes of f whose body contains marker)
+					if paragraphs of (plaintext of n) contains {marker} then
+						set theNote to contents of n
+						exit repeat
+					end if
+				end repeat
+				if theNote is missing value and makeIt is "1" then set theNote to make new note at f with properties {body:newBody}
+				if theNote is missing value then
+					set end of answers to "none"
+				else if body of theNote contains entryMarker then
+					set end of answers to "had"
+				else
+					set body of theNote to (body of theNote) & entryBody
+					set end of answers to "added"
+				end if
+			end repeat
+		end tell
+	on error msg number num
+		if not wasRunning then tell application "Notes" to quit
+		error msg number num
+	end try
+	if not wasRunning then
+		try
+			tell application "Notes" to quit
+		end try
+	end if
+	set AppleScript's text item delimiters to linefeed
+	return answers as text
+end run
+"""
+
+
+def roll(c, d, v, p, account, folder):
+    """Adds this call's blocks to the rolling notes (one osascript run for all). Raises when Notes
+    didn't take them; a later try adds only what is still missing."""
+    import shutil
+    import tempfile
+    todo = roll_targets(c, d, v, p)
+    if not todo:
+        return 0
+    tmp = tempfile.mkdtemp(prefix="callrec-roll-")
+    try:
+        args = []
+        for i, (mark, make, new, entry) in enumerate(todo):
+            paths = []
+            for kind, text in (("new", new), ("entry", entry)):
+                path = os.path.join(tmp, f"{i}-{kind}.html")
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                paths.append(path)
+            args += [mark, "1" if make else "0", *paths, entry_marker(d)]
+        try:
+            # Each note is a search of the folder: more time for more of them, within one run's limit.
+            r = subprocess.run(["/usr/bin/osascript", "-e", ROLL_SCRIPT, account, str(len(folder)), *folder, *args],
+                               capture_output=True, text=True, timeout=min(NOTES_TIMEOUT + 15 * len(todo), ROLL_TIMEOUT))
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("Notes took too long to answer (action items and people notes)") from None
+        except OSError as e:
+            raise RuntimeError(f"could not run osascript: {e.strerror or type(e).__name__}") from None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if r.returncode != 0:
+        raise RuntimeError(_notes_error(r.stderr or "") + " (action items and people notes)")
+    return r.stdout.split().count("added")
 
 
 SEND = {"folder": to_folder, "webhook": to_webhook, "apple-notes": to_apple_notes}
