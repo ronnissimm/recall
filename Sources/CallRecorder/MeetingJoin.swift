@@ -360,7 +360,9 @@ final class MeetingJoin {
                                       may: { e, byLink in
                                           Self.mayBeTheCall(organizer: e.organizer?.isCurrentUser == true, status: Self.ownStatus(e),
                                                             from: Self.organizerAddress(e), teammates: mates, byLink: byLink)
-                                      })
+                                      },
+                                      unanswered: { Self.isUnanswered(organizer: $0.organizer?.isCurrentUser == true, status: Self.ownStatus($0)) },
+                                      withOthers: { e in Self.people(e).contains { ($0["me"] as? Bool) != true } })
             guard let e = pick else { return nil }
             let people = Self.people(e)
             let texts = [e.url?.absoluteString, e.location, e.notes]
@@ -380,12 +382,17 @@ final class MeetingJoin {
     ///    no will do (`may` with byLink true);
     /// 2. else (no event carries it, or a native app's call has no address) the events with a link on
     ///    the call's service (`service`, such as "Zoom"), by the stricter rule (byLink false); never by
-    ///    a link that provably names another meeting than the call's address (isOtherMeeting);
+    ///    a link that provably names another meeting than the call's address (isOtherMeeting). One the
+    ///    owner answered comes before one left unanswered (`unanswered`); and an unanswered one isn't the
+    ///    call when another meeting with people (`withOthers`), not declined, starts at about the same
+    ///    time: the owner may as well be in that one (a company event's link, and a small meeting
+    ///    without one). No event is better than the wrong people;
     /// 3. else, only for a call with no address on a service meetings aren't sent links for (WhatsApp,
     ///    FaceTime, a phone, a manual recording), an event with no meeting link: such a call may be it.
     ///    Never for a Zoom, Teams or Meet call: a lunch with no link isn't that call.
     static func callEvent<E>(_ events: [E], meetingURL: String, service: String, at now: Date,
-                             start: (E) -> Date, texts: (E) -> [String?], may: (E, Bool) -> Bool) -> E? {
+                             start: (E) -> Date, texts: (E) -> [String?], may: (E, Bool) -> Bool,
+                             unanswered: (E) -> Bool, withOthers: (E) -> Bool) -> E? {
         let withLinks = events.map { (event: $0, links: MeetingLink.all(in: texts($0))) }
         if !meetingURL.isEmpty,
            let e = nearest(withLinks.filter { c in c.links.contains { l in l.isSameMeeting(as: meetingURL) } && may(c.event, true) },
@@ -395,12 +402,19 @@ final class MeetingJoin {
         let svc = service.lowercased()
         // A link on the service that provably names another meeting (another Meet room, another Zoom
         // number) doesn't count: the owner is in a different meeting from that event's.
-        if !svc.isEmpty,
-           let e = nearest(withLinks.filter { c in
-                               c.links.contains { l in svc.contains(l.serviceWord) && !l.isOtherMeeting(than: meetingURL) } && may(c.event, false)
-                           },
-                           to: now, start: start) {
-            return e
+        if !svc.isEmpty {
+            func fits(_ c: (event: E, links: [MeetingLink])) -> Bool {
+                c.links.contains { l in svc.contains(l.serviceWord) && !l.isOtherMeeting(than: meetingURL) } && may(c.event, false)
+            }
+            let fitting = withLinks.filter(fits)
+            if let e = nearest(fitting.filter { !unanswered($0.event) }, to: now, start: start) { return e }
+            if let e = nearest(fitting, to: now, start: start) {
+                // `may` with byLink true: any answer but no.
+                let rival = withLinks.contains { c in
+                    !fits(c) && withOthers(c.event) && may(c.event, true) && abs(start(c.event).timeIntervalSince(start(e))) <= 15 * 60
+                }
+                return rival ? nil : e
+            }
         }
         guard meetingURL.isEmpty, !MeetingLink.isLinkService(service) else { return nil }
         return nearest(withLinks.filter { c in c.links.isEmpty && may(c.event, false) }, to: now, start: start)
@@ -501,6 +515,11 @@ final class MeetingJoin {
                              byLink: Bool = false) -> Bool {
         if byLink { return status != .declined }
         return status == nil || mayBrief(organizer: organizer, status: status, from: from, teammates: teammates)
+    }
+
+    /// An invite the owner was sent and hasn't answered.
+    static func isUnanswered(organizer: Bool, status: EKParticipantStatus?) -> Bool {
+        !organizer && (status == .pending || status == .unknown)
     }
 
     /// The owner's own answer to an event's invite; nil when the owner isn't on its list.
