@@ -1367,7 +1367,8 @@ on run argv
 				set {marker, makeIt, newBody, entryBody, entryMarker} to contents of job
 				set theNote to missing value
 				repeat with n in (notes of f whose body contains marker)
-					if paragraphs of (plaintext of n) contains {marker} then
+					set t to plaintext of n   -- a copy first: Notes can't give a note's paragraphs itself
+					if paragraphs of t contains {marker} then
 						set theNote to contents of n
 						exit repeat
 					end if

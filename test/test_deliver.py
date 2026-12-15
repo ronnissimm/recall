@@ -1391,3 +1391,11 @@ def test_rolling_values_are_arguments_never_script(tmp_path, call, write_config,
     roll = notes.runs[-1]
     assert roll[:3] == [evil, "1", evil]
     assert evil not in deliver.ROLL_SCRIPT
+
+
+def test_rolling_script_copies_a_notes_text_before_splitting_it():
+    """Notes refuses "paragraphs of (plaintext of n)" (seen on a real Mac: every call after a note's
+    first one failed); the text must be in a variable first. The stand-in above can't show this."""
+    import deliver
+    assert "paragraphs of (plaintext" not in deliver.ROLL_SCRIPT
+    assert deliver.ROLL_SCRIPT.index("set t to plaintext of n") < deliver.ROLL_SCRIPT.index("paragraphs of t contains {marker}")
