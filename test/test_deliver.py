@@ -1537,3 +1537,11 @@ def test_a_person_without_a_name_is_called_by_their_address(tmp_path, call, writ
         _set(call, "meta.json", {"invitees": [{"name": name, "email": "dana.cohen@example.com"}]})
         people = deliver.call_people(c, call)
         assert people == [("dana.cohen@example.com", "Dana Cohen")] and deliver.whose("Dana", "Alex", people) == "dana.cohen@example.com"
+
+
+def test_every_rolling_notes_line_has_a_word_no_other_note_has():
+    """Shortcuts' search goes by words anywhere in a note: with only "action items" in the line it also
+    found every call's own note, and refused (seen on a real Mac)."""
+    import deliver
+    for mark in (deliver.ACTIONS_MARK, deliver.person_marker("dana@example.com")):
+        assert re.search(r" [0-9a-f]{16}\]$", mark)

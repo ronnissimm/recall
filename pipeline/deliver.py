@@ -1192,7 +1192,9 @@ def remove_apple_note(v, dest=None):
 #
 # A note is found by its marker line (ACTIONS_MARK, person_marker), as a whole line: the model's text
 # never holds one, since "Call Recorder:" in it is broken (MARKER_WORDS), as in the calls' own notes.
-ACTIONS_MARK = "Call Recorder: [action items]"
+# The code in it is for the checklists' shortcut: Shortcuts' search goes by words, anywhere in a note, and
+# every call's own note has the words "Action items" and "Call Recorder" (seen on a real Mac: it found them all).
+ACTIONS_MARK = "Call Recorder: [action items f03a8741d620c815]"
 PEOPLE_MAX = 20     # people on one call looked at (the app keeps at most 20 invitees)
 SHORTCUT_WAITS = (1, 3, 6)   # s: between looks for a note the shortcut didn't find
 ROLL_TIMEOUT = 300  # s: the one osascript run for all of a call's rolling notes, at most
