@@ -219,7 +219,11 @@ rm -f "$DIR/earlier.md"   # never one from an earlier attempt, made for other se
 # (the analysis session didn't finish), that draft is dropped below (PREP_WRITTEN).
 rm -f "$DIR/prep.md"; PREP_WRITTEN=0
 if [ "$ROLE" = filing ]; then "$PY" "$HERE/prep.py" "$DIR" 2>&1 | tail -1 || true; fi
-[ -f "$DIR/prep.md" ] && PREP_WRITTEN=1
+# .prep-given stays: a later run (one session, after this one was cut short) may still find this
+# run's draft, or a page with the brief on it, so no follow-up draft of this call stands without
+# the analysis session's.
+if [ -f "$DIR/prep.md" ]; then PREP_WRITTEN=1; touch "$DIR/.prep-given"; fi
+[ -f "$DIR/.prep-given" ] && PREP_WRITTEN=1
 
 PROMPT="$("$PY" "$HERE/build_prompt.py" "$HERE/prompt.md" "$DIR" $ROLE)"; prc=$?
 if [ $prc -eq 3 ]; then echo "nowhere to file calls set up yet (Notion or another destination); holding the call until there is"; exit "$EXIT_NEEDS_SETUP"; fi
@@ -318,6 +322,7 @@ finish() {
   trap '' TERM HUP INT   # a second signal must not cut the cleanup short
   stop_sessions 3
   note_left
+  rm -f "$DIR/prep.md" "$DIR"/prep.md.tmp*   # the brief: only for this run's filing session
   rm -f "$LOCK/owner"; rmdir "$LOCK" 2>/dev/null; rm -f "$CALLREC_GUARD_FILE" "$CALLREC_GUARD_FILE".tmp* "$CALLREC_GUARD_FILE.lock" "$CALLREC_VOICE_FILE" "$CALLREC_VOICE_FILE".tmp* "$CALLREC_SCOPE_FILE" "$CALLREC_ANALYSIS_STATE" "$CALLREC_ANALYSIS_STATE.searches"
   if [ -n "${ASETTINGS:-}" ]; then rm -f "$ASETTINGS"; fi
   ended "$RUN_EXIT"

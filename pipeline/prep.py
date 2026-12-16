@@ -57,6 +57,8 @@ def brief_lines(text):
     return lines
 
 
+# The brief's other labels: never the first line of a team page.
+PRIVATE_LABELS = re.compile(r"^\s*(?:[-*•]\s*)?(?:met|why\s+now|deal|open\b[^:]{0,12}|raise|last\s+time[^:]{0,20}|background|also\s+there)\s*:", re.I)
 WHOLE = "These notes stay with the owner, so it is the whole brief."
 
 
@@ -67,7 +69,10 @@ def team_part(lines):
     point, and nothing from a brief without headings but its first line."""
     if not lines:
         return []
-    out, section = [lines[0]], ""
+    first = re.split(r"(?<=[.;])\s", lines[0].strip(), maxsplit=1)[0]   # name, role, company: its first sentence
+    if HEADING.match(first) or PRIVATE_LABELS.match(first):
+        return []
+    out, section = [first[:160]], ""
     for l in lines[1:]:
         h = HEADING.match(l)
         if h:

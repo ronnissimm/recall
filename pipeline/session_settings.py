@@ -81,7 +81,7 @@ PROTECTED = (".*", ".*/**", ".claude/**", ".mcp.json", "CLAUDE*.md", "AGENTS*.md
              # "*/**" acted as "*", matched call.json and refused every write (no call filed, Dec 2026).
              *SUBFOLDERS,
              "linkedin-matches.json",   # written by the recorder, for the analysis session
-             ".share-decision", ".filed", ".deferred",
+             ".share-decision", ".filed", ".deferred", ".prep-given", ".brief-whole",
              "*.m4a", "*.mp4", "*.wav", "*.mov", "review.html",
              ".was-waiting", ".claude_started", ".transcribed", ".audio", ".frames", ".recorded", ".skipped",
              ".asking", ".auth-error", ".needs-setup", ".lock/**", "meta.json", "transcript.json", "transcript.md",

@@ -122,3 +122,11 @@ def test_personal_calls_sent_to_the_team_cut_the_brief(tmp_path, monkeypatch):
                                 sharing={k: "private" for k in ("sales", "investor", "partner", "internal", "other_business")},
                                 personalCalls="shared"))
     assert "Why now" not in text
+
+
+def test_a_team_page_gets_only_the_first_sentence_of_who_they_are(tmp_path, monkeypatch):
+    d = setup(tmp_path, monkeypatch, brief="# Brief\n\nSam Park, CTO at Theirs; customer since March, unhappy with support.\n## About\n")
+    text = prep.build(d, config(tmp_path, notionCallsURL=TEAM))
+    assert "Sam Park, CTO at Theirs;" in text and "unhappy" not in text
+    d = setup(tmp_path, monkeypatch, brief="# Brief\n\nWhy now: a pricing review.\n## About\nCompany: Theirs.\n")
+    assert prep.build(d, config(tmp_path, notionCallsURL=TEAM)) == ""

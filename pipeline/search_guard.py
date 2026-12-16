@@ -160,11 +160,11 @@ def check(ev, d, count_file=None, topics=frozenset()):
         with open(count_file, "a+") as f:
             fcntl.flock(f, fcntl.LOCK_EX)
             f.seek(0)
+            most = MAX_BRIEF_QUERIES if topics else MAX_QUERIES
             try:
                 n = int(f.read().strip() or 0)
             except ValueError:
-                n = MAX_QUERIES
-            most = MAX_BRIEF_QUERIES if topics else MAX_QUERIES
+                n = most
             if n >= most:
                 return f"Blocked: this call already used its {most} searches."
             f.seek(0); f.truncate(); f.write(str(n + 1))
