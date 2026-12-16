@@ -77,7 +77,7 @@ extension AppController {
             await MainActor.run { self.makePrivate(dir) }
             return
         }
-        if response.notification.request.content.categoryIdentifier == "share" {
+        if ["share", "share-personal"].contains(response.notification.request.content.categoryIdentifier) {
             await MainActor.run { self.showMenuAtPointer() }   // clicked the banner itself: the menu has the choice
             return
         }

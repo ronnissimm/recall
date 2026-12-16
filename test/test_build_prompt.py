@@ -520,3 +520,34 @@ def test_owner_speaker_names_are_given_to_the_sessions(call, write_config):
         json.dump({"Other side": "Dana «x» Cohen", "Speaker 2": "Speaker 2"}, f)
     out = build_prompt.build(tpl(), call)
     assert "«Other side» is «Dana \"x\" Cohen»; «Speaker 2» stays unnamed. Use those exactly as given" in out
+
+
+def test_personal_remarks_check(call, write_config):
+    """Before a call goes to the team database, the filing session looks for personal things the owner
+    said and asks; off with personalCheck false, never for private/local calls, never once answered."""
+    import build_prompt
+    write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "privateNotionURL": PRIV})
+    out = build_prompt.build(tpl(), call)
+    assert "**Personal remarks**" in out and '"personal": [' in out and build_prompt.PERSONAL_TOPICS in out
+    write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "personalTopics": "my «kids» and `vacations`"})
+    out = build_prompt.build(tpl(), call)
+    assert "«my \"kids\" and 'vacations'»" in out
+    write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "personalCheck": False})
+    assert "**Personal remarks**" not in build_prompt.build(tpl(), call)
+    # Nothing goes to the team: no check.
+    write_config({"ownerName": "Alex", "privateNotionURL": PRIV})
+    assert "**Personal remarks**" not in build_prompt.build(tpl(), call)
+    # Answered: no second question; "omit" lists the remarks to keep out, as data.
+    write_config({"ownerName": "Alex", "notionCallsURL": TEAM})
+    with open(os.path.join(call, ".personal-decision"), "w") as f:
+        f.write("omit")
+    with open(os.path.join(call, ".personal-remarks.json"), "w") as f:
+        json.dump([{"t": "12:03", "quote": "my «back» hurts", "why": "health"}, {"quote": 3}], f)
+    out = build_prompt.build(tpl(), call)
+    assert "**Personal remarks**" not in out and "asked to leave these things they said out" in out
+    assert "[12:03] «my \"back\" hurts»" in out and "`[left out]`" in out
+    assert "asked to leave" not in build_prompt.build(tpl(), call, role="analysis")
+    with open(os.path.join(call, ".personal-decision"), "w") as f:
+        f.write("keep")
+    out = build_prompt.build(tpl(), call)
+    assert "**Personal remarks**" not in out and "asked to leave" not in out

@@ -57,6 +57,10 @@ def labelled_transcript(d):
 # transcript.md), and survive a filing again, which writes speakers.json anew. A name equal to its
 # label means "no name": the label stays even where a session named the voice.
 SPEAKER_FIXES = ".speaker-names.json"
+# The owner's answer to the personal-remarks question (Filing.swift): "omit" or "keep", and the
+# remarks the filing session found (its ask.json "personal", model output: data only).
+PERSONAL_DECISION = ".personal-decision"
+PERSONAL_REMARKS = ".personal-remarks.json"
 
 
 def speaker_fixes(d):
@@ -232,3 +236,31 @@ def meta_title(meta, default="Call"):
             people.append(p["name"])
     app = meta.get("app") if isinstance(meta.get("app"), str) else ""
     return call_name(title, app, people) or default
+
+
+def personal_decision(d):
+    """The owner's answer to the personal-remarks question: "omit", "keep" or ""."""
+    try:
+        with open(os.path.join(d, PERSONAL_DECISION), encoding="utf-8") as f:
+            v = f.read(20).strip()
+    except OSError:
+        return ""
+    return v if v in ("omit", "keep") else ""
+
+
+def left_out_remarks(d):
+    """The remarks the owner asked to leave out ([] unless the answer was "omit")."""
+    if personal_decision(d) != "omit":
+        return []
+    v = read_json(os.path.join(d, PERSONAL_REMARKS), [], list)
+    return [x for x in v if isinstance(x, dict) and isinstance(x.get("quote"), str)][:8]
+
+
+def left_out_times(d):
+    """The transcript times ("12:03") of the remarks left out."""
+    out = set()
+    for x in left_out_remarks(d):
+        t = x.get("t")
+        if isinstance(t, str) and re.fullmatch(r"\d{1,3}:\d{2}(:\d{2})?", t.strip()):
+            out.add(t.strip())
+    return out

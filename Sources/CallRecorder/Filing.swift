@@ -8,6 +8,30 @@ import UserNotifications
 
 /// After a call is processed: the "filed" notice, and the question "team or private?" for call
 /// types set to ask.
+/// Personal things the owner said, found before a call goes to the team (Settings → After a call).
+enum PersonalRemarks {
+    /// The personal things the owner said that the filing session found before sharing with the team
+    /// (ask.json "personal", build_prompt.personal_rule): model output, shown only.
+    static func list(_ dir: URL) -> [[String: String]] {
+        let j = (try? JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("ask.json")))) as? [String: Any]
+        let rows = (j?["personal"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+        return rows.prefix(8).compactMap { r in
+            guard let q = r["quote"] as? String, !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return ["t": String(((r["t"] as? String) ?? "").prefix(8)), "quote": String(q.prefix(200)),
+                    "why": String(((r["why"] as? String) ?? "").prefix(60))]
+        }
+    }
+
+    /// One line per remark, for the card and the notification: "12:03 “…” (health)".
+    static func lines(_ rows: [[String: String]]) -> String {
+        rows.map { r in
+            let t = (r["t"] ?? "").isEmpty ? "" : r["t"]! + " "
+            let why = (r["why"] ?? "").isEmpty ? "" : " (\(r["why"]!))"
+            return "\(t)“\(r["quote"] ?? "")”\(why)"
+        }.joined(separator: "\n")
+    }
+}
+
 extension AppController {
     func finished(_ dir: URL, _ ok: Bool) {
         defer { checkSignInWarning() }
@@ -364,7 +388,13 @@ extension AppController {
     /// that stays on screen (the notification alone was easy to miss), also offering another type.
     func askWhere(_ dir: URL, remind: Bool = true) {
         let a = askInfo(dir)
-        if remind {
+        let personal = PersonalRemarks.list(dir)
+        if remind, !personal.isEmpty {
+            notify("You said something personal on this call", "Before it goes to your team: leave it out, share as is, or keep the call private? No answer in a day keeps it private.",
+                   subtitle: String(a.title.prefix(120)), category: "share-personal", dir: dir, id: Self.noteID("share", dir))
+            askCards[dir.path]?.dismiss()
+            showPersonalCard(dir, a, personal)
+        } else if remind {
             let why = a.unsure ? "\(AI.name) couldn't tell what kind of call this was\(a.guess.isEmpty ? "" : " (maybe \(a.guess))"). " : ""
             notify("Where should this call go?", why + (a.line.isEmpty ? "" : a.line + " ") + "File to team or Keep private? No answer in a day keeps it private.",
                    subtitle: String(a.title.prefix(120)), category: "share", dir: dir, id: Self.noteID("share", dir))
@@ -421,17 +451,46 @@ extension AppController {
         askCards[dir.path] = card
     }
 
-    /// The owner's answer (or the one-day default): run the filing again with it.
-    func decide(_ dir: URL, _ choice: String) {
+    /// The card for a call that may go to the team with personal things the owner said in it.
+    private func showPersonalCard(_ dir: URL, _ a: (title: String, line: String, unsure: Bool, guess: String, guessType: String),
+                                  _ personal: [[String: String]]) {
+        guard FileManager.default.fileExists(atPath: dir.appendingPathComponent(".asking").path) else { return }
+        askCards.removeValue(forKey: dir.path)?.dismiss()
+        var c = CardContent(kind: .ask)
+        c.title = String(a.title.prefix(200))
+        c.subtitle = CallItem.item(dir).subtitle
+        c.chips.append(.init(symbol: "hand.raised", text: personal.count == 1 ? "1 personal remark" : "\(personal.count) personal remarks",
+                             tint: .orange, help: "Things you said that you may not want your team to read (Settings → After a call)."))
+        c.body = "Before this goes to your team:\n" + PersonalRemarks.lines(personal)
+        c.bodyLines = 10
+        c.footer = "No answer in a day keeps it private."
+        c.actions.append(CardAction(title: "Leave them out") { [weak self] in self?.decide(dir, "omit") })
+        c.actions.append(CardAction(title: "Share as is") { [weak self] in self?.decide(dir, "shared") })
+        c.actions.append(CardAction(title: "Keep private") { [weak self] in self?.decide(dir, "private") })
+        askCards[dir.path] = PopupPanel.show(c, countdown: 3600)
+    }
+
+    /// The owner's answer (or the one-day default): run the filing again with it. "omit": to the
+    /// team, without the personal remarks the session found (Leave them out); "shared" on such a
+    /// call is Share as is.
+    func decide(_ dir: URL, _ given: String) {
         let fm = FileManager.default
-        guard ["shared", "private"].contains(choice), fm.fileExists(atPath: dir.appendingPathComponent(".asking").path) else { return }
+        guard ["shared", "private", "omit"].contains(given), fm.fileExists(atPath: dir.appendingPathComponent(".asking").path) else { return }
+        let personal = PersonalRemarks.list(dir)
+        let choice = given == "omit" ? "shared" : given
+        if !personal.isEmpty || given == "omit" {
+            // What the next run reads (util.personal_decision / left_out_remarks), kept after ask.json goes.
+            if let data = try? JSONSerialization.data(withJSONObject: personal) { _ = PrivateFile.write(data, to: dir.appendingPathComponent(".personal-remarks.json")) }
+            let answer = given == "omit" ? "omit" : "keep"
+            _ = PrivateFile.write(Data(answer.utf8), to: dir.appendingPathComponent(".personal-decision"))
+        }
         try? choice.write(to: dir.appendingPathComponent(".share-decision"), atomically: true, encoding: .utf8)
         try? fm.removeItem(at: dir.appendingPathComponent(".asking"))
         try? fm.removeItem(at: dir.appendingPathComponent("ask.json"))
         try? fm.removeItem(at: dir.appendingPathComponent(".guess-place"))
         clearNotification(Self.noteID("share", dir))   // answered: the question goes
         askCards.removeValue(forKey: dir.path)?.dismiss()
-        Log.call(dir, "owner chose \(choice)")
+        Log.call(dir, "owner chose \(given)")
         processor.enqueue(dir)
         refreshIcon()
     }

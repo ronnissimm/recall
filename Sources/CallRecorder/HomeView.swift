@@ -287,6 +287,11 @@ struct CallRow: View {
                         .help("Try now instead of waiting for the next try")
                 }
             case .manual: Button("File now") { model.actions.retry(call.id); model.refresh() }.controlSize(.small)
+            case .asking where !PersonalRemarks.list(call.id).isEmpty:
+                Button("Leave out & share") { model.actions.decide(call.id, "omit"); model.refresh() }.controlSize(.small)
+                    .help(PersonalRemarks.lines(PersonalRemarks.list(call.id)))
+                Button("Share as is") { model.actions.decide(call.id, "shared"); model.refresh() }.controlSize(.small)
+                Button("Private") { model.actions.decide(call.id, "private"); model.refresh() }.controlSize(.small)
             case .asking:
                 Button("Team") { model.actions.decide(call.id, "shared"); model.refresh() }.controlSize(.small)
                 Button("Private") { model.actions.decide(call.id, "private"); model.refresh() }.controlSize(.small)

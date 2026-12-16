@@ -325,6 +325,8 @@ def check(c):
         out.append("localTaskModels must be an object of task (analysis, filing, refile, explain, summarize) → model id")
     elif tm and not (isinstance(c.get("localModel"), str) and c["localModel"].strip()):
         out.append("localTaskModels needs a default localModel: without one no call is filed")
+    if "personalTopics" in c and not (isinstance(c["personalTopics"], str) and len(c["personalTopics"]) <= 400):
+        out.append("personalTopics must be a short text (what counts as personal; empty for the default)")
     if isinstance(c.get("localModel"), str) and c["localModel"].strip() and _provider(c) != "openai":
         out.append("localModel runs through Codex: set aiProvider to \"openai\" (Codex) to use it")
     if "aiProvider" in c and c["aiProvider"] not in ("claude", "openai"):
@@ -542,7 +544,7 @@ def check(c):
         if not (u and u.scheme.lower() in ("https", "webcal") and u.hostname and not u.username and not u.password
                 and port is None and not re.search(r"\s", v.strip())):
             out.append(f"calendarLinks item {i} is not an https:// or webcal:// calendar address (the secret iCal or ICS link)")
-    for k in ("recordScreen", "recordOnlyCallApp", "autoProcess", "shareVoicePrint", "liveTranscription", "recordingBadge", "parallelFiling", "webLookup", "joinPopup", "calendarConnector", "brief", "briefNotion", "briefEmail", "briefLinkedIn", "briefNoLink", "followUpLearnStyle", "rememberEarlierCalls", "briefInNotes", "followUpGmailDraft", "transcriptionHints", "recordAskedCallsFromStart", "keyFrames", "localVision", "autoUpdate"):
+    for k in ("recordScreen", "recordOnlyCallApp", "autoProcess", "shareVoicePrint", "liveTranscription", "recordingBadge", "parallelFiling", "webLookup", "joinPopup", "calendarConnector", "brief", "briefNotion", "briefEmail", "briefLinkedIn", "briefNoLink", "followUpLearnStyle", "rememberEarlierCalls", "briefInNotes", "followUpGmailDraft", "transcriptionHints", "recordAskedCallsFromStart", "keyFrames", "localVision", "autoUpdate", "personalCheck"):
         if k in c and not isinstance(c[k], bool):
             out.append(f"{k} must be true or false")
     return out

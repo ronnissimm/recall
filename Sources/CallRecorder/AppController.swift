@@ -260,9 +260,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         let toTeam = UNNotificationAction(identifier: "share-shared", title: "File to team", options: [])
         let mine = UNNotificationAction(identifier: "share-private", title: "Keep private", options: [])
         let unshare = UNNotificationAction(identifier: "refile-private", title: "Make private", options: [])
+        let leaveOut = UNNotificationAction(identifier: "share-omit", title: "Leave them out and share", options: [])
+        let asIs = UNNotificationAction(identifier: "share-shared", title: "Share as is", options: [])
         UNUserNotificationCenter.current().setNotificationCategories(
             [UNNotificationCategory(identifier: "recording", actions: [explain, summarize], intentIdentifiers: [], options: []),
              UNNotificationCategory(identifier: "share", actions: [toTeam, mine], intentIdentifiers: [], options: []),
+             UNNotificationCategory(identifier: "share-personal", actions: [leaveOut, asIs, mine], intentIdentifiers: [], options: []),
              UNNotificationCategory(identifier: "filed-team", actions: [unshare], intentIdentifiers: [], options: [])])
         // Calls that were waiting on an answer when the app last stopped.
         for d in askingCalls() { askWhere(d, remind: false) }

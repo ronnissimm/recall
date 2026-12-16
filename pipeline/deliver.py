@@ -474,13 +474,28 @@ def payload(c, d, include, event="call.filed", pictures=False):
             out["screens"].append(row)
     if "transcript" in include:
         # From the labelled file: once name-transcript has run, transcript.md holds names already.
-        out["transcript_md"] = mark_screens(named_transcript(_text(d, os.path.basename(util.labelled_transcript(d))),
-                                                             speaker_names(d)),
+        out["transcript_md"] = mark_screens(leave_out(named_transcript(_text(d, os.path.basename(util.labelled_transcript(d))),
+                                                                       speaker_names(d)), util.left_out_times(d)),
                                             out.get("screens", []))
     return out
 
 
 TURN_TIME = re.compile(r"^\[(\d+):(\d+)(?::(\d+))?\] ")
+
+
+def leave_out(text, times):
+    """The transcript with the words of each turn at `times` ("12:03", the remarks the owner left
+    out: util.left_out_times) replaced by "[left out]"; the speaker and time stay."""
+    if not times or not text:
+        return text
+    out = []
+    for line in text.split("\n"):
+        m = TURN_TIME.match(line)
+        if m and line[1:m.end() - 2] in times:
+            who, sep, _ = line[m.end():].partition(": ")
+            line = line[:m.end()] + (who + sep if sep else "") + "[left out]"
+        out.append(line)
+    return "\n".join(out)
 
 
 def mark_screens(text, shots):
