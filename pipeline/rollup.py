@@ -55,7 +55,7 @@ LABELS = {"actionItems": "Action items", "noOwner": "no owner", "groupCall": "Fr
 FIELDS = ("date", "time", "weekday", "day", "month", "year", "title", "type", "guest")
 DEFAULT_HEADING = "{date} {time} · {title}"
 NOT_OWNED = re.compile(r"^\s*(unassigned|not assigned|no one|nobody|not known|unknown|n/?a|none|tbd|-+|—|\?+)\s*\.?\s*$", re.I)
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+CONTROL = re.compile("[\x00-\x1f\x7f\x85\u2028\u2029]")
 
 
 def _title_ok(t):
@@ -151,11 +151,20 @@ def on(v):
 ACTIONS_MARK = "Call Recorder: [action items f03a8741d620c815]"
 
 
-def person_marker(key):
+def person_marker(key, scope=""):
     """The line that tells a person's note apart: a hash of their address (or "tel:<digits>"), so the
     note never shows the address and the same person finds the same note. The hash is a word no other
-    note has (Shortcuts' search goes by words)."""
-    return "Call Recorder: [person " + hashlib.sha256(key.strip().lower().encode()).hexdigest()[:16] + "]"
+    note has (Shortcuts' search goes by words). `scope`: where the destination keeps its notes, when
+    another of its kind could hold the same person's (deliver.notes_scope)."""
+    k = key.strip().lower() + ("\n" + scope if scope else "")
+    return "Call Recorder: [person " + hashlib.sha256(k.encode()).hexdigest()[:16] + "]"
+
+
+def actions_marker(scope=""):
+    """The action-items note's line: ACTIONS_MARK, or one of its own for `scope`."""
+    if not scope:
+        return ACTIONS_MARK
+    return "Call Recorder: [action items " + hashlib.sha256(("actions\n" + scope).encode()).hexdigest()[:16] + "]"
 
 
 def entry_marker(d):
@@ -243,10 +252,10 @@ def whose(owner, me, people):
 def _item(x, tail="", word="due"):
     import deliver
     due = deliver._s(x.get("due"), 100)
-    return ("todo", deliver._s(x.get("text"), 1000), (f" ({word} {due})" if due else "") + tail)
+    return ("todo", deliver._s(x.get("text"), 1000), ((f" ({word} {due})" if word else f" ({due})") if due else "") + tail)
 
 
-def targets(c, d, v, p):
+def targets(c, d, v, p, scope=""):
     """What this call adds to the rolling notes: [{"mark", "make" (start it when missing), "title"
     (a new note's), "kind" ("actions" or "person"), "head" (the block's heading), "rows"}]."""
     import build_prompt
@@ -263,7 +272,7 @@ def targets(c, d, v, p):
     no_owner = f" ({lb['noOwner']})" if lb["noOwner"] else ""
 
     def item(x, tail=""):
-        return _item(x, tail, lb["due"] or "due")
+        return _item(x, tail, lb["due"])
 
     def by(x, k):
         if k == "none":
@@ -277,7 +286,7 @@ def targets(c, d, v, p):
         else:
             rows = [item(x, "" if k == "me" else no_owner) for x, k in owned if k in ("me", "none")]
         if rows:
-            out.append({"mark": ACTIONS_MARK, "make": True, "title": o["actions_title"], "kind": "actions",
+            out.append({"mark": actions_marker(scope), "make": True, "title": o["actions_title"], "kind": "actions",
                         "head": head, "rows": rows})
     if not o["people"] or not people:
         return out
@@ -297,7 +306,7 @@ def targets(c, d, v, p):
         label = [("bold", lb["actionItems"], "")] if lb["actionItems"] else []
         rows = ordered({"summary": one_line, "subjects": subjects, "actions": label + items if items else []})
         if rows:
-            out.append({"mark": person_marker(key), "make": True, "title": title(name), "kind": "person",
+            out.append({"mark": person_marker(key, scope), "make": True, "title": title(name), "kind": "person",
                         "head": head, "rows": rows})
         return out
     make = o["people"] == "everyone" and len(people) <= EVERYONE_MAX
@@ -311,6 +320,6 @@ def targets(c, d, v, p):
         if not items and not (make and one_line):
             continue   # nothing of theirs: their note is left alone
         small = [("small", lb["groupCall"], "")] if lb["groupCall"] else []
-        out.append({"mark": person_marker(key), "make": make, "title": title(name), "kind": "person", "head": head,
+        out.append({"mark": person_marker(key, scope), "make": make, "title": title(name), "kind": "person", "head": head,
                     "rows": small + ordered({"summary": one_line, "actions": items})})
     return out

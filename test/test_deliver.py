@@ -1741,10 +1741,15 @@ def test_refiled_call_gets_its_block_written_again(tmp_path, call, write_config)
 
 def test_cut_block_leaves_everything_else():
     import deliver
-    body = ("<div><h1>Dana</h1></div>\n<div>M</div>\n<div><br></div>\n<div><h2>A</h2></div>\n<div>a</div>\n<div>E1</div>\n"
-            "<div>mine</div>\n<div><br></div>\n<div><h2>B</h2></div>\n<div>b</div>\n<div>E2</div>\n")
-    assert deliver.cut_block(body, "E2", "B") == body[:body.index("<div><br></div>\n<div><h2>B")]
-    assert deliver.cut_block(body, "E9", "B") is None
+    E1, E2 = "Call Recorder: [entry a]", "Call Recorder: [entry b]"
+    body = (f"<div><h1>Dana</h1></div>\n<div>Call Recorder: [person p]</div>\n<div><br></div>\n<div><h2>A</h2></div>\n<div>a</div>\n<div>{E1}</div>\n"
+            f"<div>mine</div>\n<div><br></div>\n<div><h2>B</h2></div>\n<div>b</div>\n<div>{E2}</div>\n")
+    assert deliver.cut_block(body, E2) == body[:body.index("<div><br></div>\n<div><h2>B")]
+    assert deliver.cut_block(body, E1) == body.replace(f"<div><br></div>\n<div><h2>A</h2></div>\n<div>a</div>\n<div>{E1}</div>\n", "")
+    assert deliver.cut_block(body, "Call Recorder: [entry z]") is None
+    # No heading of its own before the mark (only another block's line): nothing is cut.
+    assert deliver.cut_block(f"<div><h1>D</h1></div>\n<div>Call Recorder: [person p]</div>\n<div>mine</div>\n<div>{E1}</div>\n", E1) is None
+    assert deliver.cut_block(body.replace("<div><h2>B</h2></div>\n", ""), E2) is None
 
 
 def test_with_the_shortcut_notes_are_only_added_to_never_rewritten(tmp_path, call, write_config, notes, monkeypatch):
@@ -1761,3 +1766,84 @@ def test_with_the_shortcut_notes_are_only_added_to_never_rewritten(tmp_path, cal
     assert len(notes.shortcuts) == 2 and all("- \u2610 " in q["text"] and "- [ ]" not in q["text"] for q in notes.shortcuts)
     (n,) = _rolled(notes, rollup.person_marker("dana@example.com"))
     assert "Send the plan" in n["body"]
+
+
+def test_two_notes_destinations_keep_their_own_rolling_notes(tmp_path, call, write_config, notes, monkeypatch):
+    """The shortcut searches every folder: each Notes destination's notes have their own line."""
+    import deliver
+    import notes_shortcut
+    monkeypatch.setattr(notes_shortcut, "supported", lambda path=None: True)
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    both = {"type": "apple-notes", "actionItemsNote": "Action items", "peopleNotes": True}
+    c = write_config(conf(tmp_path, sharing={"internal": "a"},
+                          destinations={"a": {**both, "folder": "Work"}, "b": {**both, "folder": "Clients"}}))
+    assert deliver.deliver(c, call)
+    c["sharing"] = {"internal": "b"}
+    assert deliver.deliver(c, _later(call))
+    assert deliver.deliver(c, _later(call, "2026-01-10_1030-meet"))
+    a, b = deliver.notes_scope({"folder": "Work"}), deliver.notes_scope({"folder": "Clients"})
+    assert a != b and deliver.notes_scope({}) == "" and rollup.actions_marker(a) != rollup.actions_marker(b)
+    assert len(_rolled(notes, rollup.person_marker("dana@example.com", b))) == 1
+    assert len(_rolled(notes, rollup.actions_marker(b))) == 1
+    (n,) = _rolled(notes, rollup.person_marker("dana@example.com", b))
+    assert n["body"].count("rollout plan") == 2
+
+
+def test_folder_rolling_notes_past_many_call_notes_and_cloud_only(tmp_path, call, write_config, monkeypatch):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _vault(tmp_path, write_config)
+    root = tmp_path / "Vault" / "Calls"
+    root.mkdir(parents=True)
+    monkeypatch.setattr(deliver, "ROLL_FIND_MAX", 5)
+    for i in range(10):   # the calls' own notes never count
+        (root / f"2025-01-{i + 1:02d} 1030 Old call.md").write_text("x")
+    assert deliver.deliver(c, call)
+    assert deliver.deliver(c, _later(call))
+    assert sorted(x.name for x in (root / "People").iterdir()) == ["1-1 · Dana Cohen.md"]
+    assert not (root / "Action items (2).md").exists()
+    # A rolling note only in the cloud: tried again later, never a second one.
+    monkeypatch.setattr(deliver, "on_this_mac", lambda path: "People" not in path)
+    assert not deliver.deliver(c, _later(call, "2026-01-10_1030-meet"))
+    assert len(list((root / "People").iterdir())) == 1
+
+
+def test_folder_block_cut_short_is_added_again_whole(tmp_path, call, write_config):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _vault(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    path = tmp_path / "Vault" / "Calls" / "People" / "1-1 · Dana Cohen.md"
+    text = path.read_text()
+    path.write_text(text[:text.index("**Action items**")])   # the run stopped while adding it
+    st = json.load(open(os.path.join(call, ".delivered.json")))
+    st["vault"]["ok"] = False
+    json.dump(st, open(os.path.join(call, ".delivered.json"), "w"))
+    assert deliver.deliver(c, call)
+    assert path.read_text() == text
+
+
+def test_folder_rolling_text_cannot_open_a_block(tmp_path, call, write_config):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    for bad in ("```", "~~~", "%%", "$$", "---", "| a |"):
+        assert deliver._md_line(bad).startswith("\\"), bad
+
+
+def test_rejoined_call_gets_its_blocks_written_again(tmp_path, call, write_config, monkeypatch):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _vault(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    st = json.load(open(os.path.join(call, ".delivered.json")))
+    deliver.unroll_delivered(c, call, st, list(st))   # what merge_parts does when a part joins
+    actions = (tmp_path / "Vault" / "Calls" / "Action items.md").read_text()
+    assert rollup.entry_marker(call) not in actions
+
+
+def test_empty_due_label_leaves_the_word_out(tmp_path, call, write_config):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    _set(call, "notes.json", {"actions": [{"text": "Send the plan", "owner": "Alex", "due": "Friday"}]})
+    assert deliver.deliver(_vault(tmp_path, write_config, labels={"due": ""}), call)
+    assert "Send the plan (Friday)" in (tmp_path / "Vault" / "Calls" / "Action items.md").read_text()

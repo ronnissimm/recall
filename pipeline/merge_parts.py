@@ -190,6 +190,14 @@ def join(part):
         # Other destinations: written again in place (a folder note, an Apple Note), a webhook sent again.
         st = _json(head, ".delivered.json")
         if st:
+            # Its blocks in the rolling notes come out, to be added again with the whole call.
+            try:
+                import cfg
+                import deliver
+                c = cfg.load()
+                deliver.unroll_delivered(c, head, st, list(st))
+            except Exception as e:
+                log(head, f"rolling notes not updated: {type(e).__name__}")
             util.atomic_write_json(os.path.join(head, ".delivered.json"),
                                    {k: {**v, "ok": False, "sent": v.get("sent") is True or v.get("ok") is True}
                                     for k, v in st.items() if isinstance(v, dict)},
