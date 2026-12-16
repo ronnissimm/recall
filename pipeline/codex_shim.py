@@ -1013,6 +1013,14 @@ def local(c):
 def local_problem(c):
     """Why a local model that was asked for can't be used ("" when it can, or none was asked for):
     then nothing runs, rather than the call going to OpenAI instead."""
+    routes = c.get("localTaskModels", {}) if isinstance(c, dict) else {}
+    if not isinstance(routes, dict) or any(
+            role not in ("analysis", "filing", "refile", "explain", "summarize")
+            or not isinstance(model, str) or model.strip().startswith("-") or "\x00" in model
+            for role, model in routes.items()):
+        return "Check the task model IDs in Settings → AI → Local model."
+    if routes and not local_requested(c):
+        return "Choose a default local model or clear the task assignments in Settings → AI → Local model."
     if local_requested(c) and not local_server(c):
         return ("localServer isn't a server address: use \"ollama\", \"lmstudio\" or http://host:port/v1 "
                 "(Settings → AI → Local model)")
@@ -1054,10 +1062,13 @@ def local_status(loc, timeout=5):
 
 
 def model_args(o, c):
+    problem = local_problem(c)
+    if problem:
+        raise SystemExit("codex-claude: " + problem)
     loc = local(c)
     if loc:
-        # One model for every step: a local server serves what it has, and reasoning effort is only
-        # understood by some local models.
+        task = os.environ.get("CALLREC_ROLE")
+        loc["model"] = cfg_text(c.get("localTaskModels", {}), task) or loc["model"]
         return local_args(loc)
     want = one(o, "--model")
     fast = one(o, "--max-turns") == "1"

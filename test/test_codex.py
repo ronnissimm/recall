@@ -944,6 +944,33 @@ def test_local_model_args(monkeypatch):
             assert a[0] == "-c" and a[1].startswith("model_providers.callrec_local=") and "http://localhost:11434/v1" in a[1]
 
 
+@pytest.mark.parametrize("role", ["analysis", "filing", "refile", "explain", "summarize"])
+def test_local_task_models(monkeypatch, role):
+    monkeypatch.setenv("CALLREC_ROLE", role)
+    c = {"localModel": "base", "localServer": "lmstudio", "localTaskModels": {role: " chosen:7b "}}
+    o = codex_shim.parse(["-p", "test", "--model", "sonnet"])
+    args = codex_shim.model_args(o, c)
+    assert args[-2:] == ["-m", "chosen:7b"]
+    assert "http://localhost:1234/v1" in args[1] and 'model_provider="callrec_local"' in args
+    assert not codex_shim.apps_allowed(c)
+    c["localTaskModels"][role] = "  "
+    assert codex_shim.model_args(o, c)[-1] == "base"
+    c["localTaskModels"][role] = "chosen"
+    monkeypatch.delenv("CALLREC_ROLE")
+    assert codex_shim.model_args(o, c)[-1] == "base"
+
+
+@pytest.mark.parametrize("routes", [None, [], {"unknown": "a"}, {"analysis": 3}, {"analysis": "--help"}])
+def test_bad_local_assignments_stop_processing(routes):
+    with pytest.raises(SystemExit, match="task model"):
+        codex_shim.model_args({}, {"localModel": "base", "localTaskModels": routes})
+
+
+def test_assignment_without_a_default_never_selects_openai():
+    with pytest.raises(SystemExit, match="default local model"):
+        codex_shim.model_args({}, {"localTaskModels": {"analysis": "chosen"}})
+
+
 def test_local_config_check():
     import cfg
     assert not cfg.check({"aiProvider": "openai", "localModel": "gpt-oss:20b", "localServer": "lmstudio", "localVision": True})
@@ -992,7 +1019,8 @@ def test_no_images_for_a_text_model(tmp_path):
 
 
 @e2e
-def test_e2e_local_model(call, tmp_path, model, monkeypatch):
+@pytest.mark.parametrize("routes", [{}, {"analysis": "analysis:14b"}])
+def test_e2e_local_model(call, tmp_path, model, monkeypatch, routes):
     # Set up only as the owner would (localModel + localServer): no OpenAI sign-in is asked for, the
     # requests go to the local server with the local model's name, web search and images are off.
     log = model([{"call": "read_file", "ns": "mcp__callrec", "args": {"file_path": "transcript.md"}},
@@ -1002,7 +1030,8 @@ def test_e2e_local_model(call, tmp_path, model, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("CODEX_API_KEY", raising=False)
     conf = tmp_path / "config.json"
-    conf.write_text(json.dumps({"aiProvider": "openai", "localModel": "my-local:7b", "localServer": f"http://127.0.0.1:{port}/v1"}))
+    conf.write_text(json.dumps({"aiProvider": "openai", "localModel": "my-local:7b",
+                                "localTaskModels": routes, "localServer": f"http://127.0.0.1:{port}/v1"}))
     monkeypatch.setenv("CALLREC_CONFIG", str(conf))
     monkeypatch.setenv("CALLREC_CALL_DIR", str(call))
     monkeypatch.setenv("CALLREC_ROLE", "analysis")
@@ -1013,7 +1042,8 @@ def test_e2e_local_model(call, tmp_path, model, monkeypatch):
     assert json.loads(r.stdout)["result"] == "local done", r.stderr
     reqs = requests(log)
     assert not any("search" in x for x in reqs)
-    assert reqs and all(x.get("model") == "my-local:7b" for x in reqs), [x.get("model") for x in reqs]
+    expected = routes.get("analysis", "my-local:7b")
+    assert reqs and all(x.get("model") == expected for x in reqs), [x.get("model") for x in reqs]
 
 
 def test_local_bad_server_stops_the_run(tmp_path, monkeypatch, fake_codex):
