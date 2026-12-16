@@ -561,22 +561,12 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 }
 
 struct SettingsPage: View {
-    @AppStorage(DockPresence.key) private var showInDock = false
     @ObservedObject var model: MainModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text(model.settingsSection.title).font(.title2.bold())
-                Spacer()
-                Toggle("Show in Dock", isOn: $showInDock)
-                    .onChange(of: showInDock) { _, visible in
-                        if !NSApp.setActivationPolicy(DockPresence.policy(visible)) {
-                            showInDock = NSApp.activationPolicy() == .regular
-                        }
-                    }
-                    .help("Show Call Recorder in the Dock and Command-Tab. Closing the window keeps the recorder running.")
-            }
+            // The part is picked in the sidebar (MainView).
+            Text(model.settingsSection.title).font(.title2.bold())
             // What needs fixing comes first, on every part; when nothing does, the check is under AI and updates.
             if model.hasFailures { ChecksCard(model: model) }
             switch model.settingsSection {
@@ -677,6 +667,8 @@ struct RecordAppsRows: View {
 /// keys, and the words transcription should spell right.
 struct RecordingSettings: View {
     @ObservedObject var model: MainModel
+    /// A macOS presentation choice of this app alone (read before the settings file is), so in UserDefaults.
+    @AppStorage(DockPresence.key) private var showInDock = false
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Card {
@@ -691,6 +683,17 @@ struct RecordingSettings: View {
                             ?? "While a call records, a small red REC timer in the top-right corner. It hides while you share your screen. The menu bar timer stays either way.") {
                     Toggle("", isOn: Binding(get: { model.recordingBadge }, set: { model.setRecordingBadge($0) }))
                         .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                }
+                Divider()
+                SettingRow(title: "Show in Dock",
+                           detail: "Call Recorder in the Dock and Command-Tab, besides the menu bar. Closing the window keeps the recorder running.") {
+                    Toggle("", isOn: $showInDock)
+                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                        .onChange(of: showInDock) { _, visible in
+                            if !NSApp.setActivationPolicy(DockPresence.policy(visible)) {
+                                showInDock = NSApp.activationPolicy() == .regular
+                            }
+                        }
                 }
                 Divider()
                 SettingRow(title: "Key screenshots",
