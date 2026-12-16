@@ -3,6 +3,7 @@ import SwiftUI
 
 struct HomeView: View {
     @ObservedObject var model: MainModel
+    @AppStorage("groupRecentCallsByType") private var byType = false
 
     private var line: String {
         if model.now.recording { return "Tell people you are recording. Live keys work now." }
@@ -50,15 +51,30 @@ struct HomeView: View {
             HStack {
                 Text("Recent calls").font(.title3.bold())
                 Spacer()
+                Picker("Group recent calls", selection: $byType) {
+                    Text("Newest first").tag(false)
+                    Text("By type").tag(true)
+                }.labelsHidden().fixedSize()
                 Button { model.actions.openFolder() } label: { Label("Recordings folder", systemImage: "folder") }
             }
             if model.calls.isEmpty {
                 Card { Note("No calls yet. Your next call shows up here.") }
             } else {
                 VStack(spacing: 0) {
-                    ForEach(model.calls) { c in
-                        CallRow(call: c, model: model)
-                        if c.id != model.calls.last?.id { Divider() }
+                    ForEach(RecentCallGroup.groups(model.calls, byType: byType)) { group in
+                        if let heading = group.heading {
+                            HStack {
+                                Text(verbatim: heading).font(.headline)
+                                Spacer()
+                                Text(group.calls.count.formatted()).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(Color.secondary.opacity(0.08))
+                        }
+                        ForEach(group.calls) { c in
+                            CallRow(call: c, model: model)
+                            if c.id != group.calls.last?.id { Divider() }
+                        }
                     }
                 }
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
