@@ -9,14 +9,31 @@ struct DestinationContent: Identifiable, Equatable {
     /// deliver.DEFAULT_INCLUDE and deliver.WEBHOOK_INCLUDE: what a destination without "include" gets.
     static let defaults = ["summary", "feedback", "screens"]
     static let webhookDefaults = ["summary", "feedback"]
+    /// deliver.TYPES, and build_prompt.PLACES (names a destination can't have).
+    static let types = ["folder", "webhook", "apple-notes"]
+    static let places = ["shared", "private", "local", "ask"]
 
     let id: String        // the destination's name in settings
     let type: String
     let include: [String]
+    /// The destination as it was read: a switch is saved only while it is still exactly this.
+    let raw: NSDictionary
 
-    init?(name: String, _ v: [String: Any]) {
-        guard let type = v["type"] as? String, ["folder", "webhook", "apple-notes"].contains(type) else { return nil }
+    static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.raw.isEqual(b.raw) }
+
+    /// Only the ones deliver.configured() sends to: a name it takes (not a Notion place's or a Notion
+    /// database's), the type's own address, and an include it accepts.
+    init?(name: String, _ v: [String: Any], notionDatabases: [String: Any] = [:]) {
+        guard name.range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression) != nil,
+              !Self.places.contains(name), notionDatabases[name] == nil,
+              let type = v["type"] as? String, Self.types.contains(type) else { return nil }
+        switch type {
+        case "folder": guard (v["path"] as? String)?.isEmpty == false else { return nil }
+        case "webhook": guard (v["url"] as? String)?.isEmpty == false else { return nil }
+        default: break
+        }
         id = name
+        raw = v as NSDictionary
         self.type = type
         if let list = v["include"] as? [String], list.allSatisfy(Self.parts.contains) {
             include = list
@@ -30,7 +47,8 @@ struct DestinationContent: Identifiable, Equatable {
     /// The destinations in these settings (Config.peekKeys()), by name.
     static func all(in keys: [String: Any]?) -> [Self] {
         guard let d = keys?["destinations"] as? [String: Any] else { return [] }
-        return d.compactMap { k, v in (v as? [String: Any]).flatMap { Self(name: k, $0) } }.sorted { $0.id < $1.id }
+        let nd = keys?["notionDatabases"] as? [String: Any] ?? [:]
+        return d.compactMap { k, v in (v as? [String: Any]).flatMap { Self(name: k, $0, notionDatabases: nd) } }.sorted { $0.id < $1.id }
     }
 
     var kind: String {
@@ -42,15 +60,16 @@ struct DestinationContent: Identifiable, Equatable {
     }
 
     /// Turns one part on or off for this destination, keeping the rest of the settings as they are.
-    /// Refused when the destination changed since this copy was read (another type, another
-    /// include): a stale switch must never send more somewhere than the person saw.
+    /// Refused when the destination changed in any way since this copy was read (another type,
+    /// address or include): a stale switch must never send more somewhere than the person saw.
     func set(_ part: String, _ on: Bool, in fileURL: URL = Config.fileURL) -> Bool {
         guard Self.parts.contains(part) else { return false }
         return Config.withLock(beside: fileURL) { () -> Bool in
             guard let data = try? Data(contentsOf: fileURL),
                   var user = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   var all = user["destinations"] as? [String: Any],
-                  var v = all[id] as? [String: Any], Self(name: id, v) == self else { return false }
+                  var v = all[id] as? [String: Any], (v as NSDictionary).isEqual(raw),
+                  Self(name: id, v, notionDatabases: user["notionDatabases"] as? [String: Any] ?? [:]) != nil else { return false }
             let now = Self.parts.filter { $0 == part ? on : include.contains($0) }
             v["include"] = now
             all[id] = v
@@ -65,6 +84,7 @@ struct DestinationContent: Identifiable, Equatable {
 
 /// Settings → After a call: one card per destination outside Notion, with a switch for each part.
 struct DestinationContentCard: View {
+    @ObservedObject var model: MainModel
     @State private var list: [DestinationContent] = []
     @State private var failed = false
 
@@ -73,7 +93,7 @@ struct DestinationContentCard: View {
             if !list.isEmpty {
                 Card {
                     Text("What each place gets").font(.headline)
-                    Note("Besides who was there, the topics, action items and follow-ups. A change applies to calls filed from now on; notes already there stay as they are.")
+                    Note("Besides who was there, the topics, action items and follow-ups. A change applies to what is sent from now on, including calls still waiting to be sent; notes already there stay as they are.")
                     ForEach(list) { d in
                         Divider()
                         Text(verbatim: "\(d.id) · \(d.kind)").font(.callout).bold()
@@ -88,6 +108,7 @@ struct DestinationContentCard: View {
             }
         }
         .onAppear(perform: reload)
+        .onChange(of: model.configStamp) { _, _ in reload() }
         .alert("Couldn’t save this change. The settings may have changed: look again and retry.", isPresented: $failed) {
             Button("OK", role: .cancel) {}
         }

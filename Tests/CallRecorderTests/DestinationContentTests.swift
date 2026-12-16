@@ -18,12 +18,17 @@ import Foundation
     }
 
     @Test func defaultsFollowTheType() {
-        let all = DestinationContent.all(in: ["destinations": [
+        let dests: [String: [String: Any]] = [
             "vault": ["type": "folder", "path": "~/v"],
             "hook": ["type": "webhook", "url": "https://x.example"],
             "notes": ["type": "apple-notes", "include": ["summary", "transcript"]],
             "odd": ["type": "ftp"],
-            "bad": ["type": "folder", "include": ["audio"]]]])
+            "bad": ["type": "folder", "path": "~/b", "include": ["audio"]],
+            "nopath": ["type": "folder"],
+            "private": ["type": "folder", "path": "~/p"],
+            "crm": ["type": "webhook", "url": "https://y.example"],
+            "has space": ["type": "folder", "path": "~/s"]]
+        let all = DestinationContent.all(in: ["destinations": dests, "notionDatabases": ["crm": "https://notion.so/x"]])
         #expect(all.map(\.id) == ["hook", "notes", "vault"])
         #expect(all[0].include == ["summary", "feedback"])
         #expect(all[1].include == ["summary", "transcript"])
@@ -50,6 +55,9 @@ import Foundation
         // Changed in the file since the window read it: the switch must not write over it.
         try Data(#"{"destinations": {"vault": {"type": "webhook", "url": "https://x.example", "include": ["summary"]}}}"#.utf8).write(to: f)
         #expect(!seen.set("transcript", true, in: f))
+        // Same type and include, another address: refused too.
+        try Data(#"{"destinations": {"vault": {"type": "folder", "path": "~/elsewhere", "include": ["summary"]}}}"#.utf8).write(to: f)
+        #expect(!seen.set("transcript", true, in: f))
         #expect(!seen.set("audio", true, in: f))
         let d = try #require(try read(f)["destinations"] as? [String: [String: Any]])
         #expect(d["vault"]?["include"] as? [String] == ["summary"])
@@ -60,11 +68,15 @@ import Foundation
         guard let py = try? ParityTests.source("pipeline/deliver.py") else { return }
         func tuple(_ name: String) -> [String] {
             let g = ParityTests.groups("\\n\(name) = \\(([^)]*)\\)", in: py).first?.first ?? ""
-            return ParityTests.groups("\"([a-z]+)\"", in: g).map { $0[0] }
+            return ParityTests.groups("\"([a-z-]+)\"", in: g).map { $0[0] }
         }
         #expect(tuple("INCLUDE") == DestinationContent.parts)
         #expect(tuple("DEFAULT_INCLUDE") == DestinationContent.defaults)
         #expect(tuple("WEBHOOK_INCLUDE") == DestinationContent.webhookDefaults)
-        #expect(tuple("TYPES") == ["folder", "webhook", "apple-notes"])
+        #expect(tuple("TYPES") == DestinationContent.types)
+        if let bp = try? ParityTests.source("pipeline/build_prompt.py") {
+            let g = ParityTests.groups("\nPLACES = \\(([^)]*)\\)", in: bp).first?.first ?? ""
+            #expect(ParityTests.groups("\"([a-z-]+)\"", in: g).map { $0[0] } == DestinationContent.places)
+        }
     }
 }

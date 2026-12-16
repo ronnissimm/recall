@@ -113,6 +113,8 @@ final class MainModel: ObservableObject {
     private var emailStyleOnSetAt = Date.distantPast
     /// The call types and where each goes (`calltypes.py show`), for the Settings page's "Call types" card.
     @Published var callTypes: CallTypesInfo?
+    /// Changes whenever the settings file does (its time and size): views that read it again.
+    @Published private(set) var configStamp = ""
     /// Changing a recent call's type: the card that says what it will do (refile.py plan), and the
     /// calls being changed now.
     @Published var refileAsk: RefileAsk?
@@ -340,7 +342,7 @@ final class MainModel: ObservableObject {
         if Date().timeIntervalSince(keyFramesSetAt) > 6, s.keyFrames != keyFrames { keyFrames = s.keyFrames }
         if Date().timeIntervalSince(autoUpdateSetAt) > 6, s.autoUpdate != autoUpdate { autoUpdate = s.autoUpdate }
         // The settings file changed (here, or a setup in Terminal): read the call types again.
-        if s.configStamp != typesStamp { typesStamp = s.configStamp; loadCallTypes() }
+        if s.configStamp != typesStamp { typesStamp = s.configStamp; configStamp = s.configStamp; loadCallTypes() }
         // One that is a type already (added by hand, or while Claude was still looking) isn't offered.
         let offered = s.suggestions.filter { !s.setup.callTypes.contains($0.name) }
         if offered != suggestions { suggestions = offered }
