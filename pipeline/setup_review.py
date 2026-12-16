@@ -307,7 +307,8 @@ def auto_taken(new, live, mcp_list):
     fa = new.get("followUpAccount")
     if isinstance(fa, str) and followup.EMAIL.fullmatch(fa.strip()):
         taken["followUpAccount"] = fa.strip()
-    # Brief sources: shown only on the owner's screen when a call starts, never filed. Notion and
+    # Brief sources: shown on the owner's screen when a call starts; the brief itself reaches the call's
+    # page only as prep.py cuts it (briefInNotes). Notion and
     # email from whether the connector is connected now (never from Claude's word). Never lookup tools
     # (briefTools) from Claude's copy: discover_tools.py picks those by their names after this.
     import integrations
@@ -448,8 +449,9 @@ def auto_summary(taken, out, work):
         keys = [k for k in names if k in taken and out.get(k)]
         with open(os.path.join(work, "auto-summary.txt"), "a") as f:
             f.write("\n\nTurned on for the brief when a call starts: " + ", ".join(on) + ". These are connected on your Claude "
-                    "account, so the brief now looks up the people on a call there; what it finds is shown only on your screen "
-                    "and never filed. To turn one off: Settings → Before a call → its Change… button, or tell Set up with "
+                    "account, so the brief now looks up the people on a call there; what it finds is shown only on your screen, "
+                    "and on the call's page only as the brief's Before the call section (all of it only when the page stays yours; "
+                    "briefInNotes turns that off). To turn one off: Settings → Before a call → its Change… button, or tell Set up with "
                     "Claude (for example \"turn off email lookups in the brief\"); in the settings file "
                     + " and ".join(keys) + (" are" if len(keys) > 1 else " is") + " what to change (briefNotion / briefEmail to false).\n")
 

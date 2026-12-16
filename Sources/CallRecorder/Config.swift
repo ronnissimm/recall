@@ -227,7 +227,7 @@ struct Config: Codable {
     /// a short Haiku session that can only list events; the next 12 hours of events go to Claude). False: never.
     var calendarConnector = true
     /// When a call starts recording, a card in the top-right corner briefs you on who it is with: what
-    /// was said last time, what is open on both sides, one thing to raise (pipeline/brief.py). Its
+    /// their company does, why the meeting was set, last time, what is open, what to raise (pipeline/brief.py). Its
     /// sources (earlier calls on this Mac, the calendar, web search, briefNotion, briefEmail, briefTools, briefCommand) are read
     /// by the pipeline from this file.
     var brief = true
@@ -237,6 +237,10 @@ struct Config: Codable {
     /// shows the moment its recording starts instead of a minute later (0: only when the call starts).
     /// Ten minutes leaves room for the lookups and the web search, which run one after the other.
     var briefAheadMinutes: Int = 10
+    /// A brief, written ahead, for a calendar meeting with no video link too (in person, a phone call),
+    /// shown at its start. Off (the default): only meetings with a video link (MeetingLink; and calls
+    /// recorded) get one.
+    var briefNoLink = false
     /// How long the call app may go quiet (mic released) before the recording stops: long enough for
     /// a blip (AirPods connecting, a mic switch, a reconnect), short enough that leaving a call ends
     /// its recording at once. A rejoin of the same meeting is added to the same call (CallParts), so

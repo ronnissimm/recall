@@ -2,7 +2,8 @@ import AppKit
 import EventKit
 
 /// The brief: when a call starts recording, a card in the top-right corner says who it is with,
-/// what was said last time, what is still open on both sides and one thing to raise. The app finds
+/// what their company does, why the meeting was set, what was said last time, what is still open on
+/// both sides and what to raise, in short sections. The app finds
 /// who the call is with (the calendar event going on now, or the Contacts card of a WhatsApp call);
 /// pipeline/brief.py gathers the rest from the owner's sources and asks Claude. Turned on and off
 /// by `brief` (the Settings page has a switch).
@@ -299,8 +300,10 @@ extension AppController {
         if case .recording = state { recording = true }
         // By key, and by start and link: the same meeting in the other calendar has another key.
         let done = briefsAhead.values.reduce(into: Set(briefsAhead.keys)) { $0.formUnion($1.ids) }, join = meetingJoin
+        let noLink = config.briefNoLink   // off: none for a meeting in person or by phone
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let next = join.soon(ahead: TimeInterval(min(minutes, 30)) * 60, skipping: done, startedToo: !recording).first else { return }
+            guard let next = join.soon(ahead: TimeInterval(min(minutes, 30)) * 60, skipping: done, startedToo: !recording)
+                .first(where: { $0.linked || noLink }) else { return }
             DispatchQueue.main.async { self?.writeAhead(next) }
         }
     }
@@ -314,7 +317,8 @@ extension AppController {
         guard config.brief, config.briefSeconds > 0 else { return }
         if case .recording = state { return }
         if let panel = briefPanel, panel.isShown { return }
-        guard let hit = briefsAhead.first(where: { Self.dueAtStart($0.value, now: now) }) else { return }
+        // One with no link written before briefNoLink was turned off: not shown either.
+        guard let hit = briefsAhead.first(where: { Self.dueAtStart($0.value, now: now) && ($0.value.linked || config.briefNoLink) }) else { return }
         briefsAhead[hit.key]?.shown = true
         guard showWritten(hit.value) else { return }
         Log.write(hit.value.linked ? "brief: written ahead, shown at the meeting's start (not recording yet)"
@@ -443,8 +447,9 @@ extension AppController {
     }
 
     /// Keeps each brief in the support folder (briefs/<call folder>.md), outside the call folder: it
-    /// may hold what the owner's own sources say about the guest, which is not for the Notion page,
-    /// so the filing sessions never see it. The newest 200 are kept.
+    /// may hold what the owner's own sources say about the guest. Only pipeline/prep.py reads it, to
+    /// put it on the call's page cut to what that page's readers may see (briefInNotes). The newest
+    /// 200 are kept.
     static func keepBrief(_ text: String, title: String, for dir: URL) {
         let fm = FileManager.default
         let briefs = Config.supportDir.appendingPathComponent("briefs")
@@ -490,7 +495,8 @@ final class LineBuffer: @unchecked Sendable {
 }
 
 extension AppController {
-    /// The brief's card: its lines ("Last time (12 Nov): …", "Raise: …") with the labels in bold, and
+    /// The brief's card: its first line, then its sections ("## About", "## To raise") as small
+    /// headings, its lines ("Last time (12 Nov): …") with the labels in bold, its points as bullets, and
     /// where else Claude could have looked in small print. `problem`: an error said in its place.
     nonisolated static func briefCard(title: String, text: String, sources: [String] = [], problem: Bool = false) -> CardContent {
         var c = CardContent(kind: problem ? .problem : .brief)
@@ -498,7 +504,11 @@ extension AppController {
         c.title = title
         c.body = text
         c.labelled = !problem
-        c.bodyLines = 16
+        // Shown whole, never cut: the model aims at about 220 words (280 for several guests) and
+        // brief.py drops its least important lines past 300/340. On a screen too short for it the
+        // body scrolls inside the card.
+        c.scrolls = !problem
+        if problem { c.bodyLines = 36 }   // an error isn't the brief: cut rather than too tall
         c.footer = sources.isEmpty ? "" : "Checked: " + sources.joined(separator: ", ")
         return c
     }

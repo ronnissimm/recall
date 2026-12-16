@@ -228,6 +228,14 @@ def brief(c, ctx):
     return "on", "who it is with, last time, open items" + when
 
 
+def brief_no_link(c, ctx):
+    if c.get("brief", True) is False or c.get("briefSeconds", 240) == 0:
+        return "off", "off: the brief is off"
+    if c.get("briefNoLink") is not True:
+        return "off", "off: briefs only for meetings with a video link"
+    return "on", "in-person and phone meetings get a brief too"
+
+
 def brief_connector(key, name):
     def status(c, ctx):
         on = connector(ctx, name)
@@ -320,6 +328,9 @@ ITEMS = [
      "ask": "Help me get my work meetings into the Join card: check whether they show up in the Mac's Calendar app, and if not, help me add my calendar's secret link (step 12 in your guide)."},
     {"id": "brief", "group": AROUND, "name": "Brief", "status": brief, "connect": "", "builtin": True,
      "what": "When a call starts: who it is with, last time, what is still open. Only you see it."},
+    {"id": "brief-no-link", "group": AROUND, "name": "Meetings with no video link", "status": brief_no_link, "connect": "",
+     "builtin": True,
+     "what": "A brief for calendar meetings with no video link too (in person, a phone call), shown a minute before they start. Meetings with only teammates never get one."},
     {"id": "follow-up", "group": AROUND, "name": "Follow-up email", "status": follow_up,
      "connect": "claude", "builtin": True,
      "what": "After a work call, a recap email drafted for you to check and send. Never sent by itself.",

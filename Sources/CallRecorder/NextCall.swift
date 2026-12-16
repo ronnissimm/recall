@@ -14,7 +14,7 @@ struct NextCall: Equatable {
         case later(Int)
         case writing
         case ready
-        /// Written, but there was no one known to brief on, or it couldn't be written.
+        /// Written, but there was no one to brief on (no one known, or only teammates), or it couldn't be written.
         case none
     }
 
@@ -31,6 +31,8 @@ struct NextCall: Equatable {
     /// found when the other calendar had the same meeting first.
     let ids: Set<String>
     var brief: Brief = .off
+    /// It has a meeting link (MeetingJoin.Soon.linked): one without gets a brief only with briefNoLink on.
+    var linked = true
 
     /// How far ahead the card looks.
     static let lookAhead: TimeInterval = 12 * 3600
@@ -44,7 +46,7 @@ struct NextCall: Equatable {
         let link = (s.input["meetingURL"] as? String).flatMap(MeetingLink.parse)
         return NextCall(key: s.key, title: String(title.prefix(120)), start: start, end: s.end,
                         people: names((s.input["attendees"] as? [[String: Any]]) ?? []),
-                        opening: link?.opening, service: link?.service ?? "", ids: s.ids)
+                        opening: link?.opening, service: link?.service ?? "", ids: s.ids, linked: s.linked)
     }
 
     /// The invite's other people: names, or the address for one without a name; never the owner.
@@ -89,7 +91,7 @@ struct NextCall: Equatable {
         case .later(let m): return m > 0 ? "Brief written \(m) min before" : "Brief when the call starts"
         case .writing: return "Writing the brief…"
         case .ready: return "Brief ready"
-        case .none: return "No brief: nothing known about the guests"
+        case .none: return "No brief for this one"
         }
     }
 }
@@ -134,6 +136,8 @@ extension AppController {
 
     private func briefState(_ n: NextCall) -> NextCall.Brief {
         guard config.brief, config.briefSeconds > 0 else { return .off }
+        // In person or by phone, with briefNoLink off: none written ahead, and none shown at its start.
+        guard n.linked || config.briefNoLink else { return .off }
         // Written ahead at most 30 minutes before (prepareBriefs).
         guard let a = aheadBrief(n) else { return .later(min(config.briefAheadMinutes, 30)) }
         guard a.done else { return .writing }

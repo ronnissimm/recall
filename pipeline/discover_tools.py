@@ -22,8 +22,9 @@ about secrets, money movements or health records (SENSITIVE, SENSITIVE_SERVER). 
 the brief already uses another way (Notion, Gmail, Google Calendar) and the tools Call Recorder or
 the AI's own apps bring are left out. What a server says about its tools is never read (its MCP
 annotations can only keep a tool out, never put one in): a connected server can't talk its way into
-the brief. Names are short and plain (TOOL_PART), as they go into the brief's prompt. Only the brief uses them (shown only on the owner's
-screen, never filed): extraTools, whose results reach the filed notes, are never set here.
+the brief. Names are short and plain (TOOL_PART), as they go into the brief's prompt. Only the brief uses them (shown on the owner's
+screen; the brief reaches the call's page only as prep.py cuts it: whole only when the page stays the
+owner's): extraTools, whose results reach the filing session itself, are never set here.
 
 How the list is read (neither asks the model anything, so no tokens are used):
   Claude  `claude -p` in stream-json mode, spoken to with the SDK's control messages: initialize,

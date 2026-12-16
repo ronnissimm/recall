@@ -213,6 +213,17 @@ fi
 # What the earlier calls with these people say (earlier.md), for the summary and the coaching. Best effort.
 rm -f "$DIR/earlier.md"   # never one from an earlier attempt, made for other settings
 "$PY" "$HERE/history.py" "$DIR" 2>&1 | tail -1 || true
+# The brief shown before the call (prep.md), cut to what the notes' readers may see. Best effort.
+# Only when the filing session runs beside the analysis session: a session that also writes the
+# follow-up draft (one session for both) never gets it, and when the filing session had to draft it
+# (the analysis session didn't finish), that draft is dropped below (PREP_WRITTEN).
+rm -f "$DIR/prep.md"; PREP_WRITTEN=0
+if [ "$ROLE" = filing ]; then "$PY" "$HERE/prep.py" "$DIR" 2>&1 | tail -1 || true; fi
+# .prep-given stays: a later run (one session, after this one was cut short) may still find this
+# run's draft, or a page with the brief on it, so no follow-up draft of this call stands without
+# the analysis session's.
+if [ -f "$DIR/prep.md" ]; then PREP_WRITTEN=1; touch "$DIR/.prep-given"; fi
+[ -f "$DIR/.prep-given" ] && PREP_WRITTEN=1
 
 PROMPT="$("$PY" "$HERE/build_prompt.py" "$HERE/prompt.md" "$DIR" $ROLE)"; prc=$?
 if [ $prc -eq 3 ]; then echo "nowhere to file calls set up yet (Notion or another destination); holding the call until there is"; exit "$EXIT_NEEDS_SETUP"; fi
@@ -228,6 +239,7 @@ fi
 if [ $RUN_ANALYSIS = 1 ]; then
   APROMPT="$("$PY" "$HERE/build_prompt.py" "$HERE/prompt.md" "$DIR" analysis)"
   if [ -z "$APROMPT" ]; then echo "could not build the analysis prompt; one session does it all"; ROLE=""; RUN_ANALYSIS=0
+    rm -f "$DIR/prep.md"; PREP_WRITTEN=0   # that session drafts the follow-up: no brief for it
     PROMPT="$("$PY" "$HERE/build_prompt.py" "$HERE/prompt.md" "$DIR")"; fi
 fi
 
@@ -259,6 +271,7 @@ export CALLREC_SCOPE_FILE="$GUARD_DIR/$SID.scope.json"     # where this call may
 # session_wait.py holds the filing session's read of an analysis/ file the analysis session hasn't
 # written yet; this says whether the analysis session is still running ("running <start>" / "ended <rc>").
 export CALLREC_CALL_DIR="$DIR"
+unset CALLREC_SEARCH_TOPICS   # the brief's own company words (search_guard.py): never for these sessions
 export CALLREC_ANALYSIS_STATE="$GUARD_DIR/$SID.analysis.state"
 # The owner's LinkedIn connections export, if set: session_wait.py writes only the rows matching the
 # attendees to linkedin-matches.json for the analysis session (no session reads the export).
@@ -309,6 +322,7 @@ finish() {
   trap '' TERM HUP INT   # a second signal must not cut the cleanup short
   stop_sessions 3
   note_left
+  rm -f "$DIR/prep.md" "$DIR"/prep.md.tmp*   # the brief: only for this run's filing session
   rm -f "$LOCK/owner"; rmdir "$LOCK" 2>/dev/null; rm -f "$CALLREC_GUARD_FILE" "$CALLREC_GUARD_FILE".tmp* "$CALLREC_GUARD_FILE.lock" "$CALLREC_VOICE_FILE" "$CALLREC_VOICE_FILE".tmp* "$CALLREC_SCOPE_FILE" "$CALLREC_ANALYSIS_STATE" "$CALLREC_ANALYSIS_STATE.searches"
   if [ -n "${ASETTINGS:-}" ]; then rm -f "$ASETTINGS"; fi
   ended "$RUN_EXIT"
@@ -456,7 +470,8 @@ if [ -f "$DIR/analysis/done.json" ] && [ ! -L "$DIR/analysis" ]; then
       cp "$s" "$t.copying" && mv -f "$t.copying" "$t" && echo "copied analysis/$f"
     fi
   done
-elif [ "$arc" = 0 ] && { [ -e "$DIR/followup.json" ] || [ -L "$DIR/followup.json" ]; }; then
+elif { [ "$arc" = 0 ] || [ "$PREP_WRITTEN" = 1 ]; } && { [ -e "$DIR/followup.json" ] || [ -L "$DIR/followup.json" ]; }; then
+  # PREP_WRITTEN: the filing session had the owner's brief (prep.md), which never goes into a draft to the guests.
   rm -f "$DIR/followup.json"; echo "the analysis session stopped without finishing: no follow-up draft"
 fi
 

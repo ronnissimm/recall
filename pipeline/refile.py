@@ -259,6 +259,11 @@ def plan(c, d, t, choice=None):
             lines.append(f"Its Notion page moves to {words(place, r)} (the link stays the same)."
                          + (" Teammates no longer see it." if old_place == "shared" else "")
                          + (" Your team can see it there." if place == "shared" else ""))
+            import prep
+            if place != old_place and place not in ("private", "local") and prep.holds_whole_brief(d):
+                # Filed while its notes were the owner's alone: its page holds the whole brief.
+                out["warning"] = ("Its page's Before the call section has your whole brief (how you met, open items, "
+                                  "what to raise) and moves with it. Delete that section in Notion if they shouldn't see it.")
     elif cur["kind"] == "duplicate":
         out["action"] = "type"
         if old_place != place:

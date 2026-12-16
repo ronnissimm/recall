@@ -550,7 +550,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     static let byID: [String: SettingsSection] = [
         "ai": .ai,
         "notion": .after, "folder": .after, "apple-notes": .after, "webhook": .after, "follow-up": .after,
-        "join-card": .before, "brief": .before, "google-calendar": .before, "web-lookup": .before,
+        "join-card": .before, "brief": .before, "brief-no-link": .before, "google-calendar": .before, "web-lookup": .before,
         "brief-linkedin": .before, "brief-notion": .before, "brief-email": .before, "brief-more": .before, "linkedin": .before,
     ]
 
@@ -622,6 +622,13 @@ struct AfterCallSettings: View {
                            detail: model.switchNote["remember-earlier"]
                             ?? "Notes and coaching use what your earlier calls with the same people said: a Since last time line, open items and your progress. Only from calls filed where this one's notes can go.") {
                     Toggle("", isOn: Binding(get: { model.rememberEarlierCalls }, set: { model.setRememberEarlierCalls($0) }))
+                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                }
+                Divider()
+                SettingRow(title: "Brief in the notes",
+                           detail: model.switchNote["brief-in-notes"]
+                            ?? "The page gets a Before the call section from the brief you saw. All of it only when the notes stay yours; on a team page, only who they are and what their company does.") {
+                    Toggle("", isOn: Binding(get: { model.briefInNotes }, set: { model.setBriefInNotes($0) }))
                         .toggleStyle(.switch).labelsHidden().controlSize(.small)
                 }
             }

@@ -34,6 +34,7 @@ final class MainModel: ObservableObject {
         var ownStyle: String
         var webLookup: Bool
         var briefLinkedIn: Bool
+        var briefNoLink: Bool
         var recordingBadge: Bool
         var recordAskedCallsFromStart: Bool
         /// Names and words for transcription (transcriptionHints, vocabulary), and whether the notes
@@ -41,6 +42,8 @@ final class MainModel: ObservableObject {
         var transcriptionHints: Bool
         var vocabulary: [String]
         var rememberEarlierCalls: Bool
+        /// The brief seen before a call goes on its filed page (briefInNotes): a switch in Settings.
+        var briefInNotes: Bool
         /// Key screenshots (slides, demos, charts) kept with the notes (keyFrames): a switch in Settings.
         var keyFrames: Bool
         /// New versions install by themselves (autoUpdate, default on): a switch in Settings → AI and updates.
@@ -156,6 +159,9 @@ final class MainModel: ObservableObject {
     /// The brief's LinkedIn profile read (`briefLinkedIn`), the same way.
     @Published var briefLinkedIn = false
     private var briefLinkedInSetAt = Date.distantPast
+    /// Briefs for meetings with no video link (`briefNoLink`), the same way.
+    @Published var briefNoLink = false
+    private var briefNoLinkSetAt = Date.distantPast
     /// The corner REC badge while recording (`recordingBadge`): its switch is in Settings → Recording.
     @Published var recordingBadge = true
     private var recordingBadgeSetAt = Date.distantPast
@@ -170,6 +176,9 @@ final class MainModel: ObservableObject {
     /// The notes and coaching use what earlier calls with the same people said.
     @Published var rememberEarlierCalls = true
     private var rememberEarlierCallsSetAt = Date.distantPast
+    /// The brief seen before a call goes on its filed page (`briefInNotes`): Settings → After a call.
+    @Published var briefInNotes = true
+    private var briefInNotesSetAt = Date.distantPast
     /// Key screenshots with the notes (`keyFrames`): Settings → Recording.
     @Published var keyFrames = true
     private var keyFramesSetAt = Date.distantPast
@@ -274,6 +283,7 @@ final class MainModel: ObservableObject {
         let hints = (keys["transcriptionHints"] as? Bool) != false
         let words = ((keys["vocabulary"] as? [Any]) ?? []).compactMap { $0 as? String }
         let earlier = (keys["rememberEarlierCalls"] as? Bool) != false
+        let briefNotes = (keys["briefInNotes"] as? Bool) != false
         let shots = (keys["keyFrames"] as? Bool) != false
         let autoUpdate = (keys["autoUpdate"] as? Bool) != false
         let attrs = try? FileManager.default.attributesOfItem(atPath: Config.fileURL.path)
@@ -283,9 +293,9 @@ final class MainModel: ObservableObject {
                         suggestions: TypeSuggestion.read().suggestions, followUpOpenIn: peek.followUpOpenIn,
                         emailStyle: style, emailStyleMailbox: styleBox, emailStylePeople: stylePeople, emailStyleOn: styleOn,
                         emailStyleLast: String(styleLast), emailStyleCanLearn: canLearn, ownStyle: own,
-                        webLookup: peek.webLookup, briefLinkedIn: peek.briefLinkedIn, recordingBadge: peek.recordingBadge,
+                        webLookup: peek.webLookup, briefLinkedIn: peek.briefLinkedIn, briefNoLink: peek.briefNoLink, recordingBadge: peek.recordingBadge,
                         recordAskedCallsFromStart: peek.recordAskedCallsFromStart,
-                        transcriptionHints: hints, vocabulary: Array(words), rememberEarlierCalls: earlier, keyFrames: shots, autoUpdate: autoUpdate,
+                        transcriptionHints: hints, vocabulary: Array(words), rememberEarlierCalls: earlier, briefInNotes: briefNotes, keyFrames: shots, autoUpdate: autoUpdate,
                         configStamp: "\(changed) \(size)",
                         notes: notes, unseenNotes: Set(WhatsNew.unseen(notes, seen: WhatsNew.seen()).map(\.id)),
                         began: began)
@@ -318,6 +328,7 @@ final class MainModel: ObservableObject {
         if Date().timeIntervalSince(emailStyleOnSetAt) > 6, s.emailStyleOn != emailStyleOn { emailStyleOn = s.emailStyleOn }
         if Date().timeIntervalSince(webLookupSetAt) > 6, s.webLookup != webLookup { webLookup = s.webLookup }
         if Date().timeIntervalSince(briefLinkedInSetAt) > 6, s.briefLinkedIn != briefLinkedIn { briefLinkedIn = s.briefLinkedIn }
+        if Date().timeIntervalSince(briefNoLinkSetAt) > 6, s.briefNoLink != briefNoLink { briefNoLink = s.briefNoLink }
         if Date().timeIntervalSince(recordingBadgeSetAt) > 6, s.recordingBadge != recordingBadge { recordingBadge = s.recordingBadge }
         if Date().timeIntervalSince(recordAskedCallsFromStartSetAt) > 6, s.recordAskedCallsFromStart != recordAskedCallsFromStart {
             recordAskedCallsFromStart = s.recordAskedCallsFromStart
@@ -325,6 +336,7 @@ final class MainModel: ObservableObject {
         if Date().timeIntervalSince(transcriptionHintsSetAt) > 6, s.transcriptionHints != transcriptionHints { transcriptionHints = s.transcriptionHints }
         if Date().timeIntervalSince(vocabularySetAt) > 6, s.vocabulary != vocabulary { vocabulary = s.vocabulary }
         if Date().timeIntervalSince(rememberEarlierCallsSetAt) > 6, s.rememberEarlierCalls != rememberEarlierCalls { rememberEarlierCalls = s.rememberEarlierCalls }
+        if Date().timeIntervalSince(briefInNotesSetAt) > 6, s.briefInNotes != briefInNotes { briefInNotes = s.briefInNotes }
         if Date().timeIntervalSince(keyFramesSetAt) > 6, s.keyFrames != keyFrames { keyFrames = s.keyFrames }
         if Date().timeIntervalSince(autoUpdateSetAt) > 6, s.autoUpdate != autoUpdate { autoUpdate = s.autoUpdate }
         // The settings file changed (here, or a setup in Terminal): read the call types again.
@@ -859,6 +871,13 @@ final class MainModel: ObservableObject {
         rememberEarlierCalls = on
     }
 
+    func setBriefInNotes(_ on: Bool) {
+        guard Config.set("briefInNotes", on) else { switchNote["brief-in-notes"] = Self.couldNotSave; return }
+        switchNote["brief-in-notes"] = nil
+        briefInNotesSetAt = Date()
+        briefInNotes = on
+    }
+
     /// What it has learned (learned.py show), read off the main thread.
     func loadLearned() {
         guard FileManager.default.isExecutableFile(atPath: Pipeline.python) else {
@@ -911,6 +930,15 @@ final class MainModel: ObservableObject {
         switchNote["brief-linkedin"] = nil
         briefLinkedInSetAt = Date()
         briefLinkedIn = on
+        integrations.refresh(force: true)
+    }
+
+    /// Briefs for meetings with no video link: its switch in Settings → Before a call.
+    func setBriefNoLink(_ on: Bool) {
+        guard Config.set("briefNoLink", on) else { switchNote["brief-no-link"] = Self.couldNotSave; return }
+        switchNote["brief-no-link"] = nil
+        briefNoLinkSetAt = Date()
+        briefNoLink = on
         integrations.refresh(force: true)
     }
 

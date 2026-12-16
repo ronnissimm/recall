@@ -29,7 +29,7 @@ open source, and running on the Claude or ChatGPT plan you already have.
 
 ## Your next call, handled
 
-1. **Before:** a card offers **Join** a minute before the meeting, and a brief tells you who they are, what you discussed last time, what's still open and one thing to raise.
+1. **Before:** a card offers **Join** a minute before the meeting, and a brief tells you who they are, what their company does, why you're meeting, what's still open and what to raise.
 2. **During:** recording starts by itself. Lost the thread? **⌃E** explains the last 30 seconds and **⌃S** sums up the last minute, on a card only you see.
 3. **After:** a few minutes after you leave, the notes are ready: summary, action items with owners and dates, the slides that were shown, a follow-up email in your own tone and honest coaching, filed where you keep your work.
 
@@ -54,7 +54,7 @@ Nothing to start, nothing to stop, nobody to invite.
 | | |
 |---|---|
 | 🚪 **One-click Join** | A minute before a meeting with a Meet, Zoom, Teams, Webex or Whereby link, a card offers **Join**. From macOS Calendar, Google Calendar or an iCal link. |
-| 🧾 **A brief as you join** | Who they are, what you discussed last time, what's still open on both sides and one thing to raise. It's written a few minutes ahead, so it's there the moment you press **Join**. It shows only on your screen and is never filed. |
+| 🧾 **A brief as you join** | Who they are, what their company does and its recent news, why you're meeting, what you discussed last time, what's still open on both sides and what to raise, in short sections that are quick to scan. It's written a few minutes ahead, so it's there the moment you press **Join**. It shows only on your screen; the call's notes get a **Before the call** section from it, the whole brief only when the notes stay yours. |
 | 🔎 **Uses the tools you already connected** | Beyond your earlier calls and a web search, the brief reads your Notion, Gmail and the read-only lookups it finds in tools you connected to your AI, such as a CRM's open deal. A **Checked:** line says where it looked. Each source has an off switch; paid ones wait for your **Use**, and sign-in, bank and health tools are never used. |
 
 ### During the call: never lose the thread
@@ -113,7 +113,7 @@ Audio and video never do. These are the main things that do, plainly. "The AI" i
 | The guests' names, emails and companies, for the brief | The AI, a web search, your Notion and Gmail, and the read-only tools it found in your connectors | `webLookup`, `briefNotion`, `briefEmail`, **Other sources** |
 | Up to 20 of your sent email threads, about once a week | The AI, through your Gmail connector | `followUpLearnStyle` |
 | The next 12 hours of your Google Calendar, when macOS Calendar doesn't have it | The AI, through your calendar connector | `calendarConnector` |
-| The notes | Notion, a folder, Apple Notes or a webhook, only where you choose | your sharing rules |
+| The notes; a Notion page also gets the brief you saw (all of it only when the page stays yours; on a team page only who they are and what their company does) | Notion, a folder, Apple Notes or a webhook, only where you choose | your sharing rules, `briefInNotes` |
 | Your voice print (numbers, not audio) | The team's Notion database | `shareVoicePrint` |
 
 The complete list is in [the guide](docs/GUIDE.md#what-leaves-your-mac), and the limits of what is protected in [SECURITY.md](SECURITY.md).

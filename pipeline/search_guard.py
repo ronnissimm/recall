@@ -17,6 +17,10 @@ own list there), the names and email domains come from that list instead, and ca
 the company (a few words) of an attendee who is one of those invitees, and the name of one the
 calendar knows by address only. Plus a few words a profile
 search needs ("LinkedIn", "site:linkedin.com/in").
+For the brief only (brief.py sets CALLREC_SEARCH_TOPICS=company in its own session's environment,
+which no session can change), a few fixed words about a company too ("funding", "news", "acquired"…),
+so it can look up what a guest's company does and its recent news. They are the same few words for
+every call, so they carry nothing from what a session read.
 Anything else is refused, and so is every query when there is no one to search for (no invitees or
 Contacts card in meta.json, and no call.json for an older app version's call or the brief).
 Who counts as on the call is people.py's rule, the same as for the follow-up draft.
@@ -33,11 +37,17 @@ import sys
 WORD = re.compile(r"\w+", re.UNICODE)
 ALWAYS = {"linkedin", "site", "com", "www", "in", "profile", "or", "and"}
 MAX_QUERIES = 12   # a call has a few guests; one or two searches each
+MAX_BRIEF_QUERIES = 16   # the brief: a few searches a guest, and two about each company
 MAX_WORDS = 12
 MODE = re.compile(r"[a-z]{1,20}")
 COMPANY_WORDS = 4   # of a company name call.json gives for an invitee
 NAME_WORDS = 4      # of the name call.json gives an invitee the calendar knows by address only
 PLACE_WORDS = 3     # of the city the brief's call.json gives a guest
+# The brief's company searches (CALLREC_SEARCH_TOPICS=company): fixed words, the same for every call.
+COMPANY_TOPICS = frozenset({
+    "funding", "raised", "raises", "series", "seed", "round", "news", "launch", "launches", "launched",
+    "acquired", "acquires", "acquisition", "announces", "announced", "startup", "company", "product",
+    "customers", "founder", "founders", "ceo", "investors", "crunchbase", "techcrunch", "about"})
 
 
 def number_like(w):
@@ -113,8 +123,9 @@ def updated(ev):
     return {"query": rebuilt(ev), **({"mode": inp["mode"]} if isinstance(inp.get("mode"), str) else {})}
 
 
-def check(ev, d, count_file=None):
-    """None when the query may run, else why not."""
+def check(ev, d, count_file=None, topics=frozenset()):
+    """None when the query may run, else why not. `topics`: fixed words also allowed (COMPANY_TOPICS
+    for the brief)."""
     inp = ev.get("tool_input") or {}
     q = inp.get("query")
     if not isinstance(q, str) or not q.strip():
@@ -137,10 +148,11 @@ def check(ev, d, count_file=None):
     if ok <= ALWAYS:
         return "Blocked: no one on this call is known by name (no calendar invitees or Contacts card). Skip the web lookup."
     toks = [x.lower() for x in WORD.findall(q)]
-    bad = sorted({w for w in toks if w not in ok})
+    bad = sorted({w for w in toks if w not in ok and w not in topics})
     if bad:
+        also = (", or one of these words about their company: " + ", ".join(sorted(topics))) if topics else ""
         return ("Blocked: a search may contain only a name or email domain of the calendar invite's guests, or the name or "
-                f"company on the Contacts card in meta.json, plus 'LinkedIn'. Not allowed here: {', '.join(bad[:8])}.")
+                f"company on the Contacts card in meta.json, plus 'LinkedIn'{also}. Not allowed here: {', '.join(bad[:8])}.")
     if len(toks) > MAX_WORDS:
         return f"Blocked: at most {MAX_WORDS} words in a search."
     if count_file:
@@ -148,12 +160,13 @@ def check(ev, d, count_file=None):
         with open(count_file, "a+") as f:
             fcntl.flock(f, fcntl.LOCK_EX)
             f.seek(0)
+            most = MAX_BRIEF_QUERIES if topics else MAX_QUERIES
             try:
                 n = int(f.read().strip() or 0)
             except ValueError:
-                n = MAX_QUERIES
-            if n >= MAX_QUERIES:
-                return f"Blocked: this call already used its {MAX_QUERIES} searches."
+                n = most
+            if n >= most:
+                return f"Blocked: this call already used its {most} searches."
             f.seek(0); f.truncate(); f.write(str(n + 1))
     return None
 
@@ -163,7 +176,8 @@ if __name__ == "__main__":
         ev = json.loads(sys.stdin.read())
         d = os.environ.get("CALLREC_CALL_DIR", "")
         state = os.environ.get("CALLREC_ANALYSIS_STATE", "")
-        why = check(ev, d, state + ".searches" if state else None)
+        topics = COMPANY_TOPICS if os.environ.get("CALLREC_SEARCH_TOPICS") == "company" else frozenset()
+        why = check(ev, d, state + ".searches" if state else None, topics)
     except Exception as e:
         why = f"Blocked: the recorder's search guard failed ({type(e).__name__}: {e})."
     if why:

@@ -78,9 +78,10 @@ def inp_for(d):
             "contact": m.get("contact") if isinstance(m.get("contact"), dict) else None}
 
 
-def may_use(c, d):
-    """A test for an earlier call (as brief.scan lists it): may its content go where this call's
-    notes can go? The places come from the routing (build_prompt.routing), as filing uses them."""
+def audiences(c, d):
+    """(route, places, dests) for the call in `d`: the places wider than the owner's own (the team
+    database, another database) its notes can go to, and the destinations (deliver.py) they are sent
+    to. Both empty: whatever is filed is the owner's alone."""
     route = build_prompt.routing(c, d, hold=False)
     # "database" is a raw-link default, already in `used` as "database N".
     # Personal calls get no earlier calls (prompt.md), so where they go never narrows a work call's.
@@ -89,6 +90,13 @@ def may_use(c, d):
     if (route["shared_url"] or route["shared_ds"]) and route["decided"] != "private":
         places.add("shared")   # an unsure call's "File to team", or "Share with team" later, can send it there
     dests = {n for t, ds in [*route["dest"].items(), ("", route["dest_default"])] if t != "personal" for n in (ds or [])}
+    return route, places, dests
+
+
+def may_use(c, d):
+    """A test for an earlier call (as brief.scan lists it): may its content go where this call's
+    notes can go? The places come from the routing (build_prompt.routing), as filing uses them."""
+    route, places, dests = audiences(c, d)
     now = deliver.configured(c)
 
     def ok(x):
