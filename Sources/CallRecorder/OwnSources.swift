@@ -159,16 +159,17 @@ struct OwnSourcesView: View {
             testNote = "That file can't run as a program. Make it executable (chmod +x) and choose it again."
             return
         }
-        setProgram(url.path)
-        test()
+        if setProgram(url.path) { test() }
     }
 
-    private func setProgram(_ path: String) {
-        guard Config.set("briefCommand", path) else { testNote = "Couldn't save it: check the settings file."; return }
+    @discardableResult
+    private func setProgram(_ path: String) -> Bool {
+        guard Config.set("briefCommand", path) else { testNote = "Couldn't save it: check the settings file."; return false }
         Log.write(path.isEmpty ? "brief: own program removed" : "brief: own program set")
         program = path
         testNote = ""
         list.refresh(force: true)
+        return true
     }
 
     private func test() {

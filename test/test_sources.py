@@ -18,7 +18,7 @@ def src(tmp_path, monkeypatch):
 
 def test_add_args_per_cli(src):
     assert src.add_args("claude", "crm", ["npx", "-y", "@acme/crm"], env=["K=v"]) == \
-        ["mcp", "add", "--scope", "user", "-e", "K=v", "crm", "--", "npx", "-y", "@acme/crm"]
+        ["mcp", "add", "--scope", "user", "crm", "-e", "K=v", "--", "npx", "-y", "@acme/crm"]
     assert src.add_args("claude", "crm", url="https://x.example/mcp") == \
         ["mcp", "add", "--scope", "user", "--transport", "http", "crm", "https://x.example/mcp"]
     assert src.add_args("codex", "crm", ["/bin/crm", "--stdio"], env=["K=v"]) == \
@@ -38,29 +38,34 @@ def test_add_args_per_cli(src):
     ("crm", None, "https://user:pw@a.example", (), True),
     ("crm", [], None, (), True),
     ("crm", ["x"], None, ("no-equals",), True),
+    ("crm\n", ["x"], None, (), True),
+    ("crm", None, "https://a.example/mcp\n", (), True),
+    ("crm", ["x"], None, ("K=v\nX=y",), True),
 ])
 def test_check(src, name, command, url, env, bad):
     assert bool(src.check(name, command, url, env)) == bad
 
 
-def fake_cli(tmp_path, code=0, out=""):
+def fake_cli(tmp_path, code=0, out="", exists=False):
     p = tmp_path / "fakecli"
     log = tmp_path / "cli.log"
-    p.write_text(f"#!/bin/sh\necho \"$@\" >> {log}\necho '{out}' >&2\nexit {code}\n")
+    # `mcp get`: no such server (exit 1), unless `exists`.
+    p.write_text(f"#!/bin/sh\necho \"$@\" >> {log}\nif [ \"$2\" = get ]; then exit {0 if exists else 1}; fi\n"
+                 f"echo '{out}' >&2\nexit {code}\n")
     p.chmod(0o755)
     return str(p), log
 
 
 def test_add_records_without_secrets_and_remove(src, tmp_path, monkeypatch):
     prog, log = fake_cli(tmp_path)
-    monkeypatch.setattr(src, "_cli", lambda c: (prog, dict(os.environ), "claude"))
+    monkeypatch.setattr(src, "_cli", lambda c, kind=None: (prog, dict(os.environ), "claude"))
     r = src.add("crm", ["npx", "-y", "@acme/crm"], env=["API_KEY=s3cret"], c={}, scan=False)
     assert r["ok"], r
     rows = json.load(open(src.ADDED))
-    assert rows == [{"name": "crm", "how": "command", "ai": "claude", "target": "npx -y @acme/crm"}]
+    assert rows == [{"name": "crm", "how": "command", "ai": "claude", "target": "npx …"}]
     assert "s3cret" not in open(src.ADDED).read()
     assert oct(os.stat(src.ADDED).st_mode & 0o777) == "0o600"
-    assert "mcp add --scope user -e API_KEY=s3cret crm -- npx -y @acme/crm" in log.read_text()
+    assert "mcp add --scope user crm -e API_KEY=s3cret -- npx -y @acme/crm" in log.read_text()
     assert "already" in src.add("crm", ["x"], c={}, scan=False)["message"]
     assert src.remove("crm", c={})["ok"] and src.added() == []
     assert "mcp remove --scope user crm" in log.read_text()
@@ -69,7 +74,7 @@ def test_add_records_without_secrets_and_remove(src, tmp_path, monkeypatch):
 
 def test_refused_add_hides_the_secret(src, tmp_path, monkeypatch):
     prog, _ = fake_cli(tmp_path, code=1, out="bad value s3cret for API_KEY")
-    monkeypatch.setattr(src, "_cli", lambda c: (prog, dict(os.environ), "codex"))
+    monkeypatch.setattr(src, "_cli", lambda c, kind=None: (prog, dict(os.environ), "codex"))
     r = src.add("crm", ["x"], env=["API_KEY=s3cret"], c={}, scan=False)
     assert not r["ok"] and "s3cret" not in r["message"] and "…" in r["message"]
     assert src.added() == []
@@ -93,3 +98,34 @@ def test_test_command(src, tmp_path):
 
 def test_same_server(src):
     assert src.same("my_notes", "my-notes") and src.same("claude_ai_crm", "crm") and not src.same("crm2", "crm")
+
+
+def test_add_refuses_a_server_added_another_way(src, tmp_path, monkeypatch):
+    prog, log = fake_cli(tmp_path, exists=True)
+    monkeypatch.setattr(src, "_cli", lambda c, kind=None: (prog, dict(os.environ), "codex"))
+    assert "already has" in src.add("crm", ["x"], c={}, scan=False)["message"]
+    assert "mcp add" not in log.read_text() and src.added() == []
+
+
+def test_remove_uses_the_cli_it_was_added_to(src, tmp_path, monkeypatch):
+    prog, log = fake_cli(tmp_path, code=1, out='No MCP server named "crm" in user scope')
+    seen = []
+    monkeypatch.setattr(src, "_cli", lambda c, kind=None: seen.append(kind) or (prog, dict(os.environ), kind))
+    src._save([{"name": "crm", "how": "command", "ai": "codex", "target": "x"}])
+    # Already gone from the CLI (removed by hand): the row goes too.
+    assert src.remove("crm", c={})["ok"] and src.added() == [] and seen == ["codex"]
+    monkeypatch.setattr(src, "_cli", lambda c, kind=None: None)
+    src._save([{"name": "crm", "how": "command", "ai": "codex", "target": "x"}])
+    assert not src.remove("crm", c={})["ok"] and src.added()
+
+
+def test_short_secret_hides_the_cli_words(src, tmp_path, monkeypatch):
+    prog, _ = fake_cli(tmp_path, code=1, out="flag 1 is bad")
+    monkeypatch.setattr(src, "_cli", lambda c, kind=None: (prog, dict(os.environ), "claude"))
+    r = src.add("crm", ["x"], env=["DEBUG=1"], c={}, scan=False)
+    assert not r["ok"] and "flag" not in r["message"]
+
+
+def test_target_keeps_keys_out(src):
+    assert src.target(["npx", "srv", "--api-key", "sk-1"], None) == "npx …"
+    assert src.target(None, "https://h.example/mcp?key=abc") == "https://h.example/mcp"

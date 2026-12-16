@@ -20,6 +20,8 @@ tools about people, companies, deals, conversations and meetings, by their names
 here gives it no more than that. Environment values (API keys) go to the AI's own settings only:
 never into setup/sources-added.json, the log or the output.
 """
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -38,9 +40,9 @@ WORK = os.path.join(cfg.SUPPORT, "setup")
 ADDED = os.path.join(WORK, "sources-added.json")
 # A server's name as both CLIs and the brief's tool names take it (discover_tools.SERVER_NAME, and
 # not one of the AI's own or this app's).
-NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 RESERVED = {"callrec", "codex_apps", "claude_ai", "notion", "gmail", "google_calendar"}
-ENV = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}=.{0,4000}$", re.S)
+ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}=[^\n\x00]{0,4000}")
 SAMPLE = {"title": "Intro call: Dana Cohen (Acme)", "event": "Intro call", "meetingURL": "https://meet.google.com/abc-defg-hij",
           "people": [{"name": "Dana Cohen", "email": "dana.cohen@acme.example", "company": "Acme"}]}
 
@@ -55,9 +57,9 @@ def _save(rows):
     util.atomic_write_json(ADDED, rows, mode=0o600, indent=1)
 
 
-def _cli(c):
-    """(program, env, "claude"|"codex") for the AI in use, or None when it isn't installed."""
-    if ai.openai(c):
+def _cli(c, kind=None):
+    """(program, env, "claude"|"codex") for the AI in use (or for `kind`), or None when it isn't installed."""
+    if kind == "codex" or (kind is None and ai.openai(c)):
         import codex_shim
         codex = codex_shim.codex_path(c)
         return (codex, codex_shim.codex_env(codex), "codex") if codex else None
@@ -75,9 +77,11 @@ def add_args(kind, name, command=None, url=None, env=()):
         a = ["mcp", "add", "--scope", "user"]
         if url:
             return a + ["--transport", "http", name, url]
+        # -e takes several values, so the name goes before it (or -e would swallow the name).
+        a.append(name)
         for e in env:
             a += ["-e", e]
-        return a + [name, "--"] + command
+        return a + ["--"] + command
     a = ["mcp", "add", name]
     if url:
         return a + ["--url", url]
@@ -88,18 +92,18 @@ def add_args(kind, name, command=None, url=None, env=()):
 
 def check(name, command=None, url=None, env=()):
     """What is wrong with what was typed ("" when nothing is)."""
-    if not NAME.match(name or "") or "__" in name or name.lower() in RESERVED:
+    if not NAME.fullmatch(name or "") or "__" in name or name.lower() in RESERVED:
         return "Give it a short name: letters, digits, - or _ (like crm or my-notes)."
     if any(x.get("name") == name for x in added()):
         return f"There is already a source called {name}: remove it first, or pick another name."
     if url is not None:
-        if not re.match(r"^https://[^\s/@]+(/\S*)?$", url) and not re.match(r"^http://(localhost|127\.0\.0\.1)(:\d+)?(/\S*)?$", url):
+        if not re.fullmatch(r"https://[^\s/@]+(/\S*)?", url) and not re.fullmatch(r"http://(localhost|127\.0\.0\.1)(:\d+)?(/\S*)?", url):
             return "The address must start with https:// (or http://localhost for a server on this Mac)."
         return ""
     if not command:
         return "Give the command that starts the server, like: npx -y @acme/crm-mcp"
     for e in env:
-        if not ENV.match(e):
+        if not ENV.fullmatch(e):
             return "Each environment line must look like KEY=value."
     return ""
 
@@ -113,25 +117,61 @@ def add(name, command=None, url=None, env=(), c=None, scan=True):
     if not cli:
         return {"ok": False, "message": f"{ai.cli(c)} isn't installed on this Mac.", "tools": []}
     prog, env_run, kind = cli
-    try:
-        r = subprocess.run([prog] + add_args(kind, name, command, url, env), capture_output=True, text=True,
-                           env=env_run, stdin=subprocess.DEVNULL, timeout=120, cwd=tempfile.gettempdir())
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return {"ok": False, "message": f"{ai.cli(c)} couldn't add it: {type(e).__name__}", "tools": []}
-    if r.returncode != 0:
-        # The CLI's own words, without anything that was typed in as a secret.
-        err = (r.stderr or r.stdout or "").strip()
-        for e in env:
-            v = e.split("=", 1)[1]
+    # One the person added another way: never written over (codex replaces it) or later removed here.
+    if _run(prog, ["mcp", "get", name], env_run, 60)[0] == 0:
+        return {"ok": False, "message": f"{ai.cli(c)} already has a server called {name}: pick another name.", "tools": []}
+    code, err = _run(prog, add_args(kind, name, command, url, env), env_run, 120)
+    if code != 0:
+        # The CLI's own words, without anything that was typed in as a secret (a short value could be
+        # any word of it: then none of its words).
+        values = [e.split("=", 1)[1] for e in env]
+        if code is None or any(0 < len(v) < 4 for v in values):
+            err = ""
+        for v in values:
             if v:
                 err = err.replace(v, "…")
         return {"ok": False, "message": f"{ai.cli(c)} refused it: " + (err.splitlines() or ["no reason given"])[-1][:300], "tools": []}
-    rows = added() + [{"name": name, "how": "url" if url else "command", "ai": kind,
-                       "target": url if url else " ".join(shlex.quote(x) for x in command)[:300]}]
-    _save(rows)
+    try:
+        with _locked():
+            _save(added() + [{"name": name, "how": "url" if url else "command", "ai": kind, "target": target(command, url)}])
+    except OSError:
+        _run(prog, remove_args(kind, name), env_run, 60)   # not kept track of: not left behind either
+        return {"ok": False, "message": f"Couldn't keep track of {name} here, so it wasn't added.", "tools": []}
     if not scan:
         return {"ok": True, "message": f"Added {name}.", "tools": []}
     return {"ok": True, **found_for(name, c)}
+
+
+def _run(prog, args, env, secs):
+    """(exit code, what it said); (None, "") when it couldn't run or took too long."""
+    try:
+        r = subprocess.run([prog] + args, capture_output=True, text=True, errors="replace", env=env,
+                           stdin=subprocess.DEVNULL, timeout=secs, cwd=tempfile.gettempdir())
+    except (OSError, subprocess.TimeoutExpired):
+        return None, ""
+    return r.returncode, (r.stderr or "").strip() + "\n" + (r.stdout or "").strip()
+
+
+def remove_args(kind, name):
+    return ["mcp", "remove", "--scope", "user", name] if kind == "claude" else ["mcp", "remove", name]
+
+
+@contextlib.contextmanager
+def _locked():
+    os.makedirs(WORK, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(WORK, "sources-added.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def target(command, url):
+    """What Settings shows for it: the program, or the address without its query (either can hold a key)."""
+    if url:
+        return re.sub(r"[?#].*", "", url)[:300]
+    return (os.path.basename(command[0]) + (" …" if len(command) > 1 else ""))[:300]
 
 
 def same(server, name):
@@ -148,11 +188,13 @@ def found_for(name, c):
     if discover_tools.scan(c) is None:
         return {"message": f"Added {name}. Its tools will show here after the next check.", "tools": []}
     f = discover_tools.found(c)
-    for key, words in (("using", ""), ("ask", " (they may cost money: press Use below to allow them)")):
-        for s in f.get(key, []):
-            if same(s.get("server", ""), name):
-                tools = [t.get("label") or t.get("name") for t in s.get("tools", [])]
-                return {"message": f"Added {name}: the brief can look up {len(tools)} thing(s) with it{words}.", "tools": tools}
+    rows = [(key, words, s) for key, words in (("using", ""), ("ask", " (they may cost money: press Use below to allow them)"))
+            for s in f.get(key, [])]
+    # The exact name first: "crm" must not take a claude.ai connector's "claude_ai_crm" tools.
+    exact = [x for x in rows if x[2].get("server", "").replace("-", "_").casefold() == name.replace("-", "_").casefold()]
+    for key, words, s in exact or [x for x in rows if same(x[2].get("server", ""), name)]:
+        tools = [t.get("label") or t.get("name") for t in s.get("tools", [])]
+        return {"message": f"Added {name}: the brief can look up {len(tools)} thing(s) with it{words}.", "tools": tools}
     return {"message": f"Added {name}, but none of its tools reads about people, companies or meetings, so the brief "
                        "doesn't use it. If it should, check the server is running and press Check again.", "tools": []}
 
@@ -163,19 +205,20 @@ def remove(name, c=None):
     row = next((x for x in rows if x.get("name") == name), None)
     if not row:
         return {"ok": False, "message": f"{name} wasn't added here, so it isn't removed here."}
-    cli = _cli(c)
-    kind = row.get("ai", "claude")
-    if cli and cli[2] == kind:
-        prog, env_run, _ = cli
-        a = ["mcp", "remove", "--scope", "user", name] if kind == "claude" else ["mcp", "remove", name]
-        try:
-            r = subprocess.run([prog] + a, capture_output=True, text=True, env=env_run, stdin=subprocess.DEVNULL,
-                               timeout=60, cwd=tempfile.gettempdir())
-        except (OSError, subprocess.TimeoutExpired):
-            return {"ok": False, "message": f"{ai.cli(c)} couldn't remove {name}."}
-        if r.returncode != 0 and "not found" not in (r.stderr + r.stdout).lower():
-            return {"ok": False, "message": f"{ai.cli(c)} couldn't remove {name}."}
-    _save([x for x in rows if x.get("name") != name])
+    kind = "codex" if row.get("ai") == "codex" else "claude"
+    who = "Codex" if kind == "codex" else "Claude Code"
+    # The CLI it was added to, even after a switch to the other AI: the server keeps its keys there.
+    cli = _cli(c, kind)
+    if not cli:
+        return {"ok": False, "message": f"{name} was added to {who}, which isn't installed now, so it can't be removed here."}
+    prog, env_run, _ = cli
+    code, said = _run(prog, remove_args(kind, name), env_run, 60)
+    if code != 0:
+        gone = code is not None and _run(prog, ["mcp", "get", name], env_run, 60)[0] not in (0, None)
+        if not gone:
+            return {"ok": False, "message": f"{who} couldn't remove {name}."}
+    with _locked():
+        _save([x for x in added() if x.get("name") != name])
     return {"ok": True, "message": f"Removed {name}."}
 
 
@@ -193,7 +236,7 @@ def test_command(c=None):
     secs = secs if isinstance(secs, (int, float)) and not isinstance(secs, bool) and 1 <= secs <= 120 else brief.COMMAND_SECONDS
     t = time.monotonic()
     try:
-        r = subprocess.run(cmd, input=json.dumps(SAMPLE), capture_output=True, text=True, timeout=secs,
+        r = subprocess.run(cmd, input=json.dumps(SAMPLE), capture_output=True, text=True, errors="replace", timeout=secs,
                            cwd=tempfile.gettempdir())
     except subprocess.TimeoutExpired:
         return {"ok": False, "seconds": round(time.monotonic() - t, 1), "output": "",
