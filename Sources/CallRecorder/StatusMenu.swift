@@ -528,6 +528,7 @@ extension AppController {
         if let d = s.representedObject as? URL { retry(dir: d) }
     }
     func retry(dir d: URL) {
+        try? FileManager.default.removeItem(at: d.appendingPathComponent(".space-hold"))   // File now: the owner made room
         for n in 1...Processor.maxAttempts { try? FileManager.default.removeItem(at: d.appendingPathComponent(".failed-\(n)")) }
         for n in 1...Processor.maxWaits { try? FileManager.default.removeItem(at: d.appendingPathComponent(".waiting-\(n)")) }
         processor.enqueue(d)

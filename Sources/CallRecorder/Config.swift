@@ -264,6 +264,11 @@ struct Config: Codable {
     var recordAskedCallsFromStart = false
     /// Calls shorter than this are deleted instead of processed (accidental mic use).
     var minimumCallSeconds: Double = 60
+    /// Free space on the recordings drive, in MB (RecordingSpace): below lowSpaceWarnMB a recording
+    /// warns once; below lowSpaceStopMB it doesn't start, or stops early and is saved whole but not
+    /// filed (filing needs room too) until File now. 0: never stopped for space.
+    var lowSpaceWarnMB: Int = 5000
+    var lowSpaceStopMB: Int = 1000
     /// Screen video settings.
     var recordScreen = true
     /// Capture only the call app's windows and audio (not the whole desktop and every app's sound).

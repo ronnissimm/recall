@@ -45,7 +45,8 @@ enum CallState: Equatable {
         if has(".recorded") {
             if failures > 0 { return .retrying }
             if marks.waits > 0 { return .waitingOther }
-            return !autoProcess && !filing(marks.dir) ? .manual : .filing
+            // Stopped for want of space (.space-hold): waits for File now, like with filing off.
+            return (!autoProcess || has(".space-hold")) && !filing(marks.dir) ? .manual : .filing
         }
         return live.map { $0.standardizedFileURL.path == marks.dir.standardizedFileURL.path } == true ? .recording : .interrupted
     }

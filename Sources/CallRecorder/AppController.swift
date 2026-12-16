@@ -71,6 +71,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     var askMissed = 0
     /// A check of the call being recorded is running off the main thread.
     var checking = false
+    /// The recording's free-space check (RecordingSpace): when it last ran, one is running, and
+    /// whether this recording has warned already.
+    var spaceCheckedAt: TimeInterval = 0
+    var checkingSpace = false
+    var spaceWarned = false
     var processingName: String?
     var busy = false
     /// The app sharing the screen while the REC badge is hidden for it (ScreenShare), or nil.
@@ -376,8 +381,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                 let found = CallDetector.calls(config: cfg, suppressed: suppressed)
                 DispatchQueue.main.async { self.detecting = false; self.handleIdle(found) }
             }
-        case .recording(let call, let rec, _, let started):
+        case .recording(let call, let rec, let dir, let started):
             if rec.failure != nil { streamFailed(); return }
+            checkSpace(dir: dir, rec: rec)
             guard !checking else { return }
             checking = true
             let cfg = config
@@ -833,6 +839,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         // Sound still held for a call that turned out to need no question (the one handed in here,
         // if any, was taken out by answerAsk): thrown away now, not kept through the recording.
         discardHeld()
+        // Too little room left to record: a call cut off by a full drive is lost whole.
+        let space = RecordingSpace(config), free = RecordingSpace.freeBytes(at: config.recordingsURL)
+        spaceWarned = false
+        spaceCheckedAt = ProcessInfo.processInfo.systemUptime
+        switch space.level(free) {
+        case .critical:
+            Log.error("not recording: \(free.map { $0 / 1_000_000 } ?? 0) MB free on the recordings drive (lowSpaceStopMB \(space.stopMB))")
+            notify("Not recording: the drive is full", "Less than \(space.stopMB) MB is free where calls are saved. Free up space, then record again.")
+            if let k = call?.key { holdOffFailed(k) }
+            if let held { Log.write("discarded \(Int(held.discard())) s heard before an answer") }
+            return
+        case .warning:
+            warnLowSpace(space, free)
+        case .normal: break
+        }
         let now = held?.since ?? Date()
         var dir = config.recordingsURL.appendingPathComponent(Self.folderName(call?.service ?? "Manual", now))
         var i = 2
@@ -961,7 +982,44 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         }
     }
 
-    func stopRecording(manual: Bool = false, endNow: Bool = false, trimLast: Double = 0, then done: (() -> Void)? = nil) {
+    /// Every 30 s while recording, off the main thread: warns once when space gets low, and stops
+    /// the recording early (saved whole, not filed: lowSpace) before the drive is full.
+    func checkSpace(dir: URL, rec: Recorder) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard !checkingSpace, now - spaceCheckedAt >= 30 else { return }
+        checkingSpace = true
+        spaceCheckedAt = now
+        let space = RecordingSpace(config)
+        DispatchQueue.global(qos: .utility).async {
+            let free = RecordingSpace.freeBytes(at: dir)
+            DispatchQueue.main.async {
+                self.checkingSpace = false
+                // Still this recording, not stopping already.
+                guard !self.busy, case .recording(_, let current, _, _) = self.state, current === rec else { return }
+                switch space.level(free) {
+                case .critical:
+                    Log.callError(dir, "stopping: \(free.map { $0 / 1_000_000 } ?? 0) MB free on the recordings drive (lowSpaceStopMB \(space.stopMB))")
+                    self.stopRecording(endNow: true, lowSpace: true)
+                case .warning: self.warnLowSpace(space, free)
+                case .normal: break
+                }
+            }
+        }
+    }
+
+    private func warnLowSpace(_ space: RecordingSpace, _ free: Int64?) {
+        guard !spaceWarned else { return }
+        spaceWarned = true
+        let gb = String(format: "%.1f", Double(free ?? 0) / 1e9)
+        Log.write("recordings drive low on space: \(gb) GB free")
+        notify("Low on space for recordings", space.stopMB > 0
+               ? "\(gb) GB free. Recording stops early, and is saved, if less than \(space.stopMB) MB is left."
+               : "\(gb) GB free where calls are saved.")
+    }
+
+    /// `lowSpace`: stopped because the drive is nearly full (checkSpace): kept whatever its length,
+    /// and not filed by itself (.space-hold) until File now, since filing needs room too.
+    func stopRecording(manual: Bool = false, endNow: Bool = false, trimLast: Double = 0, lowSpace: Bool = false, then done: (() -> Void)? = nil) {
         guard !busy, case .recording(let call, let rec, let dir, let started) = state else { done?(); return }
         busy = true
         refreshIcon()   // the REC badge, red icon and timer go now, not once the files are saved
@@ -999,11 +1057,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
             // A short call whose meeting is known (not one recorded only after asking): kept a while
             // (.short), not filed, so a rejoin soon after adds to it; else deleted (CallParts.sweepShort).
             let keepShort = call.map { !$0.ask && self.canBeToldAgain($0) } == true && !silent
-            if dur < self.config.minimumCallSeconds && call != nil && head.isEmpty && keepShort {
+            let short = !lowSpace && dur < self.config.minimumCallSeconds && call != nil && head.isEmpty
+            if short && keepShort {
                 Log.call(dir, "call too short (\(Int(dur)) s) to file by itself; kept a while in case it is rejoined")
                 FileManager.default.createFile(atPath: dir.appendingPathComponent(".recorded").path, contents: nil)
                 FileManager.default.createFile(atPath: dir.appendingPathComponent(".short").path, contents: nil)
-            } else if dur < self.config.minimumCallSeconds && call != nil && head.isEmpty {
+            } else if short {
                 Log.call(dir, "call too short (\(Int(dur)) s); discarding it")
                 try? FileManager.default.removeItem(at: dir)
             } else if silent {
@@ -1013,7 +1072,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                 if !head.isEmpty { self.releaseHead(head, part: dir.lastPathComponent) }
                 self.notify("Call recorded without audio", "Check the Microphone permission for Call Recorder.", id: Self.noteID("filing", dir))
             } else {
+                // Before .recorded: never seen recorded without the hold that keeps it from filing.
+                if lowSpace { FileManager.default.createFile(atPath: dir.appendingPathComponent(".space-hold").path, contents: nil) }
                 FileManager.default.createFile(atPath: dir.appendingPathComponent(".recorded").path, contents: nil)
+                if lowSpace {
+                    self.notify("Recording stopped: the drive is nearly full", "The call so far (\(Int(dur / 60)) min) is saved. Free up space, then choose File now on Home to file it.",
+                                id: Self.noteID("filing", dir))
+                    self.refreshIcon()
+                    done?()
+                    return
+                }
                 if self.config.autoProcess { self.processor.enqueue(dir) }
                 // Filed by itself: the Ready card says so when it is done (the menu bar shows "Filing…"
                 // meanwhile). A notification only when the call will wait, saying why.

@@ -165,7 +165,7 @@ struct CallRow: View {
         case .waitingPart: return ("Rejoined", .red, "You rejoined this meeting: the rest is being recorded now, and filed with this call as one when it ends")
         case .interrupted: return ("Interrupted", .secondary, "The recording stopped before the call ended (the app quit or the Mac restarted)")
         case .filing: return ("Filing…", .blue, "\(AI.name) is writing the notes")
-        case .manual: return ("Not filed", .secondary, "Filing is off: File now transcribes and files this call")
+        case .manual: return ("Not filed", .secondary, "Waiting for File now (filing is off, or the drive was nearly full): it transcribes and files this call")
         case .waitingSetup: return ("Waiting for setup", .orange, "Filed by itself once Settings has somewhere to put calls")
         case .signedOut: return ("\(AI.name) signed out", .orange, "Filed by itself once \(AI.cli) is signed in again")
         case .waitingOther: return ("Other Mac filing", .blue, "A teammate's Mac is filing this call; this one checks again later")

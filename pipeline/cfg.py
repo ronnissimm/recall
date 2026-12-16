@@ -479,7 +479,8 @@ def check(c):
             for k, v in cw.items())):
         out.append('callWindowTitles must be an object of bundle id → list of title pieces, like {"us.zoom": ["Zoom Meeting"]}')
     for k in ("stopGraceSeconds", "unknownStopGraceSeconds", "askStopGraceSeconds", "askTimeoutSeconds", "minimumCallSeconds", "videoFPS", "maxVideoWidth", "deleteVideoAfterDays", "readyPopupSeconds",
-              "joinPopupMinutesBefore", "joinPopupSeconds", "briefSeconds", "briefAheadMinutes"):
+              "joinPopupMinutesBefore", "joinPopupSeconds", "briefSeconds", "briefAheadMinutes",
+              "lowSpaceWarnMB", "lowSpaceStopMB"):
         if k in c and (not isinstance(c[k], (int, float)) or isinstance(c[k], bool) or c[k] < 0):
             out.append(f"{k} must be a number ≥ 0")
     for k in ("readyPopupSeconds", "joinPopupMinutesBefore", "joinPopupSeconds", "briefSeconds", "briefAheadMinutes"):
