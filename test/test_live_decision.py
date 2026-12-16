@@ -86,7 +86,7 @@ def test_typed_protocol_and_minimal_context(http, monkeypatch):
     assert [call.args[:2] for call in calls] == [("GET", "/api/v1/models"), ("POST", "/v1/systemone")] * 2
     payload = json.loads(calls[-1].args[2])
     assert payload["model"] == MODEL["key"]
-    assert json.loads(payload["state"]) == {"recent": [first], "current": second}
+    assert json.loads(payload["state"]) == {"recent": [["system", "One claim"]], "current": ["mic", "Second claim"]}
     question = payload["questions"]["decision"]
     assert question["type"] == "choice"
     assert set(question["criteria"]) == {"ignore", "capture", "clarify", "retrieve", "action"}
@@ -119,3 +119,15 @@ def test_rejects_bad_choices_and_invalid_responses(http):
         conn.getresponse.side_effect = [response(TAGS), failed]
         with pytest.raises(ValueError, match="^Local decision unavailable$"):
             decision.Gate("clef").consider(turn("private"))
+
+
+def test_batch_rejection_retries_without_history(http):
+    conn = http.return_value
+    failed = Mock(status=500, read=lambda: b"")
+    conn.getresponse.side_effect = [response(TAGS), response(result()), response(TAGS), failed, response(result())]
+    gate = decision.Gate("clef")
+    gate.consider(turn("Prior statement"))
+    assert gate.consider(turn("New statement", 3))["action"] == "capture"
+    states = [json.loads(json.loads(call.args[2])["state"]) for call in conn.request.call_args_list[-2:]]
+    assert states[0]["current"] == states[1]["current"] == ["system", "New statement"]
+    assert states[0]["recent"] and not states[1]["recent"]
