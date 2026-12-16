@@ -292,3 +292,13 @@ def test_build_script_deletes_the_log_copies():
     s = open(os.path.join(ROOT, "scripts", "build-feature.sh")).read()
     assert "trap 'rm -rf \"$LOGS\" \"$REF\"' EXIT" in s
     assert 'feedback.py" scan "$DIFF" ${REF:+"$REF"}' in s
+
+
+def test_ideas_are_asked_to_be_generic():
+    run = _Run('{"title": "Agenda", "body": "## What I\'d like\nAn agenda."}')
+    feedback.write("put my action items in my note", {}, claude="/bin/claude", run=run)
+    p = run.args[run.args.index("-p") + 1]
+    assert "general need" in p and "one example" in p
+    s = open(os.path.join(ROOT, "scripts", "build-feature.sh")).read()
+    assert "Build it for everyone" in s and "## Who it is for" in s and "check it is generic" in s
+    assert "## Build it for everyone" in open(os.path.join(ROOT, "CONTRIBUTING.md")).read()
