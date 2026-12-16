@@ -120,12 +120,36 @@ final class CardModel: ObservableObject {
     @Published var working = false
     @Published var hovering = false
     @Published var kept = false
+    /// A scrolling body's (the brief's) height before it scrolls; nil: the screen's (bodyMaxHeight).
+    /// Lowered while cards stacked above leave less room, so the card shrinks instead of hiding.
+    @Published var bodyCap: CGFloat?
+    /// A scrolling body's height shown whole, measured when the content is set; 0 for other cards.
+    private(set) var bodyHeight: CGFloat = 0
     var closable = true
     var onClose: () -> Void = {}
     var onKeep: () -> Void = {}
     var onAction: (CardAction) -> Void = { _ in }
 
-    init(_ content: CardContent) { self.content = content }
+    init(_ content: CardContent) {
+        self.content = content
+        measure()
+    }
+
+    /// Sets the content; a scrolling body is measured again.
+    func set(_ content: CardContent) {
+        self.content = content
+        measure()
+    }
+
+    private func measure() {
+        bodyHeight = content.scrolls && content.labelled && !content.body.isEmpty
+            ? MainActor.assumeIsolated { CardView.rowsHeight(content.body) } : 0
+    }
+
+    /// The scrolling body's height on the card now: whole, or its cap when taller.
+    var bodyShown: CGFloat { min(bodyHeight, bodyCap ?? CardView.bodyMaxHeight()) }
+    /// The body scrolls: taller than its cap by more than a rounding error.
+    var bodyScrolls: Bool { bodyHeight > (bodyCap ?? CardView.bodyMaxHeight()) + 1 }
 
     var status: String {
         // The countdown itself is the bar along the bottom edge; words only when it stops.
@@ -171,23 +195,25 @@ struct CardView: View {
                     .overlay(alignment: .leading) { Rectangle().fill(c.kind.tint.opacity(0.6)).frame(width: 2) }
             }
             if !c.body.isEmpty, c.labelled {
-                if c.scrolls {
-                    // Whole when it fits under the cap; past it, the cap's height with the rest a scroll away.
-                    CappedHeight(max: Self.bodyMaxHeight()) {
-                        ViewThatFits(in: .vertical) {
-                            rowsView(c.body)
-                            // Faded at the bottom edge: there is more below. The padding lets the last
-                            // line clear the fade once scrolled to the end.
-                            ScrollView(.vertical) { rowsView(c.body).padding(.trailing, 10).padding(.bottom, 36) }
-                                .scrollIndicators(.visible)
-                                .mask(LinearGradient(stops: [.init(color: .black, location: 0),
-                                                             .init(color: .black, location: 0.95),
-                                                             .init(color: .black.opacity(0.1), location: 1)],
-                                                     startPoint: .top, endPoint: .bottom))
-                        }
+                if c.scrolls, model.bodyScrolls {
+                    // Taller than its cap (measured: CardModel.bodyHeight): the cap's height, the rest a
+                    // scroll away, faded over the bottom 24 pt to show there is more. The padding lets
+                    // the last line clear the fade once scrolled to the end.
+                    ScrollView(.vertical) {
+                        Self.rowsView(c.body)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.trailing, 10)
+                            .padding(.bottom, 28)
                     }
+                    .scrollIndicators(.visible)
+                    .frame(height: model.bodyShown)
+                    .mask(VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .black.opacity(0.1)], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 24)
+                    })
                 } else {
-                    rowsView(c.body)
+                    Self.rowsView(c.body)
                 }
             } else if !c.body.isEmpty {
                 Text(AttributedString(c.body))
@@ -381,14 +407,14 @@ struct CardView: View {
 
     /// A labelled body, one row a line, so a point wraps under its own text (a hanging indent) and
     /// items get a little air between them.
-    @ViewBuilder func rowsView(_ body: String) -> some View {
+    @ViewBuilder static func rowsView(_ body: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(Self.rows(body).enumerated()), id: \.offset) { _, r in
                 Group {
                     if r.point {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text("•")
-                            Text(Self.labelled(r.text))
+                            Text(r.text)   // as written: a point's "Ask about X: …" is no label
                         }
                     } else {
                         Text(Self.labelled(r.text))
@@ -401,6 +427,12 @@ struct CardView: View {
         .lineSpacing(2)
         .fixedSize(horizontal: false, vertical: true)
         .textSelection(.enabled)
+    }
+
+    /// The height of a labelled body shown whole, at the card's width.
+    @MainActor static func rowsHeight(_ body: String) -> CGFloat {
+        let v = NSHostingView(rootView: rowsView(body).frame(width: PopupPanel.width - 2 * padding))
+        return ceil(v.fittingSize.height)
     }
 
     /// The tallest a scrolling body is shown before it scrolls: the screen's height less room for the
@@ -602,7 +634,7 @@ final class PopupPanel: NSPanel {
     /// Replace the card's content; a countdown (seconds) starts the timer, nil leaves it as it is
     /// waiting (working, by default: a spinner shows).
     func update(_ content: CardContent, countdown: Int?, working: Bool? = nil) {
-        model.content = content
+        model.set(content)
         model.working = working ?? (countdown == nil)
         if let c = countdown, !model.kept {
             model.total = c
@@ -619,17 +651,32 @@ final class PopupPanel: NSPanel {
     /// As tall as the content (as wide as the card); again once SwiftUI has laid the new content out.
     private func fit() {
         let resize = { [weak self] in
-            guard let self else { return }
-            self.hosting.layoutSubtreeIfNeeded()
-            let h = max(56, ceil(self.hosting.fittingSize.height))
-            if abs(self.frame.height - h) > 0.5 {
-                self.setContentSize(NSSize(width: Self.width, height: h))
-                self.invalidateShadow()
-                Self.layout()
-            }
+            if self?.resizeToContent() == true { Self.layout() }
         }
         resize()
         DispatchQueue.main.async(execute: resize)
+    }
+
+    /// Sets the height to the content's; true when it changed.
+    @discardableResult private func resizeToContent() -> Bool {
+        hosting.layoutSubtreeIfNeeded()
+        let h = max(56, ceil(hosting.fittingSize.height))
+        guard abs(frame.height - h) > 0.5 else { return false }
+        setContentSize(NSSize(width: Self.width, height: h))
+        invalidateShadow()
+        return true
+    }
+
+    /// A card with a scrolling body (the brief) takes the room left below the cards above it: its
+    /// body's cap is lowered to fit (to 120 pt at least), or raised back to the screen's as room frees.
+    private func fitScrollingBody(room: CGFloat) {
+        guard model.content.scrolls, model.bodyHeight > 0 else { return }
+        let chrome = frame.height - model.bodyShown
+        let cap = max(120, min(CardView.bodyMaxHeight(), floor(room - chrome)))
+        let current = model.bodyCap ?? CardView.bodyMaxHeight()
+        guard abs(cap - current) > 0.5 else { return }
+        model.bodyCap = cap >= CardView.bodyMaxHeight() ? nil : cap
+        resizeToContent()
     }
 
     private func tickDown() {
@@ -667,6 +714,7 @@ final class PopupPanel: NSPanel {
         var top = vf.maxY - 10 - RecordingBadge.reserved
         let ordered = open.reversed().filter { !$0.model.closable } + open.reversed().filter { $0.model.closable }
         for p in ordered {
+            p.fitScrollingBody(room: top - vf.minY - 8)   // 8: off the screen's bottom edge
             let h = p.frame.height
             if top - h < vf.minY, p.model.closable { p.orderOut(nil); continue }
             p.setFrameOrigin(NSPoint(x: vf.maxX - width - 12, y: top - h))
@@ -693,20 +741,3 @@ private final class HoverView: NSVisualEffectView {
     override func mouseExited(with event: NSEvent) { onHover?(false) }
 }
 
-
-/// Its one subview at its own height up to `max`, and at `max` past that: the subview (a
-/// ViewThatFits of the text and the text in a scroll view) then picks the scroll view.
-struct CappedHeight: Layout {
-    var max: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let s = subviews.first else { return .zero }
-        let natural = s.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-        return CGSize(width: proposal.width ?? natural.width, height: min(natural.height, max))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
-                              proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
-    }
-}

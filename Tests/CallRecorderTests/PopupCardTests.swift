@@ -82,6 +82,23 @@ import Foundation
         // Scrolls only past the screen's height, less room for the rest of the card.
         #expect(CardView.bodyMaxHeight(screen: 875) == 683)
         #expect(CardView.bodyMaxHeight(screen: 300) == 200)
+        // An error in the brief's place isn't the brief: cut at a line count, no scrolling.
+        let problem = AppController.briefCard(title: "Sam Lee", text: text, problem: true)
+        #expect(!problem.scrolls && problem.bodyLines == 36)
+    }
+
+    @MainActor @Test func briefScrollsOnlyPastItsCap() {
+        let short = CardModel(AppController.briefCard(title: "Sam Lee", text: "Sam Lee, CTO.\n## To raise\n- the pilot"))
+        #expect(short.bodyHeight > 20 && !short.bodyScrolls)
+        #expect(short.bodyShown == short.bodyHeight)
+        let long = CardModel(AppController.briefCard(title: "Sam Lee", text: Array(repeating: "- " + String(repeating: "word ", count: 30), count: 40).joined(separator: "\n")))
+        #expect(long.bodyHeight > 1000)
+        long.bodyCap = 300   // cards above leave less room: the brief shrinks and scrolls
+        #expect(long.bodyScrolls && long.bodyShown == 300)
+        // A cap a rounding error under the height still shows it whole.
+        short.bodyCap = short.bodyHeight - 0.5
+        #expect(!short.bodyScrolls)
+        #expect(CardModel(CardContent(kind: .info)).bodyHeight == 0)
     }
 
     @Test func longQuotesKeepTheirEnd() {
