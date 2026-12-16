@@ -34,6 +34,7 @@ final class MainModel: ObservableObject {
         var ownStyle: String
         var webLookup: Bool
         var briefLinkedIn: Bool
+        var briefNoLink: Bool
         var recordingBadge: Bool
         var recordAskedCallsFromStart: Bool
         /// Names and words for transcription (transcriptionHints, vocabulary), and whether the notes
@@ -156,6 +157,9 @@ final class MainModel: ObservableObject {
     /// The brief's LinkedIn profile read (`briefLinkedIn`), the same way.
     @Published var briefLinkedIn = false
     private var briefLinkedInSetAt = Date.distantPast
+    /// Briefs for meetings with no video link (`briefNoLink`), the same way.
+    @Published var briefNoLink = false
+    private var briefNoLinkSetAt = Date.distantPast
     /// The corner REC badge while recording (`recordingBadge`): its switch is in Settings → Recording.
     @Published var recordingBadge = true
     private var recordingBadgeSetAt = Date.distantPast
@@ -283,7 +287,7 @@ final class MainModel: ObservableObject {
                         suggestions: TypeSuggestion.read().suggestions, followUpOpenIn: peek.followUpOpenIn,
                         emailStyle: style, emailStyleMailbox: styleBox, emailStylePeople: stylePeople, emailStyleOn: styleOn,
                         emailStyleLast: String(styleLast), emailStyleCanLearn: canLearn, ownStyle: own,
-                        webLookup: peek.webLookup, briefLinkedIn: peek.briefLinkedIn, recordingBadge: peek.recordingBadge,
+                        webLookup: peek.webLookup, briefLinkedIn: peek.briefLinkedIn, briefNoLink: peek.briefNoLink, recordingBadge: peek.recordingBadge,
                         recordAskedCallsFromStart: peek.recordAskedCallsFromStart,
                         transcriptionHints: hints, vocabulary: Array(words), rememberEarlierCalls: earlier, keyFrames: shots, autoUpdate: autoUpdate,
                         configStamp: "\(changed) \(size)",
@@ -318,6 +322,7 @@ final class MainModel: ObservableObject {
         if Date().timeIntervalSince(emailStyleOnSetAt) > 6, s.emailStyleOn != emailStyleOn { emailStyleOn = s.emailStyleOn }
         if Date().timeIntervalSince(webLookupSetAt) > 6, s.webLookup != webLookup { webLookup = s.webLookup }
         if Date().timeIntervalSince(briefLinkedInSetAt) > 6, s.briefLinkedIn != briefLinkedIn { briefLinkedIn = s.briefLinkedIn }
+        if Date().timeIntervalSince(briefNoLinkSetAt) > 6, s.briefNoLink != briefNoLink { briefNoLink = s.briefNoLink }
         if Date().timeIntervalSince(recordingBadgeSetAt) > 6, s.recordingBadge != recordingBadge { recordingBadge = s.recordingBadge }
         if Date().timeIntervalSince(recordAskedCallsFromStartSetAt) > 6, s.recordAskedCallsFromStart != recordAskedCallsFromStart {
             recordAskedCallsFromStart = s.recordAskedCallsFromStart
@@ -911,6 +916,15 @@ final class MainModel: ObservableObject {
         switchNote["brief-linkedin"] = nil
         briefLinkedInSetAt = Date()
         briefLinkedIn = on
+        integrations.refresh(force: true)
+    }
+
+    /// Briefs for meetings with no video link: its switch in Settings → Before a call.
+    func setBriefNoLink(_ on: Bool) {
+        guard Config.set("briefNoLink", on) else { switchNote["brief-no-link"] = Self.couldNotSave; return }
+        switchNote["brief-no-link"] = nil
+        briefNoLinkSetAt = Date()
+        briefNoLink = on
         integrations.refresh(force: true)
     }
 

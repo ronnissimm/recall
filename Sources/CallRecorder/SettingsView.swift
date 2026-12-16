@@ -550,7 +550,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     static let byID: [String: SettingsSection] = [
         "ai": .ai,
         "notion": .after, "folder": .after, "apple-notes": .after, "webhook": .after, "follow-up": .after,
-        "join-card": .before, "brief": .before, "google-calendar": .before, "web-lookup": .before,
+        "join-card": .before, "brief": .before, "brief-no-link": .before, "google-calendar": .before, "web-lookup": .before,
         "brief-linkedin": .before, "brief-notion": .before, "brief-email": .before, "brief-more": .before, "linkedin": .before,
     ]
 

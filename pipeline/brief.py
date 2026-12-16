@@ -16,6 +16,10 @@ recording starts.
    "contact": {"name": "...", "company": "...", "jobTitle": "...", "emails": [...], "phones": [...]},
    "invite": "<the calendar event's description, or empty>"}
 
+No brief (a skip) for a meeting with only teammates on it (the `teammates` setting, or anyone at
+your own or a teammate's company email domain), and, unless briefNoLink is on (default off),
+none written ahead for a calendar meeting with no video link (in person, a phone call).
+
 Prints JSON lines: {"skip": true} when there is no one to brief on; otherwise first
 {"title": "<card title>", "preparing": true} at once, then {"title": ..., "answer": "<the brief>",
 "sources": [...], "ok": true|false} when Claude has written it (ok false: the answer is an error).
@@ -325,15 +329,21 @@ def owner_emails(calls, inp):
     return mine
 
 
+def teammates(c):
+    """The `teammates` setting, as emails and full names."""
+    out = set()
+    for t in c.get("teammates") if isinstance(c.get("teammates"), list) else []:
+        if isinstance(t, str):
+            out |= {email(t), full_name(t)} - {""}
+    return out
+
+
 def regulars(calls, c):
     """Your side, as emails and full names: the `teammates` setting, and anyone on most of your recent
     calls (at least REGULAR_MIN_CALLS, and OWNER_SHARE of them), such as a co-founder who joins every
     call. They are never what a brief is about when someone else is on the call, and earlier calls
     never match on them."""
-    side = set()
-    for t in c.get("teammates") if isinstance(c.get("teammates"), list) else []:
-        if isinstance(t, str):
-            side |= {email(t), full_name(t)} - {""}
+    side = teammates(c)
     if len(calls) >= REGULAR_MIN_CALLS:
         seen = {}
         for x in calls:
@@ -484,9 +494,21 @@ def split_named(name, mail):
     return m.group(1).strip(" \"'"), mail or email(m.group(2))
 
 
-def guests(inp, owner, mine=frozenset(), side=frozenset()):
+def our_domains(mine, side):
+    """The company domains of your own and your teammates' addresses (never public mail): anyone else
+    at one of them is a colleague."""
+    return {domain(m) for m in set(mine) | {k for k in side if "@" in k}} - {""}
+
+
+def ours(g, side, domains):
+    """Whether a guest is on your side: a teammate or regular (`side`), or at your company's domain."""
+    return bool(({g.get("email") or "", full_name(g.get("name"))} - {""}) & set(side)) \
+        or bool(g.get("email") and domain(g["email"]) in domains)
+
+
+def guests(inp, owner, mine=frozenset(), side=frozenset(), domains=frozenset()):
     """The people this call is with: [{name, email, company}], not the owner, and not your regulars
-    (`side`) unless they are the only ones on the call."""
+    (`side`) or colleagues (at one of `domains`) unless they are the only ones on the call."""
     out, seen = [], set()
     me = norm(owner)
     whole = account_name()
@@ -531,7 +553,7 @@ def guests(inp, owner, mine=frozenset(), side=frozenset()):
         if (name or mails) and not same:
             out.append({"name": name, "email": mails[0] if mails else "", "company": clip(c.get("company"), 80),
                         "role": clip(c.get("jobTitle"), 80), "phones": [clip(p, 30) for p in (c.get("phones") if isinstance(c.get("phones"), list) else [])[:2]]})
-    theirs = [g for g in out if not ({g["email"], full_name(g["name"])} - {""}) & set(side)]
+    theirs = [g for g in out if not ours(g, side, domains)]
     return (theirs or out)[:12]
 
 
@@ -846,6 +868,12 @@ def card_title(people, inp):
     return "Brief · " + (clip(util.call_name(inp.get("event"), is_event=True) or util.call_name(inp.get("title")), 50) or "this call")
 
 
+def no_link_skip(inp, c, ahead):
+    """A brief written ahead (--ready) for a calendar meeting with no video link (in person, a phone
+    call) while briefNoLink is off (the default): none. A call being recorded always gets one."""
+    return ahead and c.get("briefNoLink") is not True and not (isinstance(inp.get("meetingURL"), str) and inp["meetingURL"].strip())
+
+
 def build(inp, c, owner, calls=None):
     """{system, user, tools, web, sources, people, turns} for Claude, or None when there is nothing to brief on."""
     calls = scan(c, inp) if calls is None else calls
@@ -853,7 +881,14 @@ def build(inp, c, owner, calls=None):
     calls = [x for x in calls if not x.get("personal")]
     mine = owner_emails(calls, inp)
     side = regulars(calls, c)
-    people = guests(inp, owner, mine, side)
+    # Teammates by your word (the setting) or by your company's address: not someone who is merely
+    # on most of your calls, who may be a client you meet every week (still left out beside others).
+    team = teammates(c)
+    domains = our_domains(mine, team)
+    people = guests(inp, owner, mine, side, domains)
+    if people and all(ours(p, team, domains) for p in people):
+        trace(f"skipped: all {len(people)} guest(s) are teammates")
+        return None   # an internal meeting: no brief, and no lookups about your own team
     place = booked_place(inp)
     if place and len(people) == 1:
         people[0]["place"] = place   # a booking made by the one guest: their time zone
@@ -1375,7 +1410,11 @@ def main():
     use_ai_words(claude)
     c = cfg.load()
     owner = bp.owner_name(c.get("ownerName"), "the owner")   # it stands in the instructions: the name only
-    b = build(inp, c, owner)
+    if no_link_skip(inp, c, bool(ready)):
+        trace("skipped: a meeting with no video link (briefNoLink is off)")
+        b = None
+    else:
+        b = build(inp, c, owner)
 
     def emit(obj, final=True):
         if final:
