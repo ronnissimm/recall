@@ -639,6 +639,8 @@ def tidy_destinations(c, d, dests):
     keep = {}
     settings = c.get("destinations")
     settings = settings if isinstance(settings, dict) else {}
+    # Its blocks in the rolling notes (action items, people) come out first (deliver.unroll_delivered).
+    deliver.unroll_delivered(c, d, delivered(d), dests)
     for n, v in delivered(d).items():
         if n in dests:
             keep[n] = {**v, "ok": False} if v.get("type") in REWRITTEN and v.get("ok") is True else v

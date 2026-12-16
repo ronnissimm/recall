@@ -10,6 +10,23 @@ Thanks for helping. How the pieces fit is in [ARCHITECTURE.md](ARCHITECTURE.md);
 
 A new or changed release key goes in `scripts/release-signers` and in `SIGNERS` in `install`, the one-line installer; `test/updater/bootstrap.sh` checks they match.
 
+## Build it for everyone
+
+Call Recorder is used by many people with different calls, tools and habits. A change should serve all of them, not only the setup of whoever asked for it:
+
+- Start from the need behind the request, not the one person's workflow. "Put my action items in my Apple Note" is one way to meet "collect a call's action items somewhere I already look": build the general need, and the request becomes one setting of it.
+- Don't hard-code one person's choices (whose items, which order, which language, which folder, which app). Make a real choice a setting in `Config.swift` with a default that keeps today's behaviour, and show it in Settings if people will want to change it.
+- Work with every destination (Notion, Obsidian/folder, Apple Notes, webhook, script) and both AIs (Claude Code, Codex) where the feature makes sense, or have a reason it doesn't, written in the pull request. Logic shared by destinations belongs before them, not inside one.
+- An answer to an open question that is a matter of taste (whose items, how many, newest first or last) is one person's preference: make it a setting with a sensible default, don't build the asker's answer in.
+- Nothing keyed to one person's name, address, meeting, company or language (titles and labels follow the app's language setting); match people by who they are, not one email address, since one person often has several.
+- No setup only one Mac can do: a manual per-Mac install step, a private app API, or one macOS version. If something must be installed, the app guides it.
+- A new setting people will want to change appears in the Settings window, not only in the settings file or Set up with Claude.
+- Copies of a call's content in a new place follow the call's sharing: when a call turns personal or private, or stops going to that destination, its copies there go too.
+- One change per pull request. A fix found on the way goes in a pull request of its own.
+- The smallest version that is still general beats a big one. If a general version is too big for one pull request, build the general core and leave the rest as an open question.
+
+`scripts/build-feature.sh` (Build it myself) asks the AI to check this, and the pull request's notes say who the change is for.
+
 ## Tests
 
 ```bash

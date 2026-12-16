@@ -292,3 +292,22 @@ def test_build_script_deletes_the_log_copies():
     s = open(os.path.join(ROOT, "scripts", "build-feature.sh")).read()
     assert "trap 'rm -rf \"$LOGS\" \"$REF\"' EXIT" in s
     assert 'feedback.py" scan "$DIFF" ${REF:+"$REF"}' in s
+
+
+def test_ideas_are_asked_to_be_generic():
+    run = _Run('{"title": "Agenda", "body": "## What I\'d like\nAn agenda."}')
+    feedback.write("put my action items in my note", {}, claude="/bin/claude", run=run)
+    p = run.args[run.args.index("-p") + 1]
+    assert "general need" in p and "one example" in p
+    s = open(os.path.join(ROOT, "scripts", "build-feature.sh")).read()
+    assert "Build it for everyone" in s and "## Who it is for" in s and "check it is generic" in s
+    assert "## Build it for everyone" in open(os.path.join(ROOT, "CONTRIBUTING.md")).read()
+
+
+def test_the_bug_review_runs_on_the_strongest_model_and_only_reads():
+    a = feedback.review_agent("2.1.330 (Claude Code)")["bug-reviewer"]
+    assert a["model"] == "fable" and "Edit" in a["disallowedTools"] and "Edit" not in a["tools"]
+    assert feedback.review_agent("2.1.300")["bug-reviewer"]["model"] == "opus"
+    assert feedback.review_agent("")["bug-reviewer"]["model"] == "opus"
+    s = open(os.path.join(ROOT, "scripts", "build-feature.sh")).read()
+    assert '${AGENTS:+--agents "$AGENTS"}' in s and "bug-reviewer subagent" in s
