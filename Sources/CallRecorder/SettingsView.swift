@@ -690,7 +690,7 @@ struct RecordingSettings: View {
                     Toggle("", isOn: $showInDock)
                         .toggleStyle(.switch).labelsHidden().controlSize(.small)
                         .onChange(of: showInDock) { _, visible in
-                            if !NSApp.setActivationPolicy(DockPresence.policy(visible)) {
+                            if !DockPresence.set(visible) {
                                 showInDock = NSApp.activationPolicy() == .regular
                             }
                         }
