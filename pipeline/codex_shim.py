@@ -1013,7 +1013,7 @@ def local(c):
 def local_problem(c):
     """Why a local model that was asked for can't be used ("" when it can, or none was asked for):
     then nothing runs, rather than the call going to OpenAI instead."""
-    routes = c.get("localTaskModels", {}) if isinstance(c, dict) else {}
+    routes = (c.get("localTaskModels") or {}) if isinstance(c, dict) else {}
     if not isinstance(routes, dict) or any(
             role not in ("analysis", "filing", "refile", "explain", "summarize")
             or not isinstance(model, str) or model.strip().startswith("-") or "\x00" in model

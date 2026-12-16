@@ -960,7 +960,7 @@ def test_local_task_models(monkeypatch, role):
     assert codex_shim.model_args(o, c)[-1] == "base"
 
 
-@pytest.mark.parametrize("routes", [None, [], {"unknown": "a"}, {"analysis": 3}, {"analysis": "--help"}])
+@pytest.mark.parametrize("routes", ["x", ["a"], {"unknown": "a"}, {"analysis": 3}, {"analysis": "--help"}])
 def test_bad_local_assignments_stop_processing(routes):
     with pytest.raises(SystemExit, match="task model"):
         codex_shim.model_args({}, {"localModel": "base", "localTaskModels": routes})

@@ -318,7 +318,7 @@ def check(c):
     if isinstance(ls, str) and ls.strip() and ls.strip().lower() not in ("ollama", "lmstudio") \
             and not re.match(r"^https?://[^\s/@]+(/\S*)?$", ls.strip()):
         out.append('localServer must be "ollama", "lmstudio" or the server\'s http:// address (like http://localhost:8080/v1, no user:password@)')
-    tm = c.get("localTaskModels")
+    tm = c.get("localTaskModels") or None   # null or {}: none
     if tm is not None and not (isinstance(tm, dict) and all(
             k in ("analysis", "filing", "refile", "explain", "summarize") and isinstance(v, str)
             and not v.strip().startswith("-") and "\x00" not in v for k, v in tm.items())):
