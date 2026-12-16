@@ -487,9 +487,12 @@ def payload(c, d, include, event="call.filed", pictures=False):
             out["screens"].append(row)
     if "transcript" in include:
         # From the labelled file: once name-transcript has run, transcript.md holds names already.
-        out["transcript_md"] = mark_screens(leave_out(named_transcript(_text(d, os.path.basename(util.labelled_transcript(d))),
-                                                                       speaker_names(d)), util.left_out_remarks(d, c)),
-                                            out.get("screens", []))
+        kept = leave_out(named_transcript(_text(d, os.path.basename(util.labelled_transcript(d))), speaker_names(d)),
+                         util.left_out_remarks(d, c))
+        if kept is None:
+            print("a personal remark left out couldn't be found in the transcript: it isn't sent", file=sys.stderr)
+        else:
+            out["transcript_md"] = mark_screens(kept, out.get("screens", []))
     return out
 
 
@@ -506,6 +509,11 @@ def without_quotes(text, quotes):
     if not quotes or not text:
         return text
     return "\n".join(l for l in text.split("\n") if not any(q in " ".join(l.split()).casefold() for q in quotes))
+
+
+def _plain(t):
+    """Letters and digits only, lower case: a quote the model tidied still matches."""
+    return re.sub(r"[\W_]+", "", t.casefold())
 
 
 def _secs(t):
@@ -530,15 +538,15 @@ def leave_out(text, remarks):
     for x in remarks:
         t = x.get("t") if isinstance(x.get("t"), str) else ""
         s = _secs(t.strip()) if re.fullmatch(r"\d{1,3}:\d{2}(:\d{2})?", t.strip()) else None
-        words = " ".join(str(x.get("quote", "")).split()[:5]).casefold()
-        near = [i for at, i in starts if s is None or abs(at - s) <= 30]
-        found = [i for i in near if words and words in " ".join(lines[i].split()).casefold()]
-        if found:
-            hit.add(found[0])
-        elif s is not None:
-            before = [i for at, i in starts if at <= s]
-            if before:
-                hit.add(before[-1])
+        words = _plain(" ".join(str(x.get("quote", "")).split()[:5]))
+        turns = [i for _, i in starts if words and words in _plain(lines[i])]
+        near = [i for at, i in starts if i in turns and (s is None or abs(at - s) <= 30)]
+        if near or turns:
+            hit.update(near or turns[:1])
+        elif s is not None and [i for at, i in starts if at <= s]:
+            hit.add([i for at, i in starts if at <= s][-1])
+        else:
+            return None   # can't be placed: no transcript goes, rather than one that may hold it
     for i in hit:
         line = lines[i]
         m = TURN.match(line) or TURN_TIME.match(line)

@@ -468,6 +468,19 @@ cat "$DIR/.claude_stderr"
 # is optional.) It is dropped too when the analysis session ended by itself (exit 0) without
 # finishing, as what the call says could make it do: then the filing session did the analysis's
 # part, but not the draft. (With one session for both, parallelFiling off, its draft stands.)
+# Always leave out (personalCheck "omit"): the session listed the remarks it left out (personal.json),
+# so the analysis session's notes, which still hold them, are never copied in either.
+if "$PY" -c 'import json,sys; v=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(v,list) and any(isinstance(x,dict) and str(x.get("quote","")).strip() for x in v) else 1)' "$DIR/personal.json" 2>/dev/null; then
+  LEFT_OUT=1
+fi
+if [ "$LEFT_OUT" = 1 ] && [ -s "$DIR/result.json" ]; then
+  for f in summary.md notes.json feedback.md moments.json; do
+    if [ ! -e "$DIR/$f" ] && [ -e "$DIR/analysis/$f" ]; then
+      # Not written again without the remarks: never filed with the remarks, nor without notes.
+      echo "personal remarks were to be left out, but the session didn't write $f again"; exit "$EXIT_FAILED"
+    fi
+  done
+fi
 if [ -f "$DIR/analysis/done.json" ] && [ ! -L "$DIR/analysis" ]; then
   rm -f "$DIR/followup.json"
   for f in speakers.json summary.md feedback.md notes.json moments.json followup.json keyframes.json; do
@@ -529,7 +542,8 @@ fi
 if [ ! -s "$DIR/result.json" ] && [ -s "$DIR/ask.json" ]; then
   # A personal-remarks question (ask.json "personal") is new after a Team/Private or type answer:
   # asked unless the owner answered that one already (.personal-decision).
-  if [ ! -e "$DIR/.personal-decision" ] && "$PY" -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("personal") else 1)' "$DIR/ask.json" 2>/dev/null; then
+  # The same test as the app's (PersonalRemarks.list): a row with a quote.
+  if [ ! -e "$DIR/.personal-decision" ] && "$PY" -c 'import json,sys; v=json.load(open(sys.argv[1])).get("personal"); sys.exit(0 if isinstance(v,list) and any(isinstance(x,dict) and isinstance(x.get("quote"),str) and x["quote"].strip() for x in v) else 1)' "$DIR/ask.json" 2>/dev/null; then
     :
   elif [ -e "$DIR/.share-decision" ] || "$PY" "$HERE/refile.py" answered "$DIR"; then
     # The owner already answered: asking again is not an outcome (a failed try, retried).

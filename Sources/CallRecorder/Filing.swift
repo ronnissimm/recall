@@ -330,7 +330,7 @@ extension AppController {
     /// A later try at the destinations that failed (Processor.onDelivery).
     func delivered(_ dir: URL, _ ok: Bool) {
         let failed = Self.delivered(dir).filter { !$0.ok }.map { $0.name }
-        askToSend(dir)
+        if sendCards[dir.path] == nil { askToSend(dir) }   // not again on each retry of another place
         if ok {
             Log.call(dir, "sent to every destination")
         } else if Processor.deliveryAttempts(dir) >= Processor.maxDeliveryAttempts {
@@ -516,7 +516,7 @@ extension AppController {
     func askToSend(_ dir: URL) {
         let asks = Self.sendAsks(dir)
         guard !asks.isEmpty else { return }
-        sendCards.removeValue(forKey: dir.path)?.dismiss()   # shown again: a closed card can't be answered
+        sendCards.removeValue(forKey: dir.path)?.dismiss()   // shown again: a closed card can't be answered
         var c = CardContent(kind: .ask)
         c.eyebrow = "Before it's shared"
         c.title = String(Self.callName(dir).prefix(200))
