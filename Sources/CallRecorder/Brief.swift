@@ -504,7 +504,7 @@ extension AppController {
         c.title = title
         c.body = text
         c.labelled = !problem
-        c.bodyLines = 36   // sectioned, up to about 300 words: cut rather than too tall for a laptop screen
+        c.bodyLines = 36   // sectioned, up to about 280 words: cut rather than too tall for a laptop screen
         c.footer = sources.isEmpty ? "" : "Checked: " + sources.joined(separator: ", ")
         return c
     }

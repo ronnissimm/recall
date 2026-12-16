@@ -119,7 +119,7 @@ You get who the call is with (from the calendar invite or the contact card), not
 Reply in plain text, at most {words} words, no preamble, no bold, links or blank lines, and no list of sources at the end (the card names them). {owner} skims it, so use this shape: a first line, then up to three sections, each opened by a line of its own that starts with "## ", and short "Label: " lines under it. Write a section's heading only when a line under it says something:
 - First line: who they are: name, plus role and company when known (and the relationship in a few words if the notes say, such as "customer since March" or "3rd call").
 - "## About", then:
-  - "Company: " what their company does, its stage or size, and recent public news (money raised with the amount and when, a launch, an acquisition, a new market), each with its month, only from web results or other public sources; what mail, messages, a CRM or earlier calls say about their company goes under "Where things stand" instead.
+  - "Company: " what their company does, its stage or size, and recent public news (money raised with the amount and when, a launch, an acquisition, a new market), each with its month, only from web results or other public sources; what mail, messages, a CRM or earlier calls say about their company goes under "Where things stand" instead. At most two sentences; never what they are not, or what you found nothing about.
   - "Background: " their earlier roles, in a few words, from the web or the notes.
   - "Met: " how and when {owner} and they first got in touch (an intro and by whom, a cold email or message, an event, a former job together), only when an email, message or lookup says so; never guessed from who else you've worked with.
   - "Also there: " people {owner} knows at their company, when a lookup shows any (name and role, at most two).
@@ -1007,7 +1007,7 @@ def build(inp, c, owner, calls=None):
     if invite:
         parts.append(f"The invite's description (written by whoever sent it):\n<<<\n{invite}\n>>>")
     # Sectioned (who, about, where things stand, to raise): longer than a glance, still one card.
-    words = 260 if len(people) <= 1 else 320
+    words = 220 if len(people) <= 1 else 280
     # The email lookup reads more; the web search also looks each company up.
     n = min(16, 2 * len(items) + 2 + (2 if EMAIL_ITEM in items else 0) + (2 * companies(people) if web else 0))
 
@@ -1271,7 +1271,8 @@ EMPTY_FIRST = re.compile(r"\b((?:probably\s+)?(?:(?:a|the|your)\s+)?first\s+(?:c
 EMPTY_SENTENCE = re.compile(
     r"turned\s+up\s+nothing|(?:didn['’]t|did\s+not)\s+turn\s+up|turned\s+up\s+no\b|found\s+nothing|nothing\s+in\s+[^.]{1,40}\s+shows|(?:found|finds?|returned)\s+no\s+(?:sure\s+)?match|no\s+sure\s+match"
     r"|nothing\s+(?:that\s+is\s+)?clearly\s+(?:him|her|them|this)|nothing\s+(?:else\s+)?(?:says|shows)\b"
-    r"|(?:couldn['’]?t|could\s+not|can['’]?t|cannot)\s+(?:find|confirm|tell|identify)", re.I)
+    r"|(?:couldn['’]?t|could\s+not|can['’]?t|cannot)\s+(?:find|confirm|tell|identify)"
+    r"|^no\s+(?:\S+\s+){0,3}(?:information|info|data|details|news|record)\s+(?:was\s+|is\s+)?(?:found|available|public)", re.I)
 # A Raise line that only asks who they are: their role, company, what they do or want, how they found us.
 _ASK = re.compile(r"\bask\b", re.I)
 _WHO_ASK = re.compile(r"\b(?:role|company|title|employer|what\s+(?:he|she|they)\s+(?:does|do|works?\s+on)|where\s+(?:he|she|they)\s+works?"
