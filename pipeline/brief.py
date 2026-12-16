@@ -1175,6 +1175,30 @@ def research_found(text, people):
     return out, facts
 
 
+def planned_searches(people):
+    """The web searches the web run is asked to make first, written out (a model told only to "search
+    each guest and their company" often makes one search and stops): for each guest, their full name
+    with their company (else their city), then a LinkedIn profile search; then two about each
+    company. Only words search_guard.py lets through (names, companies, places, email domains and
+    its fixed words)."""
+    out, seen = [], set()
+    for p in people[:MOST_ENRICHED]:
+        name = " ".join(p.get("name", "").split())
+        if len(name.split()) < 2:
+            continue
+        where = p.get("company") or p.get("place") or ""
+        out.append(f"{name} {where}".strip())
+        out.append(f"site:linkedin.com/in {name} {where}".strip())
+    for p in people:
+        company = p.get("company") or norm(domain(p.get("email") or "").rsplit(".", 1)[0]).title()
+        key = norm(company)
+        if not company or key in seen or len(seen) >= MOST_COMPANIES:
+            continue
+        seen.add(key)
+        out += [f"{company} funding", f"{company} news"]
+    return out
+
+
 def final_run(b, people, facts, owner):
     """The second run, with what the lookups found: web search only when it is on and a guest now has a
     name to search for, else no tools at all."""
@@ -1193,7 +1217,10 @@ def final_run(b, people, facts, owner):
                 "user": "\n\n".join(parts + [b["write"]])}
     return {**b, "tools": [], "web": True, "chrome": chrome, "people": people, "system": b["web_system"], "sources": sources,
             "user": "\n\n".join(parts + ["First search the web for each guest" + (", then look each one up on LinkedIn in Chrome (the people search, then their profile)"
-                                            if chrome else "") + ", even when the notes give their role, and then their company.", b["write"]]),
+                                            if chrome else "") + ", even when the notes give their role, and then their company."
+                                  + (" Make at least these searches, as written, before you write: "
+                                     + "; ".join(f"`{q}`" for q in planned_searches(people)) + "." if planned_searches(people) else ""),
+                                  b["write"]]),
             "turns": (8 if chrome else 4) * len(people) + 4 * companies(people) + 6}
 
 

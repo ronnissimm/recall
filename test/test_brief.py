@@ -1101,3 +1101,14 @@ def test_the_brief_asks_for_sections_company_news_and_why_now():
 
 def test_a_hash_that_is_not_a_heading_stays():
     assert brief.drop_filler("Sam Lee, CTO.\n#1 on G2 for billing (Nov 2026).") == "Sam Lee, CTO.\n#1 on G2 for billing (Nov 2026)."
+
+
+def test_planned_searches_pass_the_guard_and_cover_the_company(tmp_path):
+    import search_guard
+    people = [{"name": "Sam Park", "email": "sam@theirs.com", "company": "Theirs Inc"}, {"name": "Lee", "email": "lee@gmail.com"}]
+    qs = brief.planned_searches(people)
+    assert qs == ["Sam Park Theirs Inc", "site:linkedin.com/in Sam Park Theirs Inc", "Theirs Inc funding", "Theirs Inc news"]
+    (tmp_path / "call.json").write_text(json.dumps({"attendees": [{"name": p["name"], "email": p["email"], "company": p.get("company", "")}
+                                                                  for p in people]}))
+    for q in qs:
+        assert search_guard.check({"tool_input": {"query": q}}, str(tmp_path), topics=search_guard.COMPANY_TOPICS) is None, q
