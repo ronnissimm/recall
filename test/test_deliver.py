@@ -828,6 +828,18 @@ def test_names_go_into_transcript_md_itself(tmp_path, call, write_config):
     assert out == raw.replace("Alex, Other side.", "Alex, Dana Cohen.").replace("**Other side:**", "**Dana Cohen:**")
     assert oct(os.stat(tm).st_mode & 0o777) == "0o600"
     assert deliver.name_transcript(call) is False            # again: nothing left to change
+    assert open(os.path.join(call, ".transcript-labels.md"), encoding="utf-8").read() == raw   # the labels kept
+    # A new map (filed again) is applied to the labelled file, not on top of the old names.
+    with open(os.path.join(call, "speakers.json"), "w") as f:
+        json.dump({"Other side": "Dana Levi"}, f)
+    assert deliver.name_transcript(call) and "**Dana Levi:** yes" in open(tm, encoding="utf-8").read()
+    # Only the labels of voices it couldn't name, never the owner's name for one of them.
+    with open(os.path.join(call, "speakers.json"), "w") as f:
+        json.dump({"Other side": "alex", "Alex": "Mallory"}, f)
+    assert deliver.name_transcript(call) and open(tm, encoding="utf-8").read() == raw   # back to the labels
+    import util
+    util.restore_labels(call)
+    assert open(tm, encoding="utf-8").read() == raw and not os.path.exists(os.path.join(call, ".transcript-labels.md"))
     # A file that isn't UTF-8 is never rewritten (it would come back mended), nor a link.
     with open(tm, "wb") as f:
         f.write(b"[00:02] **Other side:** \xff\n")

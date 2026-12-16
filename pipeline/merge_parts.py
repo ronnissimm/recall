@@ -313,7 +313,9 @@ def assemble(head):
         if os.path.isfile(os.path.join(head, "transcript.json")) and not _has(head, OWN_JSON):
             with open(os.path.join(head, "transcript.json"), "rb") as f:
                 util.atomic_write_bytes(os.path.join(head, OWN_JSON), f.read(), mode=0o600)
-        with open(os.path.join(head, "transcript.md"), "rb") as f:
+        # With its voice labels: a filed call's transcript.md may hold the names the last filing
+        # worked out (deliver.py name-transcript), which the filing of the whole call can't take back.
+        with open(util.labelled_transcript(head), "rb") as f:
             util.atomic_write_bytes(os.path.join(head, OWN_MD), f.read(), mode=0o600)
     hmeta = _json(head, "meta.json")
     start = when(hmeta.get("startedAt"))
@@ -409,6 +411,10 @@ def assemble(head):
         out["inRoom"] = True
     util.atomic_write_json(os.path.join(head, "transcript.json"), out, indent=1, ensure_ascii=False)
     util.atomic_write_bytes(os.path.join(head, "transcript.md"), md.encode(), mode=0o600)
+    try:
+        os.remove(os.path.join(head, util.LABELS_MD))   # the whole call's transcript, labelled, is transcript.md now
+    except OSError:
+        pass
     print(f"transcript of {len(parts) + 1} parts written")
     return 0
 

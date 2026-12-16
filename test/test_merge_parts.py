@@ -362,3 +362,24 @@ def test_a_part_with_no_readable_audio_is_left_out_at_once(two, monkeypatch):
     monkeypatch.setattr(mp.subprocess, "run", never)
     assert mp.assemble(str(h)) == 0                       # the call filed again (a type change, another part)
     assert "(Part 2 couldn't be transcribed.)" in (h / "transcript.md").read_text()
+
+
+def test_a_rejoin_after_names_were_written_starts_from_the_labels(two, write_config):
+    """Once filed, the names go into transcript.md (deliver.py name-transcript). A part that joins
+    later must not carry them into the whole call's transcript as if heard by voice print."""
+    import deliver
+    write_config({"ownerName": "Alex"})
+    h, p = two
+    transcript(h, [1, 30], "first", who="Other side")
+    transcript(p, [2, 10], "second", who="Other side")
+    (h / "speakers.json").write_text(json.dumps({"Other side": "Dana Cohen"}))
+    (h / ".filed").write_text("")
+    assert deliver.name_transcript(str(h)) and "**Dana Cohen:** first 0" in (h / "transcript.md").read_text()
+    assert mp.join(str(p)) == 0 and not (h / "speakers.json").exists()
+    m = json.loads((h / "meta.json").read_text())
+    m["ownDurationSeconds"] = 1800
+    (h / "meta.json").write_text(json.dumps(m))
+    assert mp.assemble(str(h)) == 0
+    md = (h / "transcript.md").read_text()
+    assert "Dana Cohen" not in md and "**Other side:** first 0" in md and "**Other side:** second 1" in md
+    assert not (h / ".transcript-labels.md").exists()

@@ -37,6 +37,29 @@ def atomic_write_json(path, obj, mode=0o600, **dump_kw):
     atomic_write_bytes(path, json.dumps(obj, **dump_kw).encode(), mode)
 
 
+# transcript.md as transcribe.py wrote it, with the voice labels ("Other side", "Speaker 2"), kept
+# when deliver.py name-transcript writes the worked-out names into transcript.md. Whatever reads the
+# transcript as the sessions' input (a rejoin's merge_parts.py, filing again from the start) reads
+# this one: a name in it would read as a voice-print match no later filing could take back.
+LABELS_MD = ".transcript-labels.md"
+
+
+def labelled_transcript(d):
+    """The path of the call's transcript with its voice labels: LABELS_MD while the names are in
+    transcript.md, else transcript.md."""
+    p = os.path.join(d, LABELS_MD)
+    return p if os.path.isfile(p) and not os.path.islink(p) else os.path.join(d, "transcript.md")
+
+
+def restore_labels(d):
+    """Puts the labelled transcript back as transcript.md (the names go with speakers.json)."""
+    p = os.path.join(d, LABELS_MD)
+    if os.path.islink(p):
+        os.remove(p)
+    elif os.path.isfile(p):
+        os.replace(p, os.path.join(d, "transcript.md"))
+
+
 # macOS's own list of trusted certificates. python.org's Python looks for its own file, which is
 # there only once its "Install Certificates" was run; without it every https request fails.
 SYSTEM_CERTS = "/etc/ssl/cert.pem"

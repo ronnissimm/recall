@@ -773,6 +773,9 @@ def _run(c, d, t, choice, p, r):
             *[f".failed-{n}" for n in range(1, 10)], *[f".waiting-{n}" for n in range(1, 13)])
         if p["from"]["kind"] == "notfiled":
             _rm(d, ".claude_started")
+        # The sessions read the transcript with its voice labels again (the names go with speakers.json,
+        # and come back into transcript.md once filed).
+        util.restore_labels(d)
         _parts_try_again(d)
         # The owner asked for it now: no stepping back for other Macs first (process.sh skips
         # its first-attempt delay when this is there).

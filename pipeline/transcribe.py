@@ -539,7 +539,8 @@ def leftover(seg, source, delay, slack, whole=False):
 
 
 ECHO_LIKE = 0.8         # two words this alike (difflib ratio, 3+ letters) are one word heard twice
-ECHO_NEAR = 0.35        # s: a loudspeaker's echo is at the call audio's own moment, give or take this
+ECHO_NEAR = 0.35        # s: a loudspeaker's echo comes at most this long after the call audio's words
+ECHO_EARLY = 0.15       # ... or this little before them (Whisper times the two copies a little differently)
 
 
 def _alike(a, b):
@@ -571,7 +572,9 @@ def _echo_alike(m, times, words, slack=1.5):
         return False
     sm = difflib.SequenceMatcher(None, mapped, window, autojunk=False)
     lags = [toks[b.a + k][0] - win[b.b + k][0] for b in sm.get_matching_blocks() if b.size >= 2 for k in range(b.size)]
-    return bool(lags) and abs(float(np.median(lags))) <= ECHO_NEAR
+    # The mic hears the loudspeaker just after the call audio, never well before it (that is a
+    # meeting room's pattern: drop_doubles() keeps the mic's copy there).
+    return bool(lags) and -ECHO_EARLY <= float(np.median(lags)) <= ECHO_NEAR
 
 
 def drop_echo(mic, system):
@@ -583,7 +586,13 @@ def drop_echo(mic, system):
     sit at the call audio's own moment (_echo_alike)."""
     kept = drop_copies(mic, system)
     times, words = word_times(system)
-    return [m for m in kept if not _echo_alike(m, times, words)]
+
+    def echo(m):
+        try:
+            return _echo_alike(m, times, words)
+        except Exception:
+            return False   # can't tell: the line stays
+    return [m for m in kept if not echo(m)]
 
 
 # In a meeting room that is itself on the call (a Zoom Room, a Meet room), with the owner's laptop

@@ -62,6 +62,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import util  # noqa: E402
+import voice_lines  # noqa: E402
 
 TYPES = ("folder", "webhook", "apple-notes")
 INCLUDE = ("summary", "feedback", "transcript", "screens")
@@ -303,19 +304,32 @@ def name_transcript(d):
     itself, so the file reads "Dana Cohen" where it said "Other side" or "Speaker 2". Every page
     made from it already showed the names; a call kept on this Mac (personal, local) has no page,
     and its transcript.md was the only one there is. transcript.json keeps the voice labels (the
-    review page and learning read those). True when the file changed."""
+    review page and learning read those), and so does util.LABELS_MD, the file as it was (a rejoin
+    or filing again starts from it). True when the file changed."""
     path = os.path.join(d, "transcript.md")
     if os.path.islink(path) or not os.path.isfile(path):
         return False
-    names = speaker_names(d)
+    import cfg
+    owner = " ".join(str(cfg.load().get("ownerName") or "").split()).casefold()
+    # Only the labels transcribe.py gives voices it couldn't name, and never the owner's name for
+    # one: the file is the call's own record, and speakers.json is what a session wrote.
+    names = {k: v for k, v in speaker_names(d).items()
+             if (k == "Other side" or voice_lines.unnamed(k)) and v.casefold() != owner
+             and v != "Other side" and not voice_lines.unnamed(v)}
+    def read(p):
+        with open(p, "rb") as f:
+            return f.read().decode("utf-8")   # whole and exact: never a cut or mended copy written back
+    src = util.labelled_transcript(d)
     try:
-        with open(path, "rb") as f:
-            text = f.read().decode("utf-8")   # whole and exact: never a cut or mended copy written back
+        text, now = read(src), read(path)
     except (OSError, UnicodeDecodeError):
         return False
-    named = named_transcript(text, names)
-    if not names or not text or named == text:
+    named = named_transcript(text, names)   # with no names left: the labelled file back
+    if not text or named == now:
         return False
+    labels = os.path.join(d, util.LABELS_MD)
+    if src == path and not os.path.lexists(labels):
+        util.atomic_write_bytes(labels, text.encode(), mode=0o600)   # first: never names without it
     util.atomic_write_bytes(path, named.encode(), mode=0o600)
     return True
 
