@@ -287,6 +287,9 @@ struct CallRow: View {
             case .waitingSetup: Button("Settings") { model.openSettings(.after) }.controlSize(.small)
             default: EmptyView()
             }
+            if !changing, call.state != .recording, CallTranscript.available(in: call.id) {
+                TranscriptButton(call: call)
+            }
             // The follow-up email draft, one click away (never sent by itself).
             if showFollowUp {
                 Button { model.actions.openFollowUp(call.id) } label: { Label("Follow-up", systemImage: "envelope") }
