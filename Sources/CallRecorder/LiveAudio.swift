@@ -10,7 +10,7 @@ final class AudioRing {
     static let seconds = 16 * 60
     private var buf: [Int16]
     private var write = 0
-    private var filled = 0
+    private var total: UInt64 = 0
     private var phase = 0.0          // fractional read position carried between buffers
     private let lock = NSLock()
 
@@ -56,16 +56,38 @@ final class AudioRing {
             pos += step
         }
         phase = pos - Double(n)
+        appendMono(out)
+    }
+
+    func appendMono(_ out: [Float]) {
         lock.lock()
         for v in out { buf[write] = Int16(max(-1, min(1, v)) * 32767); write = (write + 1) % buf.count }
-        filled = min(buf.count, filled + out.count)
+        total += UInt64(out.count)
         lock.unlock()
+    }
+
+    var sampleCount: UInt64 { lock.withLock { total } }
+
+    /// Copy at most a second. If a reader falls behind by more than one utterance,
+    /// the absolute start tells it to discard any incomplete speech before the gap.
+    func snapshot(since cursor: UInt64) -> (start: UInt64, samples: [Int16]) {
+        lock.lock(); defer { lock.unlock() }
+        guard cursor < total, !buf.isEmpty else { return (total, []) }
+        let second = Int(Self.rate)
+        let available = total - cursor
+        let lag = available > UInt64(min(15 * second, buf.count)) ? second : Int(available)
+        let n = min(lag, second)
+        let offset = (write - lag + buf.count) % buf.count
+        let split = min(n, buf.count - offset)
+        var samples = Array(buf[offset..<(offset + split)])
+        if split < n { samples.append(contentsOf: buf.prefix(n - split)) }
+        return (total - UInt64(lag), samples)
     }
 
     /// The most recent `seconds` of audio (less if the call is younger than that).
     func last(_ seconds: Double) -> [Float] {
         lock.lock(); defer { lock.unlock() }
-        let n = min(filled, Int(seconds * Self.rate))
+        let n = min(Int(total), buf.count, Int(seconds * Self.rate))
         var out = [Float](repeating: 0, count: n)
         var r = (write - n + buf.count) % buf.count
         for i in 0..<n { out[i] = Float(buf[r]) / 32767; r = (r + 1) % buf.count }

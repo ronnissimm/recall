@@ -265,6 +265,7 @@ extension AppController {
                 // Taken for the same meeting by mistake (one link used for two meetings): a call of its own.
                 m.addItem(item("Not the same call: file this one by itself", #selector(notTheSameCall)))
             }
+            m.addItem(item("Live transcript…", #selector(openLivePanel)))
             let ex = item("Explain what was just said", #selector(explainClicked))
             config.shortcut("explain")?.apply(to: ex)
             m.addItem(ex)
