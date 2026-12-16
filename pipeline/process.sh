@@ -470,7 +470,7 @@ cat "$DIR/.claude_stderr"
 # part, but not the draft. (With one session for both, parallelFiling off, its draft stands.)
 # Always leave out (personalCheck "omit"): the session listed the remarks it left out (personal.json),
 # so the analysis session's notes, which still hold them, are never copied in either.
-if "$PY" -c 'import json,sys; v=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(v,list) and any(isinstance(x,dict) and str(x.get("quote","")).strip() for x in v) else 1)' "$DIR/personal.json" 2>/dev/null; then
+if "$PY" -I -c 'import json,sys; v=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(v,list) and any(isinstance(x,dict) and str(x.get("quote","")).strip() for x in v) else 1)' "$DIR/personal.json" 2>/dev/null; then
   LEFT_OUT=1
 fi
 if [ "$LEFT_OUT" = 1 ] && [ -s "$DIR/result.json" ]; then
@@ -484,8 +484,8 @@ fi
 if [ -f "$DIR/analysis/done.json" ] && [ ! -L "$DIR/analysis" ]; then
   rm -f "$DIR/followup.json"
   for f in speakers.json summary.md feedback.md notes.json moments.json followup.json keyframes.json; do
-    case "$LEFT_OUT:$f" in 1:summary.md|1:feedback.md|1:notes.json|1:moments.json) continue;; esac
     s="$DIR/analysis/$f"; t="$DIR/$f"
+    case "$LEFT_OUT:$f" in 1:summary.md|1:feedback.md|1:notes.json|1:moments.json) continue;; esac
     if [ -f "$s" ] && [ ! -L "$s" ] && [ ! -e "$t" ] && [ ! -L "$t" ]; then
       cp "$s" "$t.copying" && mv -f "$t.copying" "$t" && echo "copied analysis/$f"
     fi
@@ -543,7 +543,7 @@ if [ ! -s "$DIR/result.json" ] && [ -s "$DIR/ask.json" ]; then
   # A personal-remarks question (ask.json "personal") is new after a Team/Private or type answer:
   # asked unless the owner answered that one already (.personal-decision).
   # The same test as the app's (PersonalRemarks.list): a row with a quote.
-  if [ ! -e "$DIR/.personal-decision" ] && "$PY" -c 'import json,sys; v=json.load(open(sys.argv[1])).get("personal"); sys.exit(0 if isinstance(v,list) and any(isinstance(x,dict) and isinstance(x.get("quote"),str) and x["quote"].strip() for x in v) else 1)' "$DIR/ask.json" 2>/dev/null; then
+  if [ ! -e "$DIR/.personal-decision" ] && "$PY" -I -c 'import json,sys; v=json.load(open(sys.argv[1])).get("personal"); sys.exit(0 if isinstance(v,list) and any(isinstance(x,dict) and isinstance(x.get("quote"),str) and x["quote"].strip() for x in v) else 1)' "$DIR/ask.json" 2>/dev/null; then
     :
   elif [ -e "$DIR/.share-decision" ] || "$PY" "$HERE/refile.py" answered "$DIR"; then
     # The owner already answered: asking again is not an outcome (a failed try, retried).
