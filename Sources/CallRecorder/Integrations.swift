@@ -342,7 +342,10 @@ struct IntegrationRow: View {
             Text(note).font(.caption).foregroundStyle(.orange).padding(.leading, 24)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        if item.id == "brief-more" { FoundToolsView(list: list) }
+        if item.id == "brief-more" {
+            FoundToolsView(list: list)
+            OwnSourcesView(list: list)
+        }
         if item.id == "follow-up" && model.followUpOpenIn != "off" {
             DisclosureGroup("Your email style") { EmailStyleView(model: model).padding(.top, 4) }
                 .font(.callout).padding(.leading, 24)

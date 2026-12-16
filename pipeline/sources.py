@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""Your own sources for the call-start brief, set up from Settings (Before a call → Other sources),
+without a conversation: a tool server of your own (an MCP server, like a CRM's, a contacts or
+messages archive) and your own program (briefCommand).
+
+  sources.py add <name> --command "<program and its arguments>" [--env KEY=VALUE ...]
+  sources.py add <name> --url <https://…>
+                        adds the MCP server to the AI you use (`claude mcp add --scope user`, or
+                        `codex mcp add`), then looks for its read-only tools (discover_tools.py scan),
+                        which the brief then uses like those of any other connector: each server
+                        has its own switch under Other sources, and ones that may cost money wait
+                        for your OK. Prints JSON {"ok", "message", "tools"}.
+  sources.py remove <name>   takes out a server added here (never one added another way)
+  sources.py list            the servers added here, as JSON [{"name", "how", "target"}]
+  sources.py test-command    runs briefCommand once with a made-up meeting, as the brief would, and
+                             prints JSON {"ok", "seconds", "output", "error"}
+
+What the server's tools may do is decided as for every connector (discover_tools.py: read-only
+tools about people, companies, deals, conversations and meetings, by their names); adding a server
+here gives it no more than that. Environment values (API keys) go to the AI's own settings only:
+never into setup/sources-added.json, the log or the output.
+"""
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ai  # noqa: E402
+import cfg  # noqa: E402
+import util  # noqa: E402
+
+WORK = os.path.join(cfg.SUPPORT, "setup")
+ADDED = os.path.join(WORK, "sources-added.json")
+# A server's name as both CLIs and the brief's tool names take it (discover_tools.SERVER_NAME, and
+# not one of the AI's own or this app's).
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
+RESERVED = {"callrec", "codex_apps", "claude_ai", "notion", "gmail", "google_calendar"}
+ENV = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}=.{0,4000}$", re.S)
+SAMPLE = {"title": "Intro call: Dana Cohen (Acme)", "event": "Intro call", "meetingURL": "https://meet.google.com/abc-defg-hij",
+          "people": [{"name": "Dana Cohen", "email": "dana.cohen@acme.example", "company": "Acme"}]}
+
+
+def added():
+    v = util.read_json(ADDED, [], list)
+    return [x for x in v if isinstance(x, dict) and isinstance(x.get("name"), str)]
+
+
+def _save(rows):
+    os.makedirs(WORK, exist_ok=True)
+    util.atomic_write_json(ADDED, rows, mode=0o600, indent=1)
+
+
+def _cli(c):
+    """(program, env, "claude"|"codex") for the AI in use, or None when it isn't installed."""
+    if ai.openai(c):
+        import codex_shim
+        codex = codex_shim.codex_path(c)
+        return (codex, codex_shim.codex_env(codex), "codex") if codex else None
+    claude = ai.claude_code(c)
+    if not claude:
+        return None
+    import doctor
+    return claude, doctor.claude_env(claude), "claude"
+
+
+def add_args(kind, name, command=None, url=None, env=()):
+    """The `mcp add` arguments for that CLI (without the program itself)."""
+    env = list(env)
+    if kind == "claude":
+        a = ["mcp", "add", "--scope", "user"]
+        if url:
+            return a + ["--transport", "http", name, url]
+        for e in env:
+            a += ["-e", e]
+        return a + [name, "--"] + command
+    a = ["mcp", "add", name]
+    if url:
+        return a + ["--url", url]
+    for e in env:
+        a += ["--env", e]
+    return a + ["--"] + command
+
+
+def check(name, command=None, url=None, env=()):
+    """What is wrong with what was typed ("" when nothing is)."""
+    if not NAME.match(name or "") or "__" in name or name.lower() in RESERVED:
+        return "Give it a short name: letters, digits, - or _ (like crm or my-notes)."
+    if any(x.get("name") == name for x in added()):
+        return f"There is already a source called {name}: remove it first, or pick another name."
+    if url is not None:
+        if not re.match(r"^https://[^\s/@]+(/\S*)?$", url) and not re.match(r"^http://(localhost|127\.0\.0\.1)(:\d+)?(/\S*)?$", url):
+            return "The address must start with https:// (or http://localhost for a server on this Mac)."
+        return ""
+    if not command:
+        return "Give the command that starts the server, like: npx -y @acme/crm-mcp"
+    for e in env:
+        if not ENV.match(e):
+            return "Each environment line must look like KEY=value."
+    return ""
+
+
+def add(name, command=None, url=None, env=(), c=None, scan=True):
+    c = cfg.load() if c is None else c
+    problem = check(name, command, url, env)
+    if problem:
+        return {"ok": False, "message": problem, "tools": []}
+    cli = _cli(c)
+    if not cli:
+        return {"ok": False, "message": f"{ai.cli(c)} isn't installed on this Mac.", "tools": []}
+    prog, env_run, kind = cli
+    try:
+        r = subprocess.run([prog] + add_args(kind, name, command, url, env), capture_output=True, text=True,
+                           env=env_run, stdin=subprocess.DEVNULL, timeout=120, cwd=tempfile.gettempdir())
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"ok": False, "message": f"{ai.cli(c)} couldn't add it: {type(e).__name__}", "tools": []}
+    if r.returncode != 0:
+        # The CLI's own words, without anything that was typed in as a secret.
+        err = (r.stderr or r.stdout or "").strip()
+        for e in env:
+            v = e.split("=", 1)[1]
+            if v:
+                err = err.replace(v, "…")
+        return {"ok": False, "message": f"{ai.cli(c)} refused it: " + (err.splitlines() or ["no reason given"])[-1][:300], "tools": []}
+    rows = added() + [{"name": name, "how": "url" if url else "command", "ai": kind,
+                       "target": url if url else " ".join(shlex.quote(x) for x in command)[:300]}]
+    _save(rows)
+    if not scan:
+        return {"ok": True, "message": f"Added {name}.", "tools": []}
+    return {"ok": True, **found_for(name, c)}
+
+
+def same(server, name):
+    """A found server is the one added: the CLIs may write - as _ in tool names."""
+    import discover_tools
+    def k(x):
+        return discover_tools.plain(x).replace("-", "_").casefold()
+    return k(server) == k(name)
+
+
+def found_for(name, c):
+    """Looks for the new server's tools now (discover_tools.py scan) and says what the brief uses."""
+    import discover_tools
+    if discover_tools.scan(c) is None:
+        return {"message": f"Added {name}. Its tools will show here after the next check.", "tools": []}
+    f = discover_tools.found(c)
+    for key, words in (("using", ""), ("ask", " (they may cost money: press Use below to allow them)")):
+        for s in f.get(key, []):
+            if same(s.get("server", ""), name):
+                tools = [t.get("label") or t.get("name") for t in s.get("tools", [])]
+                return {"message": f"Added {name}: the brief can look up {len(tools)} thing(s) with it{words}.", "tools": tools}
+    return {"message": f"Added {name}, but none of its tools reads about people, companies or meetings, so the brief "
+                       "doesn't use it. If it should, check the server is running and press Check again.", "tools": []}
+
+
+def remove(name, c=None):
+    c = cfg.load() if c is None else c
+    rows = added()
+    row = next((x for x in rows if x.get("name") == name), None)
+    if not row:
+        return {"ok": False, "message": f"{name} wasn't added here, so it isn't removed here."}
+    cli = _cli(c)
+    kind = row.get("ai", "claude")
+    if cli and cli[2] == kind:
+        prog, env_run, _ = cli
+        a = ["mcp", "remove", "--scope", "user", name] if kind == "claude" else ["mcp", "remove", name]
+        try:
+            r = subprocess.run([prog] + a, capture_output=True, text=True, env=env_run, stdin=subprocess.DEVNULL,
+                               timeout=60, cwd=tempfile.gettempdir())
+        except (OSError, subprocess.TimeoutExpired):
+            return {"ok": False, "message": f"{ai.cli(c)} couldn't remove {name}."}
+        if r.returncode != 0 and "not found" not in (r.stderr + r.stdout).lower():
+            return {"ok": False, "message": f"{ai.cli(c)} couldn't remove {name}."}
+    _save([x for x in rows if x.get("name") != name])
+    return {"ok": True, "message": f"Removed {name}."}
+
+
+def test_command(c=None):
+    """briefCommand once, with a made-up meeting, as the brief runs it."""
+    import brief
+    c = cfg.load() if c is None else c
+    cmd = brief.command(c)
+    if not cmd:
+        v = c.get("briefCommand")
+        set_ = (isinstance(v, str) and v.strip()) or (isinstance(v, list) and v)
+        return {"ok": False, "seconds": 0, "output": "",
+                "error": "The program isn't there or can't run (it must be executable)." if set_ else "No program is set."}
+    secs = c.get("briefCommandSeconds", brief.COMMAND_SECONDS)
+    secs = secs if isinstance(secs, (int, float)) and not isinstance(secs, bool) and 1 <= secs <= 120 else brief.COMMAND_SECONDS
+    t = time.monotonic()
+    try:
+        r = subprocess.run(cmd, input=json.dumps(SAMPLE), capture_output=True, text=True, timeout=secs,
+                           cwd=tempfile.gettempdir())
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "seconds": round(time.monotonic() - t, 1), "output": "",
+                "error": f"It took longer than {secs:g} s (briefCommandSeconds), so the brief would skip it."}
+    except OSError as e:
+        return {"ok": False, "seconds": 0, "output": "", "error": f"It couldn't start: {e.strerror or e}"}
+    out = (r.stdout or "").strip()
+    took = round(time.monotonic() - t, 1)
+    if r.returncode != 0:
+        return {"ok": False, "seconds": took, "output": out[:2000],
+                "error": f"It ended with exit code {r.returncode}: " + ((r.stderr or "").strip().splitlines() or [""])[-1][:300]}
+    if not out:
+        return {"ok": False, "seconds": took, "output": "", "error": "It printed nothing, so the brief would get nothing from it."}
+    return {"ok": True, "seconds": took, "output": out[:2000], "error": ""}
+
+
+def main(argv):
+    if argv == ["list"]:
+        print(json.dumps([{k: x.get(k, "") for k in ("name", "how", "target")} for x in added()], ensure_ascii=False))
+        return 0
+    if argv == ["test-command"]:
+        print(json.dumps(test_command(), ensure_ascii=False))
+        return 0
+    if len(argv) == 2 and argv[0] == "remove":
+        r = remove(argv[1])
+        print(json.dumps(r, ensure_ascii=False))
+        return 0 if r["ok"] else 1
+    if len(argv) >= 4 and argv[0] == "add":
+        name, rest = argv[1], argv[2:]
+        command = url = None
+        env = []
+        i = 0
+        while i < len(rest):
+            if rest[i] == "--url" and i + 1 < len(rest):
+                url = rest[i + 1].strip()
+            elif rest[i] == "--command" and i + 1 < len(rest):
+                try:
+                    command = shlex.split(rest[i + 1])
+                except ValueError:
+                    print(json.dumps({"ok": False, "message": "The command has an unclosed quote.", "tools": []}))
+                    return 1
+            elif rest[i] == "--env" and i + 1 < len(rest):
+                env.append(rest[i + 1])
+            else:
+                print(__doc__, file=sys.stderr)
+                return 2
+            i += 2
+        if (url is None) == (command is None):
+            print(__doc__, file=sys.stderr)
+            return 2
+        r = add(name, command, url, env)
+        print(json.dumps(r, ensure_ascii=False))
+        return 0 if r["ok"] else 1
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

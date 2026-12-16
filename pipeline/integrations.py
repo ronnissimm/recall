@@ -360,7 +360,8 @@ ITEMS = [
      "ask": "Explain in two lines what email lookups in the call-start brief do (briefEmail), check my Gmail connector is there (if not, send me to claude.ai → Settings → Connectors), then ask me whether to turn it on and set it."},
     {"id": "brief-more", "group": GUESTS, "name": "Other sources", "status": other_sources, "connect": "claude",
      "what": "A CRM, contacts or your own notes, for the brief (only you see it). The read-only lookups in the tools you "
-             "connected to Claude are found and turned on by themselves; switch each off below. A CRM can also feed the filed notes.",
+             "connected to Claude are found and turned on by themselves; switch each off below, or add your own tool server or "
+             "program under Add your own source. A CRM can also feed the filed notes.",
      # briefTools results are shown only on the owner's screen; extraTools results go onto filed pages
      # the team may see. So a tool goes into extraTools only for professional background, and only
      # once the owner says yes to that (setup.md, steps 9 and the brief).
