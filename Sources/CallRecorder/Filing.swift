@@ -34,7 +34,7 @@ enum PersonalRemarks {
 
 extension AppController {
     func finished(_ dir: URL, _ ok: Bool) {
-        defer { checkSignInWarning() }
+        defer { checkSignInWarning(); askToSend(dir) }
         // One notification per call for what became of it: each takes the place of the one before
         // ("Call saved", an earlier try that failed).
         let fid = Self.noteID("filing", dir)
@@ -330,6 +330,7 @@ extension AppController {
     /// A later try at the destinations that failed (Processor.onDelivery).
     func delivered(_ dir: URL, _ ok: Bool) {
         let failed = Self.delivered(dir).filter { !$0.ok }.map { $0.name }
+        askToSend(dir)
         if ok {
             Log.call(dir, "sent to every destination")
         } else if Processor.deliveryAttempts(dir) >= Processor.maxDeliveryAttempts {
@@ -393,7 +394,14 @@ extension AppController {
             notify("You said something personal on this call", "Before it goes to your team: leave it out, share as is, or keep the call private? No answer in a day keeps it private.",
                    subtitle: String(a.title.prefix(120)), category: "share-personal", dir: dir, id: Self.noteID("share", dir))
             askCards[dir.path]?.dismiss()
-            showPersonalCard(dir, a, personal)
+            let type = (CallMarkers.json(dir.appendingPathComponent("ask.json"))["call_type"] as? String) ?? ""
+            DispatchQueue.global(qos: .userInitiated).async {
+                // The places that ask every time for this type: answered on the same card.
+                let r = Pipeline.run(script: "deliver.py", args: ["asks", dir.path, type], timeout: 60)
+                let asks = (r.flatMap { try? JSONSerialization.jsonObject(with: $0.out) as? [String] } ?? [])
+                    .filter { $0.range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression) != nil }
+                DispatchQueue.main.async { self.showPersonalCard(dir, a, personal, asks: asks) }
+            }
         } else if remind {
             let why = a.unsure ? "\(AI.name) couldn't tell what kind of call this was\(a.guess.isEmpty ? "" : " (maybe \(a.guess))"). " : ""
             notify("Where should this call go?", why + (a.line.isEmpty ? "" : a.line + " ") + "File to team or Keep private? No answer in a day keeps it private.",
@@ -451,23 +459,88 @@ extension AppController {
         askCards[dir.path] = card
     }
 
-    /// The card for a call that may go to the team with personal things the owner said in it.
+    /// The card for a call that may go where others read it with personal things the owner said:
+    /// the remarks, a ticked "Leave these out", and a ticked box for each place that asks every time
+    /// (`asks`, deliver.py asks). Send / Keep private. One card answers both, before anything is shared.
     private func showPersonalCard(_ dir: URL, _ a: (title: String, line: String, unsure: Bool, guess: String, guessType: String),
-                                  _ personal: [[String: String]]) {
+                                  _ personal: [[String: String]], asks: [String]) {
         guard FileManager.default.fileExists(atPath: dir.appendingPathComponent(".asking").path) else { return }
         askCards.removeValue(forKey: dir.path)?.dismiss()
         var c = CardContent(kind: .ask)
+        c.eyebrow = "Before it's shared"
         c.title = String(a.title.prefix(200))
         c.subtitle = CallItem.item(dir).subtitle
         c.chips.append(.init(symbol: "hand.raised", text: personal.count == 1 ? "1 personal remark" : "\(personal.count) personal remarks",
-                             tint: .orange, help: "Things you said that you may not want your team to read (Settings → After a call)."))
-        c.body = "Before this goes to your team:\n" + PersonalRemarks.lines(personal)
+                             tint: .orange, help: "Things you said that others may not need to read (Settings → After a call)."))
+        c.body = PersonalRemarks.lines(personal)
         c.bodyLines = 10
-        c.footer = "No answer in a day keeps it private."
-        c.actions.append(CardAction(title: "Leave them out") { [weak self] in self?.decide(dir, "omit") })
-        c.actions.append(CardAction(title: "Share as is") { [weak self] in self?.decide(dir, "shared") })
-        c.actions.append(CardAction(title: "Keep private") { [weak self] in self?.decide(dir, "private") })
+        let choices = CardChoices([.init(id: "", title: "Leave these out", help: "Kept out of the page, the notes and the transcript lines others see. Your own transcript stays whole.")]
+                                  + asks.map { .init(id: "send:" + $0, title: "Send to \($0)", help: "This place asks every time (Settings → After a call).") },
+                                  on: Set([""] + asks.map { "send:" + $0 }))
+        c.choices = choices
+        c.footer = "No answer in a day keeps it private, and nothing is sent."
+        c.actions.append(CardAction(title: "Send") { [weak self] in
+            Self.answerSends(dir, Dictionary(uniqueKeysWithValues: asks.map { ($0, choices.on.contains("send:" + $0)) }))
+            self?.decide(dir, choices.on.contains("") ? "omit" : "shared")
+        })
+        c.actions.append(CardAction(title: "Keep private") { [weak self] in
+            Self.answerSends(dir, Dictionary(uniqueKeysWithValues: asks.map { ($0, false) }))
+            self?.decide(dir, "private")
+        })
         askCards[dir.path] = PopupPanel.show(c, countdown: 3600)
+    }
+
+    // MARK: places that ask every time (destinations.<name>.when "ask", deliver.py SEND_ASK)
+
+    /// The places waiting for the owner's yes or no for this filed call (.send-ask.json).
+    nonisolated static func sendAsks(_ dir: URL) -> [String] {
+        guard let d = try? Data(contentsOf: dir.appendingPathComponent(".send-ask.json")),
+              let names = try? JSONSerialization.jsonObject(with: d) as? [String] else { return [] }
+        return names.filter { $0.range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression) != nil }
+    }
+
+    /// Adds the owner's answers (place → send or not) to .send-answers.json, which deliver.py reads.
+    @discardableResult
+    nonisolated static func answerSends(_ dir: URL, _ answers: [String: Bool]) -> Bool {
+        guard !answers.isEmpty else { return true }
+        let f = dir.appendingPathComponent(".send-answers.json")
+        var all = ((try? Data(contentsOf: f)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Bool] }) ?? [:]
+        all.merge(answers) { _, new in new }
+        guard let data = try? JSONSerialization.data(withJSONObject: all, options: [.sortedKeys]) else { return false }
+        return PrivateFile.write(data, to: f)
+    }
+
+    /// A filed call that some place asks about: the card with a ticked box for each, Send / Don't send.
+    func askToSend(_ dir: URL) {
+        let asks = Self.sendAsks(dir)
+        guard !asks.isEmpty, sendCards[dir.path] == nil else { return }
+        var c = CardContent(kind: .ask)
+        c.eyebrow = "Before it's shared"
+        c.title = String(Self.callName(dir).prefix(200))
+        c.subtitle = CallItem.item(dir).subtitle
+        let choices = CardChoices(asks.map { .init(id: $0, title: "Send to \($0)", help: "This place asks every time (Settings → After a call).") },
+                                  on: Set(asks))
+        c.choices = choices
+        c.footer = "No answer in a day sends nothing."
+        c.actions.append(CardAction(title: "Send") { [weak self] in
+            self?.sendAnswered(dir, Dictionary(uniqueKeysWithValues: asks.map { ($0, choices.on.contains($0)) }))
+        })
+        c.actions.append(CardAction(title: "Don't send") { [weak self] in
+            self?.sendAnswered(dir, Dictionary(uniqueKeysWithValues: asks.map { ($0, false) }))
+        })
+        notify("Send this call?", asks.joined(separator: ", ") + " asks every time. No answer in a day sends nothing.",
+               subtitle: String(Self.callName(dir).prefix(120)), dir: dir, id: Self.noteID("send", dir))
+        sendCards[dir.path] = PopupPanel.show(c, countdown: 3600)
+    }
+
+    /// The answer: written, then a delivery run sends where the owner said yes (and clears the ask).
+    func sendAnswered(_ dir: URL, _ answers: [String: Bool]) {
+        sendCards.removeValue(forKey: dir.path)?.dismiss()
+        clearNotification(Self.noteID("send", dir))
+        guard Self.answerSends(dir, answers) else { Log.call(dir, "couldn't save the send answers"); return }
+        Log.call(dir, "owner answered: send to \(answers.filter { $0.value }.keys.sorted()), not to \(answers.filter { !$0.value }.keys.sorted())")
+        FileManager.default.createFile(atPath: dir.appendingPathComponent(".deliver-pending").path, contents: nil)
+        processor.enqueue(dir)
     }
 
     /// The owner's answer (or the one-day default): run the filing again with it. "omit": to the
@@ -508,6 +581,19 @@ extension AppController {
         for d in askingCalls() {
             let t = (try? FileManager.default.attributesOfItem(atPath: d.appendingPathComponent(".asking").path))?[.modificationDate] as? Date
             if let t, Date().timeIntervalSince(t) > 24 * 3600 { Log.call(d, "no answer in a day; keeping it private"); decide(d, "private") }
+        }
+        let fm = FileManager.default
+        for d in ((try? fm.contentsOfDirectory(at: config.recordingsURL, includingPropertiesForKeys: nil)) ?? []) {
+            let f = d.appendingPathComponent(".send-ask.json")
+            guard let t = (try? fm.attributesOfItem(atPath: f.path))?[.modificationDate] as? Date else { continue }
+            if Date().timeIntervalSince(t) > 24 * 3600 {
+                Log.call(d, "no answer in a day; not sent")
+                sendAnswered(d, Dictionary(uniqueKeysWithValues: Self.sendAsks(d).map { ($0, false) }))
+                try? fm.removeItem(at: f)
+            } else if sendCards[d.path] == nil, lastSendAsked[d.path] == nil {
+                lastSendAsked[d.path] = Date()
+                askToSend(d)   // after a restart
+            }
         }
     }
 

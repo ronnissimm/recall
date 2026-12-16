@@ -79,6 +79,11 @@ WEBHOOK_INCLUDE = ("summary", "feedback")
 NAME = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 STATE = ".delivered.json"
 PENDING = ".deliver-pending"
+# A destination with "when": "ask" gets a call only once the owner says so (Filing.swift's card):
+# deliver.py lists the ones waiting in SEND_ASK, the app writes the answers (name → true/false) in
+# SEND_ANSWERS. No answer in a day is "no".
+SEND_ASK = ".send-ask.json"
+SEND_ANSWERS = ".send-answers.json"
 EXIT_FAILED = 21
 TIMEOUT = 20
 RUN_LIMIT = 900   # s: one run of deliver.py, every destination together
@@ -105,6 +110,10 @@ def problem(name, v):
     inc = v.get("include")
     if inc is not None and not (isinstance(inc, list) and all(x in INCLUDE for x in inc)):
         return f"destinations.{name}.include must be a list of {', '.join(INCLUDE)}"
+    if v.get("when", "every") not in ("every", "ask"):
+        return f"destinations.{name}.when must be \"every\" (every call) or \"ask\" (ask every time)"
+    if "shared" in v and not isinstance(v["shared"], bool):
+        return f"destinations.{name}.shared must be true (others can read it) or false"
     if t == "folder":
         p = v.get("path")
         if not isinstance(p, str) or not p.strip():
@@ -451,12 +460,15 @@ def payload(c, d, include, event="call.filed", pictures=False):
         "actions": items("actions"),
         "followups": items("followups"),
     }
+    # What the session should have kept out of the notes, as a check: any line still quoting one goes.
+    gone = [" ".join(str(x.get("quote", "")).split()).casefold() for x in util.left_out_remarks(d, c)]
+    gone = [q for q in gone if len(q) >= 12]
     if "summary" in include:
-        out["summary_md"] = known_participants(_text(d, "summary.md"))
+        out["summary_md"] = without_quotes(known_participants(_text(d, "summary.md")), gone)
     if "feedback" in include and str(r.get("call_type") or "").strip().casefold() != "personal":
         # Personal calls get no coaching: none travels with one (an analysis that took it for a
         # work call, or a call changed to personal afterwards, can leave these files behind).
-        out["feedback_md"] = _text(d, "feedback.md")
+        out["feedback_md"] = without_quotes(_text(d, "feedback.md"), gone)
         mo = _json(d, "moments.json")
         out["moments"] = [x for x in mo if isinstance(x, dict)][:200] if isinstance(mo, list) else []
     shots = screens(c, d, include)
@@ -475,12 +487,19 @@ def payload(c, d, include, event="call.filed", pictures=False):
     if "transcript" in include:
         # From the labelled file: once name-transcript has run, transcript.md holds names already.
         out["transcript_md"] = mark_screens(leave_out(named_transcript(_text(d, os.path.basename(util.labelled_transcript(d))),
-                                                                       speaker_names(d)), util.left_out_times(d)),
+                                                                       speaker_names(d)), util.left_out_times(d, c)),
                                             out.get("screens", []))
     return out
 
 
 TURN_TIME = re.compile(r"^\[(\d+):(\d+)(?::(\d+))?\] ")
+
+
+def without_quotes(text, quotes):
+    """`text` without the lines that still quote a remark left out (util.left_out_remarks)."""
+    if not quotes or not text:
+        return text
+    return "\n".join(l for l in text.split("\n") if not any(q in " ".join(l.split()).casefold() for q in quotes))
 
 
 def _secs(t):
@@ -1960,10 +1979,17 @@ def deliver(c, d, again=False):
     # Marked first: if anything below crashes, the app still knows a delivery is owed.
     open(pend, "w").close()
     ok = not blocked   # a removal still owed, even for a place it no longer goes to: tried again later
+    answers = util.read_json(os.path.join(d, SEND_ANSWERS), {}, dict)
+    asking = []
     for name, v in dests.items():
         before = state.get(name) if isinstance(state.get(name), dict) else {}
         if before.get("ok") is True:
             continue
+        if v.get("when") == "ask":
+            if answers.get(name) is not True:
+                if answers.get(name) is not False:
+                    asking.append(name)   # not owed until answered: neither sent nor a failure
+                continue
         if before.get("final") is True and not again and before.get("settings") == _mark(name, v):
             continue   # refused for good with these same settings: still shown as failed, not tried again
         now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
@@ -1989,9 +2015,25 @@ def deliver(c, d, again=False):
             print(f"could not deliver to {name} ({v['type']}): {e}", file=sys.stderr)
         util.atomic_write_json(os.path.join(d, STATE), state, indent=1, ensure_ascii=False)
     util.atomic_write_json(os.path.join(d, STATE), state, indent=1, ensure_ascii=False)
+    if asking:
+        util.atomic_write_json(os.path.join(d, SEND_ASK), asking, mode=0o600)
+        print("waiting for the owner's answer for " + ", ".join(asking))
+    elif os.path.exists(os.path.join(d, SEND_ASK)):
+        os.remove(os.path.join(d, SEND_ASK))
     if ok:
         os.remove(pend)
     return ok
+
+
+def asks_for(c, d, t):
+    """The destinations that ask every time where a call of type `t` goes (for the card the app shows
+    before filing, when it asks about personal remarks too)."""
+    import build_prompt
+    route = build_prompt.routing(c, d, hold=False)
+    names = _by_type(route["dest"], t) if isinstance(t, str) else None
+    if names is None:
+        names = route["dest_default"]
+    return [n for n in names if n in route["destinations"] and route["destinations"][n].get("when") == "ask"]
 
 
 if __name__ == "__main__":
@@ -2001,6 +2043,9 @@ if __name__ == "__main__":
         for x in probs:
             print(x)
         sys.exit(1 if probs else 0)
+    if len(sys.argv) == 4 and sys.argv[1] == "asks" and os.path.isdir(sys.argv[2]):
+        print(json.dumps(asks_for(cfg.load(), os.path.abspath(sys.argv[2]), sys.argv[3])))
+        sys.exit(0)
     if len(sys.argv) == 2 and sys.argv[1] == "owed":
         sys.exit(0 if configured(cfg.load()) else 1)
     if len(sys.argv) == 3 and sys.argv[1] == "name-transcript" and os.path.isdir(sys.argv[2]):

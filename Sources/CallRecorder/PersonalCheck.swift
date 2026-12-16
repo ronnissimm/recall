@@ -1,23 +1,29 @@
 import SwiftUI
 
-/// Settings → After a call: before a call goes to the team database, look for personal things the
-/// owner said (personalCheck, on by default; personalTopics: what counts, build_prompt.PERSONAL_TOPICS
-/// when empty). One found asks: Leave them out, Share as is, or Keep private.
+/// Settings → After a call: before a call goes where others read it, look for personal things the
+/// owner said (personalCheck: "ask" by default, "omit", false; personalTopics: what counts,
+/// build_prompt.PERSONAL_TOPICS when empty).
 struct PersonalCheckCard: View {
-    static let defaultTopics = "your own or your family's health, family or relationships, personal money, a job search or leaving, and what you think of a named colleague"
-    @State private var on = true
+    static let defaultTopics = "health; family and relationships; personal money and salary; what you think of a colleague or another company; a job search or leaving; private plans"
+    /// personalCheck: "ask" (true, the default), "omit", or "off" (false).
+    @State private var mode = "ask"
     @State private var topics = ""
     @State private var note = ""
 
     var body: some View {
         Card {
-            SettingRow(title: "Check for personal remarks",
-                       detail: "Before a call goes to your team, \(AI.name) looks for personal things you said. If it finds any, you choose: leave them out, share as is, or keep the call private.") {
-                Toggle("", isOn: Binding(get: { on }, set: { v in
-                    if Config.set("personalCheck", v) { on = v; note = "" } else { note = "Couldn't save it: check the settings file." }
-                })).toggleStyle(.switch).labelsHidden().controlSize(.small)
+            SettingRow(title: "Personal remarks",
+                       detail: "Before a call goes where others read it (the team database, or a place marked Others can read it), \(AI.name) looks for personal things you or a teammate said. Ask me: a card quotes them, with Leave these out ticked. Always leave out: no card. Your own transcript stays whole.") {
+                Picker("", selection: Binding(get: { mode }, set: { v in
+                    let value: Any = v == "off" ? false : v
+                    if Config.set("personalCheck", value) { mode = v; note = "" } else { note = "Couldn't save it: check the settings file." }
+                })) {
+                    Text("Ask me").tag("ask")
+                    Text("Always leave out").tag("omit")
+                    Text("Off").tag("off")
+                }.labelsHidden().fixedSize()
             }
-            if on {
+            if mode != "off" {
                 Text("What counts as personal").font(.callout.weight(.medium))
                 TextField(Self.defaultTopics, text: $topics, axis: .vertical).lineLimit(2...4)
                     .onSubmit(save)
@@ -30,7 +36,8 @@ struct PersonalCheckCard: View {
         }
         .onAppear {
             let s = Config.peekKeys() ?? [:]
-            on = (s["personalCheck"] as? Bool) ?? true
+            let v = s["personalCheck"]
+            mode = v as? String == "omit" ? "omit" : (v as? Bool == false ? "off" : "ask")
             topics = (s["personalTopics"] as? String) ?? ""
         }
     }

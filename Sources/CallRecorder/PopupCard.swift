@@ -99,11 +99,34 @@ struct CardContent {
     /// screen (the brief): never cut, never off the card.
     var scrolls = false
     var notes: [Note] = []
+    /// Boxes to tick before pressing a button (the "before it's shared" card): the buttons read them.
+    var choices: CardChoices? = nil
     var footer: String = ""
     /// Buttons, the first one the main one (drawn filled, on the right). Pressing one closes the card.
     var actions: [CardAction] = []
     /// More actions, in the ⋯ menu beside the buttons.
     var more: [CardAction] = []
+}
+
+/// The ticked boxes of a card, read by its buttons when pressed.
+final class CardChoices: ObservableObject {
+    struct Item: Identifiable { let id: String; let title: String; let help: String }
+    let items: [Item]
+    @Published var on: Set<String>
+    init(_ items: [Item], on: Set<String>) { self.items = items; self.on = on }
+}
+
+private struct ChoicesView: View {
+    @ObservedObject var choices: CardChoices
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(choices.items) { item in
+                Toggle(item.title, isOn: Binding(get: { choices.on.contains(item.id) },
+                                                 set: { v in if v { choices.on.insert(item.id) } else { choices.on.remove(item.id) } }))
+                    .toggleStyle(.checkbox).font(.system(size: 12)).help(item.help)
+            }
+        }
+    }
 }
 
 struct CardAction {
@@ -223,6 +246,7 @@ struct CardView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
+            if let ch = c.choices { ChoicesView(choices: ch) }
             ForEach(Array(c.notes.enumerated()), id: \.offset) { _, n in
                 Label {
                     Text(n.text).font(.system(size: 11.5)).lineLimit(3).fixedSize(horizontal: false, vertical: true)

@@ -100,7 +100,7 @@ UNREADABLE = (".voices.json",)
 # allow-list, so no other name it makes up can carry what its lookups return to the analysis session).
 # The analysis session may read none of them (FILING_FILES).
 FILING_WRITES = ("call.json", "result.json", "waiting.json", "ask.json", "speakers.json", "summary.md", "feedback.md",
-                 "notes.json", "moments.json", "followup.json", "keyframes.json")
+                 "notes.json", "moments.json", "followup.json", "keyframes.json", "personal.json")
 FILING_FILES = (*FILING_WRITES, "prep.md",   # the owner's brief: from their mail and lookups, for the page only
                 "claude_output.json", "claude_session_id", "claude_sessions.txt", "pipeline.log*",
                 "review.html",   # built from the filing session's files

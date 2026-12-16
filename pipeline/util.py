@@ -248,18 +248,23 @@ def personal_decision(d):
     return v if v in ("omit", "keep") else ""
 
 
-def left_out_remarks(d):
-    """The remarks the owner asked to leave out ([] unless the answer was "omit")."""
-    if personal_decision(d) != "omit":
+def left_out_remarks(d, c=None):
+    """The remarks left out: the ones the owner asked to leave out (the answer "omit"), or, with
+    personalCheck "omit" (settings `c`), the ones the filing session found and left out itself
+    (personal.json)."""
+    if personal_decision(d) == "omit":
+        v = read_json(os.path.join(d, PERSONAL_REMARKS), [], list)
+    elif isinstance(c, dict) and c.get("personalCheck") == "omit":
+        v = read_json(os.path.join(d, "personal.json"), [], list)
+    else:
         return []
-    v = read_json(os.path.join(d, PERSONAL_REMARKS), [], list)
     return [x for x in v if isinstance(x, dict) and isinstance(x.get("quote"), str)][:8]
 
 
-def left_out_times(d):
+def left_out_times(d, c=None):
     """The transcript times ("12:03") of the remarks left out."""
     out = set()
-    for x in left_out_remarks(d):
+    for x in left_out_remarks(d, c):
         t = x.get("t")
         if isinstance(t, str) and re.fullmatch(r"\d{1,3}:\d{2}(:\d{2})?", t.strip()):
             out.add(t.strip())

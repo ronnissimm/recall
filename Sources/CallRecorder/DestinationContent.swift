@@ -27,6 +27,8 @@ struct DestinationContent: Identifiable, Equatable {
         guard name.range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression) != nil,
               !Self.places.contains(name), notionDatabases[name] == nil,
               let type = v["type"] as? String, Self.types.contains(type) else { return nil }
+        guard v["when"] == nil || ["every", "ask"].contains(v["when"] as? String ?? "-"),
+              v["shared"] == nil || v["shared"] is Bool else { return nil }   // deliver.problem refuses those
         switch type {
         case "folder": guard (v["path"] as? String)?.isEmpty == false else { return nil }
         case "webhook": guard (v["url"] as? String)?.isEmpty == false else { return nil }
@@ -64,19 +66,30 @@ struct DestinationContent: Identifiable, Equatable {
     /// address or include): a stale switch must never send more somewhere than the person saw.
     func set(_ part: String, _ on: Bool, in fileURL: URL = Config.fileURL) -> Bool {
         guard Self.parts.contains(part) else { return false }
+        let now = Self.parts.filter { $0 == part ? on : include.contains($0) }
+        return update("include", now, in: fileURL)
+    }
+
+    /// "Ask every time" (destinations.<name>.when "ask") or every call; deliver.py reads it.
+    var asks: Bool { raw["when"] as? String == "ask" }
+    /// Others can read what goes there (destinations.<name>.shared): personal remarks are checked first.
+    var othersRead: Bool { raw["shared"] as? Bool == true }
+
+    /// Changes one key of this destination (include, when, shared), under the same stale check.
+    func update(_ key: String, _ value: Any, in fileURL: URL = Config.fileURL) -> Bool {
+        guard ["include", "when", "shared"].contains(key) else { return false }
         return Config.withLock(beside: fileURL) { () -> Bool in
             guard let data = try? Data(contentsOf: fileURL),
                   var user = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   var all = user["destinations"] as? [String: Any],
                   var v = all[id] as? [String: Any], (v as NSDictionary).isEqual(raw),
                   Self(name: id, v, notionDatabases: user["notionDatabases"] as? [String: Any] ?? [:]) != nil else { return false }
-            let now = Self.parts.filter { $0 == part ? on : include.contains($0) }
-            v["include"] = now
+            v[key] = value
             all[id] = v
             user["destinations"] = all
             guard let out = try? JSONSerialization.data(withJSONObject: user, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
                   PrivateFile.write(out, to: fileURL) else { return false }
-            Log.write("settings: destinations.\(id).include changed")
+            Log.write("settings: destinations.\(id).\(key) changed")
             return true
         }
     }
@@ -92,7 +105,7 @@ struct DestinationContentCard: View {
         Group {
             if !list.isEmpty {
                 Card {
-                    Text("What each place gets").font(.headline)
+                    Text("Each place you file to").font(.headline)
                     Note("Besides who was there, the topics, action items and follow-ups. A change applies to what is sent from now on, including calls still waiting to be sent; notes already there stay as they are.")
                     ForEach(list) { d in
                         Divider()
@@ -103,6 +116,21 @@ struct DestinationContentCard: View {
                             note: "Everything said on the call, with names. Anyone who can open this place can read it.")
                         row("Key screenshots", "screens", d,
                             note: "Only when Key screenshots is on under Recording, and your AI can see images.")
+                        SettingRow(title: "When", detail: "Ask every time: after each call, a card asks whether to send it here.") {
+                            Picker("", selection: Binding(get: { d.asks ? "ask" : "every" }, set: { v in
+                                failed = !d.update("when", v)
+                                reload()
+                            })) {
+                                Text("Every call").tag("every")
+                                Text("Ask every time").tag("ask")
+                            }.labelsHidden().fixedSize()
+                        }
+                        SettingRow(title: "Others can read it", detail: "A team folder, a shared CRM: personal things you said are checked before a call goes here.") {
+                            Toggle("", isOn: Binding(get: { d.othersRead }, set: { v in
+                                failed = !d.update("shared", v)
+                                reload()
+                            })).toggleStyle(.switch).labelsHidden().controlSize(.small)
+                        }
                     }
                 }
             }

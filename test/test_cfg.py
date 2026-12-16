@@ -332,3 +332,11 @@ def test_local_task_models_checked():
     assert any("localTaskModels must be" in p for p in cfg.check({**ok, "localTaskModels": {"other": "x"}}))
     assert any("localTaskModels must be" in p for p in cfg.check({**ok, "localTaskModels": {"analysis": "--help"}}))
     assert any("needs a default localModel" in p for p in cfg.check({"localTaskModels": {"analysis": "x"}}))
+
+
+def test_personal_check_settings():
+    import cfg
+    assert not cfg.check({"personalCheck": "omit", "personalTopics": "health"})
+    assert not cfg.check({"personalCheck": False})
+    assert any("personalCheck must be" in p for p in cfg.check({"personalCheck": "loud"}))
+    assert any("personalTopics must be" in p for p in cfg.check({"personalTopics": 3}))

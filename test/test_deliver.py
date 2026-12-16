@@ -2111,3 +2111,30 @@ def test_left_out_remarks_leave_the_transcript(tmp_path):
     # Said in the turn that started at 12:00; the speaker and time stay.
     assert deliver.leave_out(text, util.left_out_times(d)) == "[00:01] **Alex:** hi\n[12:00] **Alex:** [left out]\n[1:02:03] **Dana:** ok"
     assert deliver.leave_out(text, {"62:03"}) == "[00:01] **Alex:** hi\n[12:00] **Alex:** so: my back hurts\n[1:02:03] **Dana:** [left out]"
+
+
+def test_ask_every_time_waits_for_the_answer(tmp_path, call, write_config):
+    import deliver
+    c = write_config(conf(tmp_path, sharing={"internal": ["a", "b"]}, destinations={
+        "a": {"type": "folder", "path": str(tmp_path / "A")},
+        "b": {"type": "folder", "path": str(tmp_path / "B"), "when": "ask"}}))
+    assert deliver.deliver(c, call)
+    assert os.listdir(tmp_path / "A") and not (tmp_path / "B").exists()
+    assert json.load(open(os.path.join(call, deliver.SEND_ASK))) == ["b"]
+    assert deliver.asks_for(c, call, "internal") == ["b"]
+    with open(os.path.join(call, deliver.SEND_ANSWERS), "w") as f:
+        json.dump({"b": True}, f)
+    assert deliver.deliver(c, call)
+    assert os.listdir(tmp_path / "B") and not os.path.exists(os.path.join(call, deliver.SEND_ASK))
+
+
+def test_ask_every_time_no_is_not_sent(tmp_path, call, write_config):
+    import deliver
+    c = write_config(conf(tmp_path, sharing={"internal": ["b"]}, destinations={
+        "b": {"type": "folder", "path": str(tmp_path / "B"), "when": "ask"}}))
+    with open(os.path.join(call, deliver.SEND_ANSWERS), "w") as f:
+        json.dump({"b": False}, f)
+    assert deliver.deliver(c, call)
+    assert not (tmp_path / "B").exists() and not os.path.exists(os.path.join(call, deliver.SEND_ASK))
+    assert deliver.problem("x", {"type": "folder", "path": "/a", "when": "never"})
+    assert deliver.problem("x", {"type": "folder", "path": "/a", "shared": "yes"})

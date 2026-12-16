@@ -79,4 +79,17 @@ import Foundation
             #expect(ParityTests.groups("\"([a-z-]+)\"", in: g).map { $0[0] } == DestinationContent.places)
         }
     }
+
+    @Test func whenAndOthersReadAreSaved() throws {
+        let f = try file(#"{"destinations": {"crm": {"type": "webhook", "url": "https://x.example"}}}"#)
+        defer { try? FileManager.default.removeItem(at: f.deletingLastPathComponent()) }
+        var d = try #require(DestinationContent.all(in: try read(f)).first)
+        #expect(!d.asks && !d.othersRead)
+        #expect(d.update("when", "ask", in: f))
+        d = try #require(DestinationContent.all(in: try read(f)).first)
+        #expect(d.asks && d.update("shared", true, in: f))
+        d = try #require(DestinationContent.all(in: try read(f)).first)
+        #expect(d.othersRead && !d.update("url", "https://evil.example", in: f))
+        #expect(DestinationContent.all(in: ["destinations": ["x": ["type": "folder", "path": "/a", "when": "never"] as [String: Any]]]).isEmpty)
+    }
 }

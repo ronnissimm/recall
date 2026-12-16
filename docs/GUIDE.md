@@ -71,12 +71,9 @@ Each call type goes to one place, or a list of places:
 
 Personal calls (family, friends, doctors…) stay on this Mac and are never filed, unless you choose a place for them yourself: **Settings → After a call → Call types → Personal** (`personalCalls` in the settings), any place above but `ask`. `sharingDefault` never applies to them. Wherever they go, they get no coaching or follow-up draft and are never used in briefs or other calls' notes. If a place isn't set up, or a rule names a place that doesn't exist (a typo), the call falls back to the more private one, never the other way.
 
-**Personal remarks.** Before a call goes to the team database, the AI looks at what you said for personal things: your own or your family's health, relationships, personal money, a job search, or what you think of a named colleague. If it finds any, a card quotes them, and you choose:
-- **Leave them out:** they stay out of the page, the summary, the coaching, the follow-up draft and every place the call is sent. Their transcript lines read `[left out]`. Your own `transcript.md` on this Mac stays whole.
-- **Share as is.**
-- **Keep private.**
+**Before it's shared.** Each place outside Notion can send **Every call** (the default) or **Ask every time** (`"when": "ask"` on the destination, or **Settings → After a call → Each place you file to**). A place that asks gets a call only once you tick it on the card after the call; no answer in a day sends nothing.
 
-No answer in a day keeps the call private. You can change what counts, or turn the check off, in **Settings → After a call** (`personalTopics`, `personalCheck`).
+**Personal remarks.** Before a call goes where others read it (the team database, or a place marked **Others can read it**, `"shared": true`), the AI looks at what you or a teammate said for personal things: health, family and relationships, personal money and salary, what you think of a colleague or another company, a job search, private plans. Never what a guest said, and never ordinary work talk. With **Ask me** (the default), the call waits and one card quotes them, with **Leave these out** ticked and a box for each place that asks every time; **Send** or **Keep private**. No answer in a day keeps it private and sends nothing. Left out means kept out of the page, the summary, the coaching and every place it is sent, with their transcript lines reading `[left out]`; your own `transcript.md` stays whole. **Always leave out** does that without asking; **Off** turns it off. Change what counts in **Settings → After a call** (`personalCheck`: `"ask"`, `"omit"` or `false`; `personalTopics`).
 
 ### Not using Notion, or not only Notion
 

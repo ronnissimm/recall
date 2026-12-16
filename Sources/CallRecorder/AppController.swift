@@ -132,6 +132,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     var lastAskSweep = Date.distantPast
     /// The "Where should this call go?" card of each call waiting for an answer (by folder path).
     var askCards: [String: PopupPanel] = [:]
+    /// "Send this call?" cards (places that ask every time), and when one was last put up after a restart.
+    var sendCards: [String: PopupPanel] = [:]
+    var lastSendAsked: [String: Date] = [:]
     /// Counts the notices posted or taken back under each id: a later step (the Ready card closing
     /// unseen) posts its notice again only if nothing else has taken its place since.
     var noteSerials: [String: Int] = [:]

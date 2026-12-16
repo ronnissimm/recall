@@ -534,6 +534,15 @@ def test_personal_remarks_check(call, write_config):
     assert "«my \"kids\" and 'vacations'»" in out
     write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "personalCheck": False})
     assert "**Personal remarks**" not in build_prompt.build(tpl(), call)
+    # Always leave out: no question; the session lists them in personal.json and leaves them out.
+    write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "personalCheck": "omit"})
+    out = build_prompt.build(tpl(), call)
+    assert "**Personal remarks**" in out and "write `personal.json`" in out and '"personal": [' not in out
+    # A destination others read counts too, for the types that go there.
+    write_config({"ownerName": "Alex", "privateNotionURL": PRIV, "destinations": {"crm": {"type": "webhook", "url": "https://x.example", "shared": True}},
+                  "sharing": {"sales": ["private", "crm"]}, "sharingDefault": "private"})
+    out = build_prompt.build(tpl(), call)
+    assert "**Personal remarks** (only when the type you chose is **sales**" in out
     # Nothing goes to the team: no check.
     write_config({"ownerName": "Alex", "privateNotionURL": PRIV})
     assert "**Personal remarks**" not in build_prompt.build(tpl(), call)
