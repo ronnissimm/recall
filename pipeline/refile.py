@@ -640,6 +640,19 @@ def tidy_destinations(c, d, dests):
     settings = c.get("destinations")
     settings = settings if isinstance(settings, dict) else {}
     for n, v in delivered(d).items():
+        # Its blocks in the rolling notes (action items, people) come out first: from a place it no
+        # longer goes to, so nothing of it stays there; from one it still goes to, so they are written
+        # again for the new type (not with checklists in Notes: taking one out loses the note's ticks).
+        dest = settings.get(n) if isinstance(settings.get(n), dict) else {}
+        if v.get("type") in ("folder", "apple-notes") and not (n in dests and dest.get("checklists") is True):
+            try:
+                gone = deliver.unroll(c, d, v, dest)
+            except Exception as e:
+                gone = False
+                print(f"could not take its blocks out of the rolling notes in {n}: {type(e).__name__}", file=sys.stderr)
+            if not gone:
+                print(f"could not take its blocks out of the rolling notes in {n} (action items, people): remove them there",
+                      file=sys.stderr)
         if n in dests:
             keep[n] = {**v, "ok": False} if v.get("type") in REWRITTEN and v.get("ok") is True else v
         elif v.get("type") == "folder":

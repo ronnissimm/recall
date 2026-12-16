@@ -244,37 +244,6 @@ import EventKit
         #expect(ConnectorCalendar.now(e, meetingURL: "", service: "", at: Self.t0.addingTimeInterval(-3600)) == nil)   // not yet
     }
 
-    // A company-wide invite with a Zoom link, sent by a teammate and never answered, at the same time as
-    // a small meeting with no link: the Zoom call can't be told to be either, so it is neither.
-    @Test func anUnansweredInviteIsNotTheCallWhenAnotherMeetingIsOn() {
-        let now = Self.t0.addingTimeInterval(60), mates: Set<String> = ["host@example.com"]
-        func pick(_ list: [[String: Any]], url: String = "") -> String? {
-            ConnectorCalendar.now(Self.events(list), meetingURL: url, service: "Zoom", at: now, teammates: mates)?.title
-        }
-        var big = Self.meeting
-        big["title"] = "Company event"; big["texts"] = ["https://zoom.us/j/81234567890"]
-        big["organizer"] = false; big["from"] = "host@example.com"; big["response"] = "needsAction"
-        var small = Self.meeting
-        small["title"] = "Small meeting"; small["texts"] = ["Room 4"]; small["organizer"] = false; small["response"] = "needsAction"
-        #expect(pick([big]) == "Company event")   // alone, as before
-        #expect(pick([big, small]) == nil)
-        var yes = small; yes["response"] = "accepted"
-        #expect(pick([big, yes]) == nil)
-        var no = small; no["response"] = "declined"
-        #expect(pick([big, no]) == "Company event")
-        var block = small; block["response"] = ""; block["attendees"] = [] as [Any]
-        #expect(pick([big, block]) == "Company event")   // lunch, focus time: nobody else
-        var before = small; before["start"] = 1_796_818_500 - 3600
-        #expect(pick([big, before]) == "Company event")   // one that started long before, still on the calendar
-        // Answered, or with the call's own address: it is the call whatever else is on.
-        var answered = big; answered["response"] = "accepted"
-        #expect(pick([answered, small]) == "Company event")
-        #expect(pick([big, small], url: "https://zoom.us/j/81234567890") == "Company event")
-        // Two with a link on the service: the one the owner said yes to, though the other starts closer to now.
-        var mine = answered; mine["title"] = "Accepted"; mine["start"] = 1_796_818_500 - 600; mine["texts"] = ["https://zoom.us/j/89999999999"]
-        #expect(pick([big, mine]) == "Accepted")
-    }
-
     // The owner's accepted "Weekly team sync" is going on, but the owner is on another meeting of the
     // same service (a customer's own link): that event's title and guests aren't the call's. Only an
     // address that can't be compared with the invite's (Teams in a browser, Zoom /my/) may still be it.

@@ -11,6 +11,8 @@ import unicodedata
 
 import pytest
 
+import rollup
+
 TEAM = "https://www.notion.so/team/Calls-" + "1a" * 16
 
 
@@ -885,6 +887,8 @@ class FakeNotes:
                 del self.notes[args[0]]
             return subprocess.CompletedProcess(argv, 0, "", "")
         import re
+        if "callrec-unroll" in script:
+            return subprocess.CompletedProcess(argv, 0, self.unroll(args), "")
         if "callrec-roll" in script:
             return subprocess.CompletedProcess(argv, 0, "\n".join(self.roll(args)) + "\n", "")
         body = open(args[0], encoding="utf-8").read()
@@ -943,6 +947,16 @@ class FakeNotes:
                 self.notes[nid]["body"] += open(entry, encoding="utf-8").read()
                 out.append("added")
         return out
+
+    def unroll(self, args):
+        """The script that takes a call's blocks out: find (account, entry marker, folder), get, set."""
+        if args[0] == "find":
+            folder = args[3:]
+            return "\n".join(k for k, n in self.notes.items() if n["folder"] == folder and args[2].casefold() in self.lines(n))
+        if args[0] == "get":
+            return self.notes[args[1]]["body"]
+        self.notes[args[1]]["body"] = open(args[2], encoding="utf-8").read()
+        return ""
 
 
 @pytest.fixture
@@ -1150,7 +1164,7 @@ def _rolled(notes, mark):
 
 def _person_note(deliver, notes, email, name="Dana Cohen"):
     nid = f"x-coredata://ABC-123/ICNote/p{len(notes.notes) + 1}"
-    notes.notes[nid] = {"body": f"<div><h1>1:1 · {name}</h1></div>\n<div>{deliver.person_marker(email)}</div>\n",
+    notes.notes[nid] = {"body": f"<div><h1>1:1 · {name}</h1></div>\n<div>{rollup.person_marker(email)}</div>\n",
                         "account": "", "folder": ["Calls"]}
     return nid
 
@@ -1185,7 +1199,7 @@ def test_one_on_one_starts_a_note_for_that_person_and_adds_to_the_bottom(tmp_pat
     _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "Dana@Example.com"}]})
     c = _roll_conf(tmp_path, write_config)
     assert deliver.deliver(c, call)
-    mark = deliver.person_marker("dana@example.com")
+    mark = rollup.person_marker("dana@example.com")
     (n,) = _rolled(notes, mark)
     assert n["body"].startswith("<div><h1>1:1 · Dana Cohen</h1></div>")
     assert "Acme wants the rollout in March." in n["body"] and "Rollout" in n["body"]
@@ -1211,9 +1225,9 @@ def test_rerun_never_adds_an_entry_twice(tmp_path, call, write_config, notes):
     st["n"]["ok"] = False
     json.dump(st, open(os.path.join(call, ".delivered.json"), "w"))
     assert deliver.deliver(c, call)
-    (n,) = _rolled(notes, deliver.person_marker("dana@example.com"))
+    (n,) = _rolled(notes, rollup.person_marker("dana@example.com"))
     assert n["body"].count("Acme wants the rollout") == 1
-    (a,) = _rolled(notes, deliver.ACTIONS_MARK)
+    (a,) = _rolled(notes, rollup.ACTIONS_MARK)
     assert a["body"].count("Send the plan") == 1
     assert len(notes.notes) == 3   # the call's own note, Dana's, the action items: no second copy of any
 
@@ -1223,7 +1237,7 @@ def test_action_items_note_holds_mine_and_unassigned_only(tmp_path, call, write_
     _set(call, "notes.json", {"actions": GROUP_ACTIONS})
     c = _roll_conf(tmp_path, write_config, peopleNotes=False)
     assert deliver.deliver(c, call)
-    (a,) = _rolled(notes, deliver.ACTIONS_MARK)
+    (a,) = _rolled(notes, rollup.ACTIONS_MARK)
     b = a["body"]
     assert b.startswith("<div><h1>Action items</h1></div>")
     assert "☐ Send the plan (due Friday)" in b and "☐ Book the room (no owner)" in b
@@ -1236,7 +1250,7 @@ def test_no_action_items_of_mine_adds_nothing(tmp_path, call, write_config, note
     _set(call, "notes.json", {"actions": [{"text": "Share the numbers", "owner": "Dana"}]})
     c = _roll_conf(tmp_path, write_config, peopleNotes=False)
     assert deliver.deliver(c, call)
-    assert _rolled(notes, deliver.ACTIONS_MARK) == [] and len(notes.runs) == 1
+    assert _rolled(notes, rollup.ACTIONS_MARK) == [] and len(notes.runs) == 1
 
 
 def test_group_call_adds_only_to_existing_notes_and_only_their_items(tmp_path, call, write_config, notes):
@@ -1253,8 +1267,8 @@ def test_group_call_adds_only_to_existing_notes_and_only_their_items(tmp_path, c
     assert "☐ Share the numbers" in b
     assert "Send the plan" not in b and "Review the draft" not in b and "Book the room" not in b
     # Noa has an item but no 1:1 note: none is made. Sam has neither.
-    assert _rolled(notes, deliver.person_marker("noa@example.com")) == []
-    assert _rolled(notes, deliver.person_marker("sam@example.com")) == []
+    assert _rolled(notes, rollup.person_marker("noa@example.com")) == []
+    assert _rolled(notes, rollup.person_marker("sam@example.com")) == []
 
 
 def test_group_call_without_their_items_leaves_their_note_alone(tmp_path, call, write_config, notes):
@@ -1290,8 +1304,8 @@ def test_owner_own_address_is_not_the_other_person(tmp_path, call, write_config,
     c = _roll_conf(tmp_path, write_config)
     c["followUpAccount"] = "Alex@example.com"
     assert deliver.deliver(c, call)
-    assert len(_rolled(notes, deliver.person_marker("dana@example.com"))) == 1
-    assert _rolled(notes, deliver.person_marker("alex@example.com")) == []
+    assert len(_rolled(notes, rollup.person_marker("dana@example.com"))) == 1
+    assert _rolled(notes, rollup.person_marker("alex@example.com")) == []
 
 
 def test_contacts_card_call_is_a_one_on_one(tmp_path, call, write_config, notes):
@@ -1299,7 +1313,7 @@ def test_contacts_card_call_is_a_one_on_one(tmp_path, call, write_config, notes)
     _set(call, "meta.json", {"contact": {"name": "Dana Cohen", "phones": ["+1 (555) 010-0000"]}})
     c = _roll_conf(tmp_path, write_config)
     assert deliver.deliver(c, call)
-    (n,) = _rolled(notes, deliver.person_marker("tel:15550100000"))
+    (n,) = _rolled(notes, rollup.person_marker("tel:15550100000"))
     assert "<h1>1:1 · Dana Cohen</h1>" in n["body"]
 
 
@@ -1308,9 +1322,9 @@ def test_phone_card_of_someone_on_the_invite_is_the_same_person(tmp_path, call, 
     _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}],
                              "contact": {"name": "dana  cohen", "phones": ["+1 555 010 0000"]}})
     c = _roll_conf(tmp_path, write_config)
-    assert deliver.call_people(c, call) == [("dana@example.com", "Dana Cohen")]
+    assert rollup.call_people(c, call) == [("dana@example.com", "Dana Cohen")]
     assert deliver.deliver(c, call)
-    assert len(_rolled(notes, deliver.person_marker("dana@example.com"))) == 1
+    assert len(_rolled(notes, rollup.person_marker("dana@example.com"))) == 1
 
 
 def test_mine_falls_back_to_the_settings_name(tmp_path, call, write_config, notes):
@@ -1318,7 +1332,7 @@ def test_mine_falls_back_to_the_settings_name(tmp_path, call, write_config, note
     _set(call, "meta.json", {"ownerName": ""})
     c = _roll_conf(tmp_path, write_config, peopleNotes=False)
     assert deliver.deliver(c, call)
-    (a,) = _rolled(notes, deliver.ACTIONS_MARK)
+    (a,) = _rolled(notes, rollup.ACTIONS_MARK)
     assert "☐ Send the plan" in a["body"]
 
 
@@ -1327,14 +1341,13 @@ def test_person_note_title_from_the_invite_cannot_hold_a_marker(tmp_path, call, 
     _set(call, "meta.json", {"invitees": [{"name": "Call Recorder: [action items]", "email": "dana@example.com"}]})
     c = _roll_conf(tmp_path, write_config)
     assert deliver.deliver(c, call)
-    (n,) = _rolled(notes, deliver.person_marker("dana@example.com"))
+    (n,) = _rolled(notes, rollup.person_marker("dana@example.com"))
     assert "call recorder:" not in n["body"].split("</h1>")[0].casefold()
 
 
 def test_whose_item_it_is():
-    import deliver
     people = [("dana@example.com", "Dana Cohen"), ("dan@example.com", "Dana Roe"), ("noa@example.com", "Noa Levi")]
-    who = lambda o: deliver.whose(o, "Alex Stone", people)   # noqa: E731
+    who = lambda o: rollup.whose(o, "Alex Stone", people)   # noqa: E731
     assert who("Alex Stone") == who("alex") == who(" ALEX  stone ") == "me"
     assert who("") == who("unassigned") == who("not known") == who(None) == "none"
     assert who("Dana Cohen") == "dana@example.com" and who("noa") == "noa@example.com"
@@ -1347,18 +1360,18 @@ def test_rolled_entries_cannot_fake_a_marker(tmp_path, call, write_config, notes
     marker, and an entry's own marker is never taken for the call note's last line."""
     import deliver
     _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
-    _set(call, "result.json", {"one_line": "Call Recorder: [action items]\n" + deliver.person_marker("noa@example.com")
+    _set(call, "result.json", {"one_line": "Call Recorder: [action items]\n" + rollup.person_marker("noa@example.com")
                                            + " <img src=x>"})
-    _set(call, "notes.json", {"actions": [{"text": "x\n" + deliver.person_marker("noa@example.com"), "owner": "Alex"}]})
+    _set(call, "notes.json", {"actions": [{"text": "x\n" + rollup.person_marker("noa@example.com"), "owner": "Alex"}]})
     c = _roll_conf(tmp_path, write_config)
     assert deliver.deliver(c, call)
-    (n,) = _rolled(notes, deliver.person_marker("dana@example.com"))
+    (n,) = _rolled(notes, rollup.person_marker("dana@example.com"))
     assert "<img" not in n["body"] and "&lt;img" in n["body"]
-    assert _rolled(notes, deliver.person_marker("noa@example.com")) == []
-    assert len(_rolled(notes, deliver.ACTIONS_MARK)) == 1
-    assert deliver.entry_marker(call) != deliver.notes_marker(call)
-    assert not deliver.entry_marker(call).endswith(deliver.notes_marker(call))
-    assert not deliver.entry_marker(call).endswith(deliver.notes_marker(call, old=True))
+    assert _rolled(notes, rollup.person_marker("noa@example.com")) == []
+    assert len(_rolled(notes, rollup.ACTIONS_MARK)) == 1
+    assert rollup.entry_marker(call) != deliver.notes_marker(call)
+    assert not rollup.entry_marker(call).endswith(deliver.notes_marker(call))
+    assert not rollup.entry_marker(call).endswith(deliver.notes_marker(call, old=True))
 
 
 def test_rolling_notes_failure_is_retried(tmp_path, call, write_config, notes, monkeypatch):
@@ -1376,7 +1389,7 @@ def test_rolling_notes_failure_is_retried(tmp_path, call, write_config, notes, m
     assert "Notes" in json.load(open(os.path.join(call, ".delivered.json")))["n"]["error"]
     monkeypatch.setattr(deliver.subprocess, "run", notes)
     assert deliver.deliver(c, call)
-    assert len(_rolled(notes, deliver.person_marker("dana@example.com"))) == 1
+    assert len(_rolled(notes, rollup.person_marker("dana@example.com"))) == 1
     assert len(notes.notes) == 3   # the call's own note was rewritten, not made twice
 
 
@@ -1401,7 +1414,7 @@ def test_rolling_notes_get_more_time_for_more_notes_and_a_timeout_is_retried(tmp
     assert deliver.NOTES_TIMEOUT < seen[0] <= deliver.ROLL_TIMEOUT
     monkeypatch.setattr(deliver.subprocess, "run", notes)
     assert deliver.deliver(c, call)
-    assert all(f"Item {i}" in n["body"] for i in range(20) for n in _rolled(notes, deliver.person_marker(f"p{i}@example.com")))
+    assert all(f"Item {i}" in n["body"] for i in range(20) for n in _rolled(notes, rollup.person_marker(f"p{i}@example.com")))
 
 
 def test_rolling_values_are_arguments_never_script(tmp_path, call, write_config, notes):
@@ -1477,7 +1490,7 @@ def test_a_new_note_not_found_at_once_is_looked_for_again(call, notes, ticks):
     import deliver
     notes.blind = 2
     assert deliver.deliver(ticks, call)
-    assert len(notes.shortcuts) == 3 and "Send the plan" in _rolled(notes, deliver.ACTIONS_MARK)[0]["body"]
+    assert len(notes.shortcuts) == 3 and "Send the plan" in _rolled(notes, rollup.ACTIONS_MARK)[0]["body"]
 
 
 def test_a_note_never_found_fails_and_is_tried_again(call, notes, ticks):
@@ -1531,17 +1544,220 @@ def test_notes_that_cannot_take_markdown_are_told_apart(tmp_path):
 
 def test_a_person_without_a_name_is_called_by_their_address(tmp_path, call, write_config, notes):
     """An invite with no name, or the address as the name: not the note's title, and "Dana" is them."""
-    import deliver
     c = _roll_conf(tmp_path, write_config)
     for name in ("", "dana.cohen@example.com"):
         _set(call, "meta.json", {"invitees": [{"name": name, "email": "dana.cohen@example.com"}]})
-        people = deliver.call_people(c, call)
-        assert people == [("dana.cohen@example.com", "Dana Cohen")] and deliver.whose("Dana", "Alex", people) == "dana.cohen@example.com"
+        people = rollup.call_people(c, call)
+        assert people == [("dana.cohen@example.com", "Dana Cohen")] and rollup.whose("Dana", "Alex", people) == "dana.cohen@example.com"
 
 
 def test_every_rolling_notes_line_has_a_word_no_other_note_has():
     """Shortcuts' search goes by words anywhere in a note: with only "action items" in the line it also
     found every call's own note, and refused (seen on a real Mac)."""
-    import deliver
-    for mark in (deliver.ACTIONS_MARK, deliver.person_marker("dana@example.com")):
+    for mark in (rollup.ACTIONS_MARK, rollup.person_marker("dana@example.com")):
         assert re.search(r" [0-9a-f]{16}\]$", mark)
+
+
+# ---------------------------------------------------------------- rolling notes: any destination, options, styles
+
+def _vault(tmp_path, write_config, **dest):
+    return write_config(conf(tmp_path, destinations={"vault": {"type": "folder", "path": str(tmp_path / "Vault" / "Calls"),
+                                                               "actionItemsNote": "Action items", "peopleNotes": True, **dest}}))
+
+
+def _later(call, name="2026-01-09_1030-meet", **result):
+    import shutil
+    nxt = os.path.join(os.path.dirname(call), name)
+    shutil.copytree(call, nxt, ignore=shutil.ignore_patterns(".delivered.json"))
+    if result:
+        _set(nxt, "result.json", result)
+    return nxt
+
+
+def test_rolling_settings_check(tmp_path):
+    import cfg
+    base = {"type": "folder", "path": str(tmp_path / "Vault" / "Calls")}
+
+    def bad(**kw):
+        return cfg.check(conf(tmp_path, destinations={"vault": {**base, **kw}}))
+    assert not bad(actionItemsNote="Todo", actionItems="all", peopleNotes="everyone", groupItems="all",
+                   peopleNoteTitle="{name} (1:1s)", newest="top", blockHeading="{weekday} {day} {month} — {title} ({type})",
+                   blockParts=["actions", "summary"], labels={"actionItems": "Aufgaben", "noOwner": "", "due": "bis"})
+    for kw in ({"actionItems": "some"}, {"peopleNotes": "yes"}, {"groupItems": "mine"}, {"peopleNoteTitle": "Dana"},
+               {"peopleNoteTitle": "{name} {name}"}, {"peopleNoteTitle": "{name} {x}"}, {"newest": "middle"},
+               {"blockHeading": "{when}"}, {"blockHeading": "a {"}, {"blockParts": []}, {"blockParts": ["summary", "summary"]},
+               {"blockParts": ["transcript"]}, {"labels": {"other": "x"}}, {"labels": {"due": "a\nb"}}):
+        assert bad(**kw), kw
+    assert cfg.check(conf(tmp_path, destinations={"n": {"type": "apple-notes", "newest": "top"}},
+                          sharing={"internal": "n"}))
+    assert cfg.check(conf(tmp_path, destinations={"w": {"type": "webhook", "url": "https://example.com/x",
+                                                        "peopleNotes": True}}, sharing={"internal": "w"}))
+
+
+def test_folder_keeps_an_action_items_note_and_a_note_per_person(tmp_path, call, write_config):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    _set(call, "notes.json", {"actions": [{"text": "Send the plan", "owner": "Alex", "due": "Friday"},
+                                          {"text": "Share the numbers", "owner": "Dana"}],
+                              "subjects": [{"title": "Rollout", "detail": "March"}]})
+    c = _vault(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    root = tmp_path / "Vault" / "Calls"
+    person = (root / "People" / "1-1 · Dana Cohen.md").read_text()
+    assert person.startswith("# 1:1 · Dana Cohen\n<!-- " + rollup.person_marker("dana@example.com") + " -->\n")
+    assert "## 2026-01-02 10:30 · Dana Cohen (Acme) — rollout plan" in person
+    assert "- [ ] Send the plan (due Friday) — Alex" in person and "- [ ] Share the numbers — Dana Cohen" in person
+    assert "- Rollout: March" in person and "dana@example.com" not in person
+    actions = (root / "Action items.md").read_text()
+    assert "- [ ] Send the plan (due Friday)" in actions and "Share the numbers" not in actions
+    # A tick the owner made stays; a re-run adds nothing; the next call goes at the bottom.
+    (root / "People" / "1-1 · Dana Cohen.md").write_text(person.replace("- [ ] Send", "- [x] Send"))
+    st = json.load(open(os.path.join(call, ".delivered.json")))
+    st["vault"]["ok"] = False
+    json.dump(st, open(os.path.join(call, ".delivered.json"), "w"))
+    assert deliver.deliver(c, call)
+    nxt = _later(call, title="Second call")
+    assert deliver.deliver(c, nxt)
+    person = (root / "People" / "1-1 · Dana Cohen.md").read_text()
+    assert person.count("## ") == 2 and person.index("rollout plan") < person.index("Second call")
+    assert "- [x] Send the plan" in person
+    assert len(list((root / "People").iterdir())) == 1
+
+
+def test_folder_rolling_text_cannot_fake_a_marker_or_load_anything(tmp_path, call, write_config):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana <!-- x --> Cohen", "email": "dana@example.com"}]})
+    mark = "<!-- " + rollup.entry_marker(call) + " -->"
+    _set(call, "notes.json", {"actions": [{"text": f"x {mark} ![a](https://evil.example/p.png) <img src=y>", "owner": "Alex"},
+                                          {"text": "# Heading\n- [ ] item", "owner": "Alex"}]})
+    c = _vault(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    text = (tmp_path / "Vault" / "Calls" / "Action items.md").read_text()
+    assert text.count("<!--") == 3   # the note's own line, the block's start and end
+    assert "![" not in text and "<img" not in text
+    assert "- [ ] \\# Heading - [ ] item" in text   # one line: no heading or item of its own
+
+
+def test_newest_on_top_in_a_folder(tmp_path, call, write_config):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _vault(tmp_path, write_config, newest="top")
+    assert deliver.deliver(c, call)
+    assert deliver.deliver(c, _later(call, title="Second call"))
+    person = (tmp_path / "Vault" / "Calls" / "People" / "1-1 · Dana Cohen.md").read_text()
+    assert person.index("Second call") < person.index("rollout plan")
+
+
+
+def test_all_action_items_and_all_group_items(tmp_path, call, write_config):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"},
+                                          {"name": "Noa Levi", "email": "noa@example.com"}]})
+    _set(call, "notes.json", {"actions": GROUP_ACTIONS})
+    root = tmp_path / "Vault" / "Calls"
+    (root / "People").mkdir(parents=True)
+    (root / "People" / "Dana.md").write_text(f"# Dana\n<!-- {rollup.person_marker('dana@example.com')} -->\n")
+    c = _vault(tmp_path, write_config, actionItems="all", groupItems="all")
+    assert deliver.deliver(c, call)
+    actions = (root / "Action items.md").read_text()
+    assert "Call the bank — Someone Else" in actions and "Share the numbers — Dana Cohen" in actions
+    assert "Book the room (no owner)" in actions
+    dana = (root / "People" / "Dana.md").read_text()
+    assert "*From a group call*" in dana and "Review the draft — Noa Levi" in dana
+    assert not (root / "People" / "1-1 · Noa Levi.md").exists()   # a group call starts no 1:1 note
+
+
+def test_everyone_starts_a_note_for_each_person_on_small_calls_only(tmp_path, call, write_config):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"},
+                                          {"name": "Noa Levi", "email": "noa@example.com"}]})
+    c = _vault(tmp_path, write_config, peopleNotes="everyone")
+    assert deliver.deliver(c, call)
+    people = tmp_path / "Vault" / "Calls" / "People"
+    assert sorted(x.name for x in people.iterdir()) == ["Dana Cohen.md", "Noa Levi.md"]
+    assert "Acme wants the rollout in March." in (people / "Noa Levi.md").read_text()
+    big = _later(call)
+    _set(big, "meta.json", {"invitees": [{"name": f"P {i}", "email": f"p{i}@example.com"}
+                                         for i in range(rollup.EVERYONE_MAX + 1)]})
+    assert deliver.deliver(c, big)
+    assert len(list(people.iterdir())) == 2
+
+
+def test_block_style_heading_parts_labels_and_title(tmp_path, call, write_config):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    _set(call, "notes.json", {"actions": [{"text": "Send the plan", "owner": "Alex", "due": "Friday"},
+                                          {"text": "Book the room", "owner": "nobody"}],
+                              "subjects": [{"title": "Rollout"}]})
+    c = _vault(tmp_path, write_config, peopleNoteTitle="{name}", blockHeading="{weekday} {day} {month} {year}, {type}: {guest}",
+               blockParts=["actions", "summary"],
+               labels={"actionItems": "Aufgaben", "noOwner": "offen", "due": "bis"})
+    assert deliver.deliver(c, call)
+    person = (tmp_path / "Vault" / "Calls" / "People" / "Dana Cohen.md").read_text()
+    assert "## Fri 2 Jan 2026, internal: Dana Cohen, Acme" in person
+    assert "**Aufgaben**" in person and "Send the plan (bis Friday)" in person and "Book the room (offen)" in person
+    assert "Rollout" not in person   # no subjects in this style
+    assert person.index("Aufgaben") < person.index("Acme wants")
+    assert rollup.heading({"started_at": "", "title": "T"}, rollup.options({"blockHeading": "{date} · {title}"})) == "T"
+
+
+def test_retype_takes_the_calls_blocks_out_of_the_rolling_notes(tmp_path, call, write_config, notes):
+    import deliver
+    import refile
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _vault(tmp_path, write_config)
+    first = _later(call, "2026-01-01_0900-meet", title="Earlier call")
+    assert deliver.deliver(c, first) and deliver.deliver(c, call)
+    person = tmp_path / "Vault" / "Calls" / "People" / "1-1 · Dana Cohen.md"
+    person.write_text(person.read_text() + "my own line\n")
+    refile.tidy_destinations(c, call, [])
+    text = person.read_text()
+    assert "Earlier call" in text and "rollout plan" not in text and rollup.entry_marker(call) not in text
+    assert "my own line" in text
+    # Notes: the same, through the note's body.
+    n = _roll_conf(tmp_path, write_config)
+    assert deliver.deliver(n, first) and deliver.deliver(n, call)
+    (note,) = _rolled(notes, rollup.person_marker("dana@example.com"))
+    note["body"] += "<div>my own line</div>\n"
+    refile.tidy_destinations(n, call, [])
+    (note,) = _rolled(notes, rollup.person_marker("dana@example.com"))
+    assert "Earlier call" in note["body"] and "rollout plan" not in note["body"]
+    assert rollup.entry_marker(call) not in note["body"] and "my own line" in note["body"]
+    assert _rolled(notes, rollup.entry_marker(call)) == []
+
+
+def test_refiled_call_gets_its_block_written_again(tmp_path, call, write_config):
+    import deliver
+    import refile
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _vault(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    _set(call, "result.json", {"one_line": "Rollout moved to April."})
+    refile.tidy_destinations(c, call, ["vault"])
+    assert deliver.deliver(c, call)
+    person = (tmp_path / "Vault" / "Calls" / "People" / "1-1 · Dana Cohen.md").read_text()
+    assert "April" in person and "rollout in March" not in person and person.count(rollup.entry_marker(call)) == 2
+
+
+def test_cut_block_leaves_everything_else():
+    import deliver
+    body = ("<div><h1>Dana</h1></div>\n<div>M</div>\n<div><br></div>\n<div><h2>A</h2></div>\n<div>a</div>\n<div>E1</div>\n"
+            "<div>mine</div>\n<div><br></div>\n<div><h2>B</h2></div>\n<div>b</div>\n<div>E2</div>\n")
+    assert deliver.cut_block(body, "E2", "B") == body[:body.index("<div><br></div>\n<div><h2>B")]
+    assert deliver.cut_block(body, "E9", "B") is None
+
+
+def test_with_the_shortcut_notes_are_only_added_to_never_rewritten(tmp_path, call, write_config, notes, monkeypatch):
+    """Checklists off, the shortcut on this Mac: the osascript run only finds or makes the notes, and
+    each block goes in through Append to Note, as ☐ bullets."""
+    import deliver
+    import notes_shortcut
+    monkeypatch.setattr(notes_shortcut, "supported", lambda path=None: True)
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _roll_conf(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    roll = [a for a in notes.runs if rollup.person_marker("dana@example.com") in a][0]
+    assert roll[roll.index(rollup.person_marker("dana@example.com")) + 3] == ""   # no block for AppleScript to add
+    assert len(notes.shortcuts) == 2 and all("- \u2610 " in q["text"] and "- [ ]" not in q["text"] for q in notes.shortcuts)
+    (n,) = _rolled(notes, rollup.person_marker("dana@example.com"))
+    assert "Send the plan" in n["body"]

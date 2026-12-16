@@ -29,10 +29,12 @@ Destination types:
            Notes' default account). A re-run rewrites the same note. macOS asks once to let Call Recorder
            control Notes. The note is plain formatted text: no links or anything that loads; the key
            screenshots, if any, are inside the note itself (data: pictures, never an address).
-           "actionItemsNote": "Action items" also adds the owner's action items (and those nobody
-           owns) from every call to one note of that title; "peopleNotes": true keeps one note per
-           person the owner has 1:1s with (see "Apple Notes: action items and people" below).
-           "checklists": true makes the action items in those two real checklists (notes_shortcut.py).
+           "checklists": true makes the action items in the rolling notes below real checklists
+           (notes_shortcut.py).
+
+A folder or apple-notes destination can also keep rolling notes (rollup.py): one note collecting
+action items ("actionItemsNote") and one per person ("peopleNotes"), each call adding a block. In a
+folder they are "<title>.md" and "People/<title>.md"; in Notes, notes in the same Notes folder.
 
 include: what goes besides the participants, subjects, action items and follow-ups: "summary"
 (summary.md), "feedback" (feedback.md and moments.json, where the call got coaching), "transcript"
@@ -66,6 +68,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import util  # noqa: E402
+import rollup  # noqa: E402
 
 TYPES = ("folder", "webhook", "apple-notes")
 INCLUDE = ("summary", "feedback", "transcript", "screens")
@@ -120,13 +123,15 @@ def problem(name, v):
             return f"destinations.{name}.folder must be a Notes folder's name (like \"Calls\", or \"Work/Calls\" for one inside another)"
         if a is not None and not (isinstance(a, str) and a.strip() and len(a) <= 100 and not CONTROL.search(a)):
             return f"destinations.{name}.account must be the name of an account in Notes (like \"iCloud\"), or left out for the default"
-        t = v.get("actionItemsNote")
-        if t is not None and not (isinstance(t, str) and t.strip() and len(t) <= 100 and not CONTROL.search(t)):
-            return f"destinations.{name}.actionItemsNote must be the title of the note that collects your action items (like \"Action items\"), or left out"
-        if v.get("peopleNotes") is not None and not isinstance(v.get("peopleNotes"), bool):
-            return f"destinations.{name}.peopleNotes must be true or false"
         if v.get("checklists") is not None and not isinstance(v.get("checklists"), bool):
             return f"destinations.{name}.checklists must be true or false"
+        if v.get("newest") == "top":
+            # Notes only adds at the end of a note (Append to Note); anything else rewrites it whole.
+            return f"destinations.{name}: in Notes each call's block can only go at the bottom (leave out \"newest\")"
+    if t in ("folder", "apple-notes"):
+        return rollup.problem(name, v)
+    if any(k in v for k in rollup.KEYS):
+        return f"destinations.{name}: action-items and people notes are for a folder or Apple Notes, not a {t}"
     return None
 
 
@@ -767,6 +772,9 @@ def to_folder(c, d, name, v, before):
         shots = ""
     data = note(p, shots).encode("utf-8", "replace")   # half a surrogate pair (from a JSON "\ud800") as "?"
     util.atomic_write_bytes(path, data)   # private, like everything else the recorder keeps (0600)
+    # After the call's own note: a failure here is tried again with it (a block a note already holds
+    # is not added twice).
+    roll_folder(c, d, v, p, root)
     return {"where": path, "link": obsidian_link(root, path)}
 
 
@@ -1175,108 +1183,17 @@ def remove_apple_note(v, dest=None):
     return r.returncode == 0
 
 
-# ---------------------------------------------------------------- Apple Notes: action items and people
+# ---------------------------------------------------------------- rolling notes (rollup.py): Notes and folders
 
-# Two long notes that every call adds to, in the destination's folder, beside the calls' own notes:
-#   actionItemsNote: "<title>"   the owner's action items (theirs, and those nobody owns) from every call
-#   peopleNotes: true            one note per person the owner has 1:1s with: each 1:1's summary and
-#                                action items, and from a group call with them, its one line and their items
-# Each call's block goes at the bottom, once: it ends with entry_marker(d), and a note that already holds
-# it gets nothing (a re-run, another try). The owner's own edits to these notes stay.
-#
-# Who a call was with is the recorder's own word (meta.json's invitees and Contacts card, people.py),
-# never notes.json's participants: the model read the call, and a guest steers what is said. So no
-# call starts a note for, or adds to the note of, someone who wasn't invited. Who owns an item is the
-# model's word (notes.json "owner"), matched only against those invited people and the owner's name.
-# A group call adds only to a note that already exists (the owner had a 1:1 with that person).
-#
-# A note is found by its marker line (ACTIONS_MARK, person_marker), as a whole line: the model's text
-# never holds one, since "Call Recorder:" in it is broken (MARKER_WORDS), as in the calls' own notes.
-# The code in it is for the checklists' shortcut: Shortcuts' search goes by words, anywhere in a note, and
-# every call's own note has the words "Action items" and "Call Recorder" (seen on a real Mac: it found them all).
-ACTIONS_MARK = "Call Recorder: [action items f03a8741d620c815]"
-PEOPLE_MAX = 20     # people on one call looked at (the app keeps at most 20 invitees)
+# What a call adds to the rolling notes (an action-items note, a note per person) is decided in
+# rollup.py, the same for every destination; here it is written in each one's form. A note is found by
+# its marker line (rollup.ACTIONS_MARK, rollup.person_marker), as a whole line: the model's text never
+# holds one, since "Call Recorder:" in it is broken (MARKER_WORDS), as in the calls' own notes. Each
+# block ends with rollup.entry_marker, so a re-run adds nothing twice and unroll() can take it out.
 SHORTCUT_WAITS = (1, 3, 6)   # s: between looks for a note the shortcut didn't find
 ROLL_TIMEOUT = 300  # s: the one osascript run for all of a call's rolling notes, at most
-NOT_OWNED = re.compile(r"^\s*(unassigned|not assigned|no one|nobody|not known|unknown|n/?a|none|tbd|-+|—|\?+)\s*\.?\s*$", re.I)
-
-
-def person_marker(key):
-    """The line under a person's note's title that tells it apart: a hash of their address (or
-    "tel:<digits>"), so the note never shows the address and the same person finds the same note."""
-    return "Call Recorder: [person " + hashlib.sha256(key.strip().lower().encode()).hexdigest()[:16] + "]"
-
-
-def entry_marker(d):
-    """The line that ends one call's block in a rolling note. Never a call note's marker: that ends
-    with "[<folder>]", this with "[entry <folder>]"."""
-    return "Call Recorder: [entry " + re.sub(r"[^\w.-]", "_", os.path.basename(d))[:120] + "]"
-
-
-def _plain(v, n=100):
-    """A name as one plain line."""
-    return re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f]", " ", v)).strip()[:n] if isinstance(v, str) else ""
-
-
-def _person(name, address):
-    """What to call someone on the invite: their name, or one made from their address when the invite
-    has none or only repeats an address ("dana.cohen@example.com" → "Dana Cohen")."""
-    name = _plain(name)
-    if name and "@" not in name:
-        return name
-    words = re.sub(r"[._+\d-]+", " ", address.split("@")[0]).split()
-    return " ".join(w.capitalize() for w in words) or address.split("@")[0]
-
-
-def call_people(c, d):
-    """The people on the call besides the owner, as the recorder knows them: [(key, name)], one per
-    invited address and one for the Contacts card (key: its first address, else "tel:<digits>").
-    The owner's own address (followUpAccount) is never one. Nothing a session wrote counts."""
-    import people as who
-    m = who.meta(d)
-    own = who.email(c.get("followUpAccount") if isinstance(c.get("followUpAccount"), str) else "").lower()
-    card = who.card(m)
-    cmails = sorted({e.lower() for e in (who.email(x) for x in who.rows_of(card.get("emails"))) if e} - {own})
-    phones = []
-    for p in who.rows_of(card.get("phones")):
-        digits = re.sub(r"\D", "", p)
-        if 7 <= len(digits) <= 15 and digits not in phones:
-            phones.append(digits)
-    out, seen, card_name = [], set(), _plain(card.get("name"))
-    card_name = "" if "@" in card_name else card_name
-    for a in who.invitees(d, m, older=False):
-        e = who.email(a.get("email")).lower()
-        if not e or e == own or e in seen:
-            continue
-        seen.add(e)
-        if e in cmails:
-            card_name = card_name or _person(a.get("name"), e)
-            continue
-        out.append((e, _person(a.get("name"), e)))
-    keys = cmails + ["tel:" + p for p in phones]
-    if keys and not cmails and card_name and any(_name_key(n) == _name_key(card_name) for _, n in out):
-        keys = []   # a phone-only card of someone on the invite (by the same name): the same person
-    if keys:
-        out.append((keys[0], card_name or (_person("", cmails[0]) if cmails else "+" + phones[0])))
-    return out[:PEOPLE_MAX]
-
-
-def whose(owner, me, people):
-    """Whose an action item is, from its "owner" text: "me" (the recorder's owner), "none" (nobody's),
-    one of `people`'s keys, or None (someone else, or a first name more than one person has)."""
-    o = _name_key(owner) if isinstance(owner, str) else ""
-    if not o or NOT_OWNED.match(o) or UNKNOWN.match(o):
-        return "none"
-    named = [("me", _name_key(me))] + [(k, _name_key(n)) for k, n in people]
-    named = [(k, n) for k, n in named if n]
-    full = [k for k, n in named if n == o]
-    if full:
-        return full[0] if len(set(full)) == 1 else None
-    if " " not in o:
-        first = {k for k, n in named if n.split()[0] == o}
-        if len(first) == 1:
-            return first.pop()
-    return None
+PEOPLE_DIR = "People"   # a folder destination's people notes, inside its folder
+ROLL_FIND_MAX = 2000    # files looked at, at most, for a rolling note in a folder
 
 
 def _esc(s):
@@ -1284,28 +1201,15 @@ def _esc(s):
     return html.escape(s, quote=True)
 
 
-# A block is made of rows, (kind, text, words after it), written as HTML for AppleScript or as Markdown
-# for the checklists' shortcut. kind: "text", "small", "bold", "bullet" or "todo" (an action item).
-
-def _item(x, tail=""):
-    due = _s(x.get("due"), 100)
-    return ("todo", _s(x.get("text"), 1000), (f" (due {due})" if due else "") + tail)
-
-
 def _broken(s):
     """The model's "Call Recorder:" broken, as in notes_html: no text can pass for a marker."""
     return MARKER_WORDS.sub(lambda m: m.group(1) + ZWSP + ":", s)
 
 
-def _head(p):
-    when = p["started_at"][:16].replace("T", " ") if p["started_at"] else ""
-    return " · ".join(x for x in (when, _plain(p["title"], 300)) if x)
-
-
-def _entry(d, p, rows):
+def _entry(d, head, rows):
     """One call's block for a rolling note, as HTML: a heading with when and what the call was, the
     rows, and the block's marker."""
-    out, in_list = [f"<div><h2>{_esc(_head(p))}</h2></div>"], False
+    out, in_list = [f"<div><h2>{_esc(head)}</h2></div>"], False
     for kind, text, tail in rows:
         if (kind in ("bullet", "todo")) != in_list:
             in_list = not in_list
@@ -1315,7 +1219,7 @@ def _entry(d, p, rows):
                     "bullet": f"<li>{words}</li>", "todo": f"<li>☐ {words}</li>"}[kind])
     if in_list:
         out.append("</ul>")
-    return "<div><br></div>\n" + _broken("\n".join(out)) + f"\n<div>{entry_marker(d)}</div>\n"
+    return "<div><br></div>\n" + _broken("\n".join(out)) + f"\n<div>{rollup.entry_marker(d)}</div>\n"
 
 
 MD_SPECIAL = re.compile(r"([!-/:-@\[-`{-~])")   # every ASCII punctuation mark: Markdown takes \ before any of them
@@ -1327,16 +1231,20 @@ def _md(s):
     return MD_SPECIAL.sub(r"\\\1", " ".join(_broken(s).split()))
 
 
-def _entry_md(d, p, rows):
-    """The same block as Markdown: an action item is "- [ ]", which Notes makes a checklist item."""
-    form = {"text": "{}", "small": "*{}*", "bold": "**{}**", "bullet": "- {}", "todo": "- [ ] {}"}
-    out, last = ["", "## " + _md(_head(p))], ""
+MD_FORM = {"text": "{}", "small": "*{}*", "bold": "**{}**", "bullet": "- {}", "todo": "- [ ] {}"}
+
+
+def _entry_md(d, head, rows, ticks=True):
+    """The same block as Markdown for Notes' shortcut: an action item is "- [ ]", which Notes makes a
+    checklist item (with `ticks`), else a "☐" bullet as in the HTML block."""
+    form = MD_FORM if ticks else {**MD_FORM, "todo": "- ☐ {}"}
+    out, last = ["", "## " + _md(head)], ""
     for kind, text, tail in rows:
         if not (kind == last and kind in ("bullet", "todo")):
             out.append("")
         out.append(form[kind].format(_md(MD_LINK.sub(_link_words, text).replace("**", "") + tail)))
         last = kind
-    return "\n".join(out + ["", _md_marker(entry_marker(d)), ""])
+    return "\n".join(out + ["", _md_marker(rollup.entry_marker(d)), ""])
 
 
 def _md_marker(mark):
@@ -1352,38 +1260,15 @@ def _new_note(title, mark):
     return f"<div><h1>{_broken(_esc(title))}</h1></div>\n<div>{mark}</div>\n"
 
 
-def roll_targets(c, d, v, p):
-    """What this call adds to the rolling notes: [(marker, make it when missing, new note's body, block)]."""
-    entry = _entry_md if v.get("checklists") is True else _entry
-    actions = [x for x in p["actions"] if _s(x.get("text"))]
-    people = call_people(c, d) if v.get("peopleNotes") is True else []
-    me = p["owner"] or _plain(c.get("ownerName"))   # meta.json's, else the settings'
-    owned = [(x, whose(x.get("owner"), me, people)) for x in actions]
-    out = []
-    title = v.get("actionItemsNote")
-    if isinstance(title, str) and title.strip():
-        mine = [_item(x, "" if k == "me" else " (no owner)") for x, k in owned if k in ("me", "none")]
-        if mine:
-            out.append((ACTIONS_MARK, True, _new_note(title.strip(), ACTIONS_MARK),
-                        entry(d, p, mine)))
-    if v.get("peopleNotes") is not True:
-        return out
-    one_line = [("text", _s(p["one_line"], 1000), "")] if _s(p["one_line"]) else []
-    if len(people) == 1:
-        key, name = people[0]
-        names = dict(people)
-        subjects = [("bullet", _s(x.get("title"), 300), ": " + _s(x.get("detail"), 500) if _s(x.get("detail")) else "")
-                    for x in p["subjects"] if _s(x.get("title"))]
-        items = [_item(x, " — " + ((me or "you") if k == "me" else names.get(k) or _plain(x.get("owner")) or "no owner")
-                       if k != "none" else " (no owner)") for x, k in owned]
-        rows = one_line + subjects + ([("bold", "Action items", "")] + items if items else [])
-        out.append((person_marker(key), True, _new_note(f"1:1 · {name}", person_marker(key)), entry(d, p, rows)))
-    elif len(people) > 1:
-        for key, _ in people:
-            theirs = [_item(x) for x, k in owned if k == key]
-            if theirs:
-                out.append((person_marker(key), False, "", entry(d, p, [("small", "From a group call", "")] + one_line + theirs)))
-    return out
+def roll_targets(c, d, v, p, shortcut=False):
+    """What this call adds to a Notes destination's rolling notes: [(marker, make it when missing,
+    new note's body, block)]. The block is Markdown for the shortcut (`shortcut`), else HTML."""
+    ticks = v.get("checklists") is True
+
+    def entry(head, rows):
+        return _entry_md(d, head, rows, ticks) if shortcut else _entry(d, head, rows)
+    return [(t["mark"], t["make"], _new_note(t["title"], t["mark"]) if t["make"] else "", entry(t["head"], t["rows"]))
+            for t in rollup.targets(c, d, v, p)]
 
 
 # Run by /usr/bin/osascript with every value as an argument (never pasted into the script): the account,
@@ -1391,6 +1276,8 @@ def roll_targets(c, d, v, p):
 # missing, the file with a new note's body, the file with this call's block, the block's marker. A note
 # is the one in that folder with the marker as a whole line. Prints one answer per note: added, had, none;
 # with no block's file ("": the shortcut will add it), "ready " and the note's title instead of adding.
+# Adding here sets the note's whole body (AppleScript has no way to add to one): only when the shortcut
+# isn't on this Mac.
 ROLL_SCRIPT = r"""
 -- callrec-roll
 on run argv
@@ -1467,20 +1354,25 @@ end run
 
 
 def roll(c, d, v, p, account, folder):
-    """Adds this call's blocks to the rolling notes (one osascript run for all). Raises when Notes
-    didn't take them; a later try adds only what is still missing."""
+    """Adds this call's blocks to a Notes destination's rolling notes: one osascript run finds (or
+    makes) every note, then the shortcut appends each block with Notes' own Append to Note, so a note
+    is never rewritten. Without the shortcut, and only with checklists off, the osascript run adds the
+    blocks itself (which sets each note's whole body). Raises when Notes didn't take them; a later try
+    adds only what is still missing."""
     import shutil
     import tempfile
-    todo = roll_targets(c, d, v, p)
-    if not todo:
+    import notes_shortcut
+    if not rollup.targets(c, d, v, p):
         return 0
-    ticks = v.get("checklists") is True
-    if ticks:
+    wrong = notes_shortcut.problem()
+    if wrong and v.get("checklists") is True:
         # Never the AppleScript way instead: it would turn the note's checklists into plain bullets.
-        import notes_shortcut
-        wrong = notes_shortcut.problem()
-        if wrong:
-            raise RuntimeError(wrong)
+        raise RuntimeError(wrong)
+    ticks = not wrong   # the shortcut adds the blocks
+    if wrong:
+        print(f"rolling notes rewritten whole through AppleScript; add the shortcut to only add to them ({wrong})",
+              file=sys.stderr)
+    todo = roll_targets(c, d, v, p, shortcut=ticks)
     tmp = tempfile.mkdtemp(prefix="callrec-roll-")
     try:
         args = []
@@ -1491,7 +1383,7 @@ def roll(c, d, v, p, account, folder):
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(text)
                 paths.append(path)
-            args += [mark, "1" if make else "0", paths[0], "" if ticks else paths[1], entry_marker(d)]
+            args += [mark, "1" if make else "0", paths[0], "" if ticks else paths[1], rollup.entry_marker(d)]
         try:
             # Each note is a search of the folder: more time for more of them, within one run's limit.
             r = subprocess.run(["/usr/bin/osascript", "-e", ROLL_SCRIPT, account, str(len(folder)), *folder, *args],
@@ -1519,6 +1411,287 @@ def roll(c, d, v, p, account, folder):
                                    "(a copy, or one in another folder?)")
             time.sleep(wait)
     return len(ready)
+
+
+# Taking a call's blocks out of a Notes destination's rolling notes (its type changed, so it no longer
+# goes there, or its block is to be written again): "find" prints the ids of the notes in the folder
+# that hold the block's marker as a whole line; "get" prints one note's body; "set" replaces it.
+UNROLL_SCRIPT = r"""
+-- callrec-unroll
+on run argv
+	set mode to item 1 of argv
+	set wasRunning to application "Notes" is running
+	set answer to ""
+	try
+		tell application "Notes"
+			if mode is "find" then
+				set accountName to item 2 of argv
+				set entryMarker to item 3 of argv
+				set folderPath to items 4 thru -1 of argv
+				if accountName is "" then
+					set f to default account
+				else
+					set f to account accountName
+				end if
+				repeat with seg in folderPath
+					set f to folder (seg as text) of f
+				end repeat
+				set found to {}
+				repeat with n in (notes of f whose body contains entryMarker)
+					set t to plaintext of n
+					if paragraphs of t contains {entryMarker} then set end of found to id of n
+				end repeat
+				set AppleScript's text item delimiters to linefeed
+				set answer to found as text
+			else if mode is "get" then
+				set answer to body of note id (item 2 of argv)
+			else if mode is "set" then
+				set body of note id (item 2 of argv) to (read (POSIX file (item 3 of argv)) as «class utf8»)
+			end if
+		end tell
+	on error msg number num
+		if not wasRunning then tell application "Notes" to quit
+		error msg number num
+	end try
+	if not wasRunning then
+		try
+			tell application "Notes" to quit
+		end try
+	end if
+	return answer
+end run
+"""
+
+
+def cut_block(body, mark, head=""):
+    """`body` (a rolling note's HTML) without the block that ends with `mark`: from its heading (`head`,
+    the block's "<when> · <title>", escaped) or else from just after the line before it that is
+    Call Recorder's (the note's own line or the block before), to the end of the marker's line. None
+    when the block isn't there as expected (nothing is cut then)."""
+    i = body.find(mark)
+    if i < 0:
+        return None
+    end = body.find("</div>", i)
+    end = end + len("</div>") if end >= 0 else i + len(mark)
+    if body[end:end + 1] == "\n":
+        end += 1
+    start = body.rfind(_esc(head), 0, i) if head else -1
+    if start >= 0:
+        start = max(body.rfind("<div", 0, start), 0)
+        spacer = body.rfind("<div><br></div>", 0, start)
+        if spacer >= 0 and not body[spacer + len("<div><br></div>"):start].strip():
+            start = spacer
+    else:
+        prev = body.rfind("Call Recorder: [", 0, i)
+        if prev < 0:
+            return None
+        start = body.find("</div>", prev)
+        if start < 0 or start > i:
+            return None
+        start += len("</div>")
+        if body[start:start + 1] == "\n":
+            start += 1
+    return body[:start] + body[end:]
+
+
+def unroll_notes(v, d, p=None):
+    """Takes this call's blocks out of the rolling notes in a Notes destination's folder (settings `v`).
+    True when none is left there. With checklists on, the notes it changes lose their ticks."""
+    import tempfile
+    folder = notes_folder_of(v)
+    account = v["account"].strip() if isinstance(v.get("account"), str) else ""
+    mark = rollup.entry_marker(d)
+    head = rollup.heading(p, rollup.options(v)) if p else ""
+
+    def run(*args):
+        return subprocess.run(["/usr/bin/osascript", "-e", UNROLL_SCRIPT, *args], capture_output=True, text=True,
+                              timeout=NOTES_TIMEOUT)
+    try:
+        r = run("find", account, mark, *folder)
+        if r.returncode != 0:
+            return False
+        ok = True
+        for nid in [x.strip() for x in r.stdout.split("\n") if x.strip()]:
+            if not NOTE_ID.match(nid):
+                ok = False
+                continue
+            g = run("get", nid)
+            new = cut_block(g.stdout, mark, head) if g.returncode == 0 else None
+            if new is None:
+                ok = False
+                continue
+            fd, path = tempfile.mkstemp(prefix="callrec-unroll-", suffix=".html")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(new)
+                ok = run("set", nid, path).returncode == 0 and ok
+            finally:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        return ok
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+# A folder destination: the action-items note is "<title>.md" in its folder, each person's note
+# "People/<title>.md" in it. Markers are HTML comments (hidden when the note is shown); a block starts
+# with "<!-- <entry marker> -->" and ends with "<!-- end <entry marker> -->". The model's text can't
+# hold a comment: safe_markdown shows every "<" before a tag or "!" as text.
+
+def _comment(mark):
+    return f"<!-- {mark} -->"
+
+
+def _md_line(text):
+    """One row's words as one line of Markdown in a folder note: nothing that loads or runs
+    (safe_markdown), no marker, and no heading, list or quote of its own."""
+    s = " ".join(safe_markdown(_broken(text)).split())
+    return re.sub(r"^([#>+*-]|\d{1,9}[.)])", r"\\\1", s)
+
+
+def _entry_folder(d, head, rows):
+    mark = rollup.entry_marker(d)
+    out, last = ["", _comment(mark), "## " + _md_line(head)], ""
+    for kind, text, tail in rows:
+        if not (kind == last and kind in ("bullet", "todo")):
+            out.append("")
+        out.append(MD_FORM[kind].format(_md_line(text.replace("**", "") + tail)))
+        last = kind
+    return "\n".join(out + [_comment("end " + mark), ""])
+
+
+def _rolling_name(title):
+    t = BIDI.sub("", unicodedata.normalize("NFC", title)).replace(":", "-")   # "1:1 · Dana" → "1-1 · Dana"
+    t = re.sub(r"[\x00-\x1f\x7f/\\:*?\"<>|#^\[\]{}]", " ", t)
+    return (_cut(re.sub(r"\s+", " ", t).strip(" ."), NAME_BYTES - 10).strip(" .") or "Notes")
+
+
+def _rolling_files(root):
+    """The Markdown files a folder destination's rolling notes can be: its folder's own and People's."""
+    seen = 0
+    for top in (root, os.path.join(root, PEOPLE_DIR)):
+        try:
+            names = sorted(os.listdir(top))
+        except OSError:
+            continue
+        for f in names:
+            path = os.path.join(top, f)
+            if f.startswith(".") or not f.endswith(".md") or os.path.islink(path) or not os.path.isfile(path):
+                continue
+            seen += 1
+            if seen > ROLL_FIND_MAX:
+                return
+            if on_this_mac(path):
+                yield path
+
+
+def _read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(5_000_000)
+    except OSError:
+        return None
+
+
+def roll_folder(c, d, v, p, root):
+    """Adds this call's blocks to a folder destination's rolling notes. Returns how many it added."""
+    todo = rollup.targets(c, d, v, p)
+    if not todo:
+        return 0
+    top = rollup.options(v)["newest"] == "top"
+    mark_of = {}
+    for path in _rolling_files(root):
+        text = _read(path) or ""
+        for t in todo:
+            if t["mark"] not in mark_of and _comment(t["mark"]) in text.split("\n"):
+                mark_of[t["mark"]] = path
+    added = 0
+    for t in todo:
+        path = mark_of.get(t["mark"])
+        if not path:
+            if not t["make"]:
+                continue
+            where = root if t["kind"] == "actions" else os.path.join(root, PEOPLE_DIR)
+            if not os.path.isdir(where):
+                os.mkdir(where, 0o700)
+            stem, n = _rolling_name(t["title"]), 1
+            path = os.path.join(where, stem + ".md")
+            while os.path.lexists(path):
+                n += 1
+                path = os.path.join(where, f"{stem} ({n}).md")
+            util.atomic_write_bytes(path, f"# {_md_line(t['title'])}\n{_comment(t['mark'])}\n".encode("utf-8", "replace"))
+        real = os.path.realpath(path)
+        if os.path.commonpath([real, root]) != root:
+            raise RuntimeError("rolling note path left the folder")
+        text = _read(path)
+        if text is None:
+            raise RuntimeError(f"could not read {os.path.basename(path)}")
+        mark = rollup.entry_marker(d)
+        if _comment(mark) in text.split("\n"):
+            continue
+        block = _entry_folder(d, t["head"], t["rows"])
+        lines = text.split("\n")
+        if top and _comment(t["mark"]) in lines:
+            # At the top: the file is written again whole (a file can only grow at its end).
+            at = lines.index(_comment(t["mark"])) + 1
+            text = "\n".join(lines[:at]) + "\n" + block + "\n".join(lines[at:])
+            util.atomic_write_bytes(path, text.encode("utf-8", "replace"))
+        else:
+            # At the bottom: only added to the end of the file, never written again.
+            with open(path, "ab") as f:
+                f.write((("" if text.endswith("\n") or not text else "\n") + block).encode("utf-8", "replace"))
+        added += 1
+    return added
+
+
+def unroll_folder(root, d):
+    """Takes this call's blocks out of the rolling notes in a folder. True when none is left."""
+    mark = rollup.entry_marker(d)
+    start, end = _comment(mark), _comment("end " + mark)
+    ok = True
+    for path in _rolling_files(root):
+        text = _read(path)
+        if text is None or start not in text.split("\n"):
+            continue
+        lines = text.split("\n")
+        try:
+            i = lines.index(start)
+            j = lines.index(end, i)
+        except ValueError:
+            ok = False
+            continue
+        if i > 0 and not lines[i - 1].strip():
+            i -= 1
+        try:
+            util.atomic_write_bytes(path, "\n".join(lines[:i] + lines[j + 1:]).encode("utf-8", "replace"))
+        except OSError:
+            ok = False
+    return ok
+
+
+def unroll(c, d, before, dest=None):
+    """Takes a call's blocks out of the rolling notes of one destination it was delivered to (its
+    .delivered.json entry `before`; `dest`: the destination's settings when they are still there).
+    True when there is nothing left of it (or nothing was there)."""
+    dest = dest if isinstance(dest, dict) else {}
+    if before.get("type") == "folder":
+        root = dest.get("path") if isinstance(dest.get("path"), str) and dest["path"].strip() else ""
+        root = os.path.realpath(os.path.expanduser(root.strip())) if root else ""
+        if not root:
+            w = before.get("where")
+            root = os.path.dirname(os.path.realpath(w)) if isinstance(w, str) and w else ""
+        return not root or not os.path.isdir(root) or unroll_folder(root, d)
+    if before.get("type") == "apple-notes":
+        if not rollup.on(dest):
+            return True   # off for that destination (or it is gone): nothing was rolled that can be found
+        try:
+            p = payload(c, d, ())
+        except Exception:
+            p = None
+        return unroll_notes(dest, d, p)
+    return True
 
 
 SEND = {"folder": to_folder, "webhook": to_webhook, "apple-notes": to_apple_notes}

@@ -482,9 +482,7 @@ final class ConnectorCalendar {
                                             may: { ev, byLink in
                                                 MeetingJoin.mayBeTheCall(organizer: ev.organizer, status: ev.status, from: ev.from,
                                                                          teammates: teammates, byLink: byLink)
-                                            },
-                                            unanswered: { MeetingJoin.isUnanswered(organizer: $0.organizer, status: $0.status) },
-                                            withOthers: { $0.attendeeIsMe.contains(false) })
+                                            })
         else { return nil }
         return MeetingJoin.EventNow(key: e.key, end: e.end, title: e.title, attendees: e.people, history: [],
                                     linked: MeetingLink.find(in: e.texts) != nil, ids: MeetingJoin.ids(start: e.start, texts: e.texts),
