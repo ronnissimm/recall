@@ -151,6 +151,7 @@ Each call folder (`~/CallRecordings/<date>_<time>_<app>/`) says how far the call
 | `.followup-opened` | `followup.py` | The follow-up draft was opened once already. |
 | `.continued` | app | The owner rejoined this meeting: the later part being recorded now (its folder). Filed with it once it joins (`process.sh` exits 26 meanwhile). |
 | `.parts.json`, `.transcript-own.md`, `.transcript-own.json` | `merge_parts.py` | The later parts joined to this call, and its own transcript from before they were added. |
+| `.transcript-labels.md` | `deliver.py` | `transcript.md` as `transcribe.py` wrote it, with the voice labels, kept once the names the filing worked out were written into `transcript.md`. A rejoin, filing again and delivery read this one. |
 | `.superseded-page` | `merge_parts.py` | The page this call was filed on before a part joined: moved to the Notion trash before it is filed again. |
 | `.merged` | `merge_parts.py` | This is a later part of the call in the folder it names: filed with it, never on its own. |
 | `.merge-failed` | `process.sh` | A later part whose first part couldn't take it (gone, a bad name, skipped, or already a part itself): filed on its own. |

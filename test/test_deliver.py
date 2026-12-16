@@ -1117,3 +1117,17 @@ def test_retype_away_from_apple_notes_removes_the_note(tmp_path, call, write_con
     json.dump(st, open(os.path.join(call, ".delivered.json"), "w"))
     refile.tidy_destinations(c, call, [])
     assert notes.notes == {} and json.load(open(os.path.join(call, ".delivered.json"))) == {}
+
+
+def test_delivery_names_from_the_labelled_transcript(tmp_path, call, write_config):
+    """After name-transcript, a session's map that renames a voice-print name and reuses that name
+    for another voice must not merge the two voices in the delivered note."""
+    import deliver
+    c = write_config(conf(tmp_path))
+    with open(os.path.join(call, "transcript.md"), "w") as f:
+        f.write("# Transcript: Meet\n\nSpeakers: Dana Cohen, Speaker 2. x\n\n[00:01] **Dana Cohen:** one\n\n[00:02] **Speaker 2:** two\n")
+    with open(os.path.join(call, "speakers.json"), "w") as f:
+        json.dump({"Dana Cohen": "Michael Levi", "Speaker 2": "Dana Cohen"}, f)
+    assert deliver.name_transcript(call)
+    tr = deliver.payload(c, call, ["transcript"])["transcript_md"]
+    assert "**Michael Levi:** one" in tr and "**Dana Cohen:** two" in tr

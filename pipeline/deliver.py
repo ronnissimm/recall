@@ -328,7 +328,9 @@ def name_transcript(d):
     if not text or named == now:
         return False
     labels = os.path.join(d, util.LABELS_MD)
-    if src == path and not os.path.lexists(labels):
+    if src == path:
+        if os.path.islink(labels):
+            os.remove(labels)
         util.atomic_write_bytes(labels, text.encode(), mode=0o600)   # first: never names without it
     util.atomic_write_bytes(path, named.encode(), mode=0o600)
     return True
@@ -456,7 +458,9 @@ def payload(c, d, include, event="call.filed", pictures=False):
                     row["jpeg_omitted"] = True
             out["screens"].append(row)
     if "transcript" in include:
-        out["transcript_md"] = mark_screens(named_transcript(_text(d, "transcript.md"), speaker_names(d)),
+        # From the labelled file: once name-transcript has run, transcript.md holds names already.
+        out["transcript_md"] = mark_screens(named_transcript(_text(d, os.path.basename(util.labelled_transcript(d))),
+                                                             speaker_names(d)),
                                             out.get("screens", []))
     return out
 

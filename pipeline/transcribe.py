@@ -898,6 +898,10 @@ def main():
                     f"elsewhere.\n\n")
         for t in turns:
             f.write(f"[{fmt(t['start'])}] **{t['speaker']}:** {t['text']}\n\n")
+    try:
+        os.remove(os.path.join(d, util.LABELS_MD))   # an earlier transcript's, with its names gone too
+    except OSError:
+        pass
     shutil.rmtree(os.path.join(d, ".live"), ignore_errors=True)   # used up; it holds nothing else
     print(f"transcribed {len(turns)} turns, languages={langs}")
 
