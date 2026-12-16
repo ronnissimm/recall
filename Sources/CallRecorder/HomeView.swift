@@ -130,6 +130,7 @@ struct RefileSheet: View {
 }
 
 struct CallRow: View {
+    @State private var namingParticipants = false
     let call: CallItem
     @ObservedObject var model: MainModel
 
@@ -296,6 +297,9 @@ struct CallRow: View {
             // Everything else about the call, in one menu.
             Menu {
                 if canWatch { Button("Watch with transcript and coaching") { model.actions.openReview(call.id) } }
+                if call.state != .recording && FileManager.default.fileExists(atPath: call.id.appendingPathComponent("transcript.json").path) {
+                    Button("Name participants…") { namingParticipants = true }
+                }
                 if let n = call.notion { Button("Open in Notion") { NSWorkspace.shared.open(n) } }
                 if let n = call.note { Button("Open the note") { NSWorkspace.shared.open(n) } }
                 if call.hasFollowUp && model.followUpOpenIn != "off" {
@@ -318,6 +322,9 @@ struct CallRow: View {
             .help("More for this call")
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
+        .sheet(isPresented: $namingParticipants) {
+            ParticipantNamesSheet(dir: call.id) { model.actions.openReview(call.id) }
+        }
         // The row itself opens the call: the review, or its folder while there is none yet.
         .contentShape(Rectangle())
         .onTapGesture {

@@ -12,10 +12,15 @@ copies as a quote; ? lists the keyboard shortcuts. Everything stays in the call 
 and the page loads nothing from the network.
 Speaker names the filing session worked out (speakers.json) replace "Speaker 1" and the like.
 """
+import base64
+from collections import Counter, defaultdict
+import hashlib
 import html
 import json
 import re
 import os
+import stat
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -68,6 +73,44 @@ def notion_status(d, result):
     return "", "Not in Notion yet: still being filed. Open this page again from Recent calls once it is"
 
 
+def participant_names(d, turns, generated):
+    """Apply local corrections using the same fingerprints as ParticipantNames.swift."""
+    fallback = [generated.get(t["speaker"], t["speaker"]) for t in turns]
+    try:
+        fd = os.open(os.path.join(d, "participant-names.json"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return fallback
+            edits = json.load(f)
+        if not isinstance(edits, dict) or edits.get("version") != 1:
+            return fallback
+        defaults, individual = edits["speakers"], edits["individual"]
+        for mapping in (defaults, individual):
+            if not isinstance(mapping, dict) or any(not isinstance(v, str) for v in mapping.values()):
+                return fallback
+            for value in mapping.values():
+                value.encode("utf-8")
+    except (OSError, ValueError, KeyError, RecursionError):
+        return fallback
+
+    def digest(data):
+        return base64.b64encode(hashlib.sha256(data).digest()).decode("ascii")
+
+    groups = defaultdict(list)
+    keys = []
+    for turn in turns:
+        speaker = turn["speaker"].encode("utf-8")
+        header = struct.pack(">ddQ", turn["start"], turn["end"], len(speaker))
+        key = digest(header + speaker + turn["text"].encode("utf-8"))
+        keys.append(key)
+        groups[turn["speaker"]].append(key)
+    counts = Counter(keys)
+    labels = {label: defaults.get(digest("".join(sorted(group)).encode("ascii")), "").strip()
+              for label, group in groups.items()}
+    return [(individual.get(key, "").strip() if counts[key] == 1 else "") or labels[t["speaker"]] or original
+            for t, key, original in zip(turns, keys, fallback)]
+
+
 def main():
     if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help") or not os.path.isdir(sys.argv[1]):
         print("usage: review.py <call dir>   (writes review.html in that call folder)", file=sys.stderr)
@@ -95,8 +138,9 @@ def main():
         p = os.path.join(d, f)
         if os.path.exists(p) and os.path.getsize(p) > 1024:
             media[key] = {"src": f, "offset": off.get(key, 0.0)}
-    lines = [{"t": round(t["start"], 2), "e": round(t["end"], 2), "who": names.get(t["speaker"], t["speaker"]),
-              "text": t["text"]} for t in tr.get("turns", [])]
+    turns = tr.get("turns", [])
+    lines = [{"t": round(t["start"], 2), "e": round(t["end"], 2), "who": who, "text": t["text"]}
+             for t, who in zip(turns, participant_names(d, turns, names))]
     # Coaching moments the filing session anchored to the call (moments.json): shown as marks on the
     # timeline, notes beside the transcript, and a list that jumps to each one.
     moments = []
