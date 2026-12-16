@@ -69,6 +69,16 @@ import Foundation
         #expect(text == "Sam Lee, CTO.\n\nTO RAISE\n•  the pilot")
     }
 
+    @Test func briefRowsShareTheLineBudget() {
+        let rows = CardView.rows("Sam Lee, CTO.\n\n## To raise\n- the pilot\n- " + String(repeating: "x", count: 120), budget: 4, perLine: 54)
+        #expect(rows.map(\.text) == ["Sam Lee, CTO.", "## To raise", "the pilot", String(repeating: "x", count: 120)])
+        #expect(rows.map(\.point) == [false, false, true, true])
+        #expect(rows[1].heading && rows[1].index == 1)
+        #expect(rows[3].lines == 1)   // needs 3 lines, 1 left
+        #expect(CardView.rows("a\nb\nc", budget: 2).count == 2)
+        #expect(CardView.rows("a\nb\nc", budget: 0).count == 3)
+    }
+
     @Test func longQuotesKeepTheirEnd() {
         let heard = String(repeating: "word ", count: 80) + "the end"
         let q = CardView.quoted(heard)

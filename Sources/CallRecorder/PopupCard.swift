@@ -165,8 +165,30 @@ struct CardView: View {
                     .padding(.leading, 8)
                     .overlay(alignment: .leading) { Rectangle().fill(c.kind.tint.opacity(0.6)).frame(width: 2) }
             }
-            if !c.body.isEmpty {
-                Text(c.labelled ? Self.labelled(c.body) : AttributedString(c.body))
+            if !c.body.isEmpty, c.labelled {
+                // One row a line, so a point wraps under its own text (a hanging indent) and items
+                // get a little air between them; the rows share the card's line budget.
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(Self.rows(c.body, budget: c.bodyLines).enumerated()), id: \.offset) { _, r in
+                        Group {
+                            if r.point {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text("•")
+                                    Text(Self.labelled(r.text)).lineLimit(r.lines)
+                                }
+                            } else {
+                                Text(Self.labelled(r.text)).lineLimit(r.lines)
+                            }
+                        }
+                        .padding(.top, r.heading && r.index > 0 ? 8 : 0)
+                    }
+                }
+                .font(.system(size: 12.5))
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            } else if !c.body.isEmpty {
+                Text(AttributedString(c.body))
                     .font(.system(size: 12.5))
                     .lineSpacing(2)
                     .lineLimit(c.bodyLines > 0 ? c.bodyLines : nil)
@@ -339,6 +361,29 @@ struct CardView: View {
             } else {
                 out += AttributedString(line)
             }
+        }
+        return out
+    }
+
+    struct Row { var text: String; var point: Bool; var heading: Bool; var index: Int; var lines: Int? }
+
+    /// A labelled body's rows: one per non-empty line, a point without its bullet. `budget` (0: no
+    /// limit) is the card's line cap, shared out by an estimate of about 54 characters a line; rows
+    /// past it are left out and the last one kept is cut to what is left.
+    nonisolated static func rows(_ text: String, budget: Int, perLine: Int = 54) -> [Row] {
+        let lines = text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        var out: [Row] = []
+        var left = budget
+        for (i, line) in lines.enumerated() {
+            let p = bullet(of: line)
+            var r = Row(text: p ?? line, point: p != nil, heading: heading(of: line) != nil, index: i, lines: nil)
+            if budget > 0 {
+                if left <= 0 { break }
+                let need = max(1, (r.text.count + perLine - 1) / perLine)
+                if need > left { r.lines = left }
+                left -= need
+            }
+            out.append(r)
         }
         return out
     }
