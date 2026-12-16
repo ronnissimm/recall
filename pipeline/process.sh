@@ -214,8 +214,10 @@ fi
 rm -f "$DIR/earlier.md"   # never one from an earlier attempt, made for other settings
 "$PY" "$HERE/history.py" "$DIR" 2>&1 | tail -1 || true
 # The brief shown before the call (prep.md), cut to what the notes' readers may see. Best effort.
+# Only when the filing session runs beside the analysis session: a session that also writes the
+# follow-up draft (one session, or a later attempt) never gets it.
 rm -f "$DIR/prep.md"
-"$PY" "$HERE/prep.py" "$DIR" 2>&1 | tail -1 || true
+if [ "$ROLE" = filing ]; then "$PY" "$HERE/prep.py" "$DIR" 2>&1 | tail -1 || true; fi
 
 PROMPT="$("$PY" "$HERE/build_prompt.py" "$HERE/prompt.md" "$DIR" $ROLE)"; prc=$?
 if [ $prc -eq 3 ]; then echo "nowhere to file calls set up yet (Notion or another destination); holding the call until there is"; exit "$EXIT_NEEDS_SETUP"; fi
@@ -262,6 +264,7 @@ export CALLREC_SCOPE_FILE="$GUARD_DIR/$SID.scope.json"     # where this call may
 # session_wait.py holds the filing session's read of an analysis/ file the analysis session hasn't
 # written yet; this says whether the analysis session is still running ("running <start>" / "ended <rc>").
 export CALLREC_CALL_DIR="$DIR"
+unset CALLREC_SEARCH_TOPICS   # the brief's own company words (search_guard.py): never for these sessions
 export CALLREC_ANALYSIS_STATE="$GUARD_DIR/$SID.analysis.state"
 # The owner's LinkedIn connections export, if set: session_wait.py writes only the rows matching the
 # attendees to linkedin-matches.json for the analysis session (no session reads the export).

@@ -79,3 +79,25 @@ def test_write_and_remove(tmp_path, monkeypatch):
     assert prep.write(d) and os.path.isfile(os.path.join(d, "prep.md"))
     os.remove(tmp_path / "support" / "briefs" / "2026-12-16_1000_Zoom.md")
     assert not prep.write(d) and not os.path.exists(os.path.join(d, "prep.md"))
+
+
+def test_a_brief_without_sections_gives_a_team_page_its_first_line_only(tmp_path, monkeypatch):
+    old = "# Brief\n\nSam Park, CTO at Theirs.\nMet: intro from Kim.\nDeal: Theirs, $84k.\nRaise: the pilot.\nCompany: Theirs builds billing.\n"
+    d = setup(tmp_path, monkeypatch, brief=old)
+    text = prep.build(d, config(tmp_path, notionCallsURL=TEAM))
+    assert "Sam Park, CTO at Theirs." in text and "Company: Theirs builds billing." in text
+    for private in ("Met:", "Deal:", "Raise:"):
+        assert private not in text, private
+    above = "# Brief\n\nSam Park, CTO.\nWhy now: a pricing review.\n## About\nCompany: Theirs.\n"
+    d = setup(tmp_path, monkeypatch, brief=above)
+    assert "Why now" not in prep.build(d, config(tmp_path, notionCallsURL=TEAM))
+
+
+def test_whole_brief_is_marked_for_a_later_move(tmp_path, monkeypatch):
+    d = setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(cfg, "load", lambda *a, **k: config(tmp_path, privateNotionURL=PRIV))
+    prep.write(d)
+    assert prep.holds_whole_brief(d)
+    monkeypatch.setattr(cfg, "load", lambda *a, **k: config(tmp_path, notionCallsURL=TEAM))
+    prep.write(d)
+    assert not prep.holds_whole_brief(d)

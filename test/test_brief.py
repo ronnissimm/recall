@@ -1025,3 +1025,7 @@ def test_the_brief_asks_for_sections_company_news_and_why_now():
     b = brief.build({"title": "Intro", "attendees": [{"name": "Sam Park", "email": "sam@theirs.com"}]}, c, "Dana", calls=[])
     for words in ('"## About"', '"Why now: "', '"## To raise"', "funding", "why this meeting was set"):
         assert words in b["system"] + b["research"]["system"] + b["web_system"], words
+
+
+def test_a_hash_that_is_not_a_heading_stays():
+    assert brief.drop_filler("Sam Lee, CTO.\n#1 on G2 for billing (Nov 2026).") == "Sam Lee, CTO.\n#1 on G2 for billing (Nov 2026)."

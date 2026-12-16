@@ -227,7 +227,7 @@ struct Config: Codable {
     /// a short Haiku session that can only list events; the next 12 hours of events go to Claude). False: never.
     var calendarConnector = true
     /// When a call starts recording, a card in the top-right corner briefs you on who it is with: what
-    /// was said last time, what is open on both sides, one thing to raise (pipeline/brief.py). Its
+    /// their company does, why the meeting was set, last time, what is open, what to raise (pipeline/brief.py). Its
     /// sources (earlier calls on this Mac, the calendar, web search, briefNotion, briefEmail, briefTools, briefCommand) are read
     /// by the pipeline from this file.
     var brief = true

@@ -36,7 +36,7 @@ import sys
 
 WORD = re.compile(r"\w+", re.UNICODE)
 ALWAYS = {"linkedin", "site", "com", "www", "in", "profile", "or", "and"}
-MAX_QUERIES = 12   # a call has a few guests; one or two searches each
+MAX_QUERIES = 16   # a call has a few guests: a few searches each, and two about each company (the brief)
 MAX_WORDS = 12
 MODE = re.compile(r"[a-z]{1,20}")
 COMPANY_WORDS = 4   # of a company name call.json gives for an invitee
@@ -149,8 +149,9 @@ def check(ev, d, count_file=None, topics=frozenset()):
     toks = [x.lower() for x in WORD.findall(q)]
     bad = sorted({w for w in toks if w not in ok and w not in topics})
     if bad:
+        also = (", or one of these words about their company: " + ", ".join(sorted(topics))) if topics else ""
         return ("Blocked: a search may contain only a name or email domain of the calendar invite's guests, or the name or "
-                f"company on the Contacts card in meta.json, plus 'LinkedIn'. Not allowed here: {', '.join(bad[:8])}.")
+                f"company on the Contacts card in meta.json, plus 'LinkedIn'{also}. Not allowed here: {', '.join(bad[:8])}.")
     if len(toks) > MAX_WORDS:
         return f"Blocked: at most {MAX_WORDS} words in a search."
     if count_file:

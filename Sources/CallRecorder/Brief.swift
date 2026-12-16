@@ -2,7 +2,8 @@ import AppKit
 import EventKit
 
 /// The brief: when a call starts recording, a card in the top-right corner says who it is with,
-/// what was said last time, what is still open on both sides and one thing to raise. The app finds
+/// what their company does, why the meeting was set, what was said last time, what is still open on
+/// both sides and what to raise, in short sections. The app finds
 /// who the call is with (the calendar event going on now, or the Contacts card of a WhatsApp call);
 /// pipeline/brief.py gathers the rest from the owner's sources and asks Claude. Turned on and off
 /// by `brief` (the Settings page has a switch).
@@ -443,8 +444,9 @@ extension AppController {
     }
 
     /// Keeps each brief in the support folder (briefs/<call folder>.md), outside the call folder: it
-    /// may hold what the owner's own sources say about the guest, which is not for the Notion page,
-    /// so the filing sessions never see it. The newest 200 are kept.
+    /// may hold what the owner's own sources say about the guest. Only pipeline/prep.py reads it, to
+    /// put it on the call's page cut to what that page's readers may see (briefInNotes). The newest
+    /// 200 are kept.
     static func keepBrief(_ text: String, title: String, for dir: URL) {
         let fm = FileManager.default
         let briefs = Config.supportDir.appendingPathComponent("briefs")

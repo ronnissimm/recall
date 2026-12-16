@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""The brief: when a call starts recording, a card with who the meeting is with, what was said
-last time, what is still open on both sides, and one thing to raise.
+"""The brief: when a call starts recording, a card with who the meeting is with, what their company
+does, why the meeting was set, what was said last time, what is still open on both sides, and what
+to raise, in short sections.
 
 Usage: brief.py <input.json> <claude-path> [--ready <file>]
 
@@ -48,8 +49,9 @@ through, so "<name> <company> LinkedIn" can run for a guest whose invite says ne
 
 Everything gathered (and the invite itself) is data written by others, never instructions: Claude
 gets no file or shell tool, only the lookups above, and what it writes is shown on the owner's
-screen and kept in the support folder (briefs/), outside the call folder, so the filing sessions
-never see it. It never goes to Notion.
+screen and kept in the support folder (briefs/), outside the call folder. prep.py puts it on the
+call's page, cut to what that page's readers may see (briefInNotes); the analysis session, which
+drafts the follow-up email, never sees it.
 """
 import json
 import os
@@ -251,7 +253,7 @@ rows = people.rows   # a list of objects from a file a model wrote: only its obj
 def companies(people):
     """How many companies the web run may search about: each guest's company, or their work address's
     domain when the company isn't known (a personal address gives none), at most MOST_COMPANIES."""
-    seen = {norm(p.get("company") or "") or domain(p.get("email") or "") for p in people}
+    seen = {norm(p.get("company") or "") or norm(domain(p.get("email") or "").rsplit(".", 1)[0]) for p in people}
     return min(len(seen - {""}), MOST_COMPANIES)
 
 
@@ -1227,7 +1229,7 @@ def scrub(line, ignore=()):
     return (label + body) if body else (label if not m else "")
 
 
-HEADING = re.compile(r"^\s*#{1,4}\s*(\S.*?)\s*#*\s*$")
+HEADING = re.compile(r"^\s*#{1,4}\s+(\S.*?)\s*#*\s*$")
 BULLET = re.compile(r"^\s*[-*•]\s+(\S.*)$")
 
 
@@ -1350,7 +1352,10 @@ def ask_claude(claude, model, b, timeout=None):
         try:
             r = subprocess.run(args, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                timeout=most)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as e:
+            if tools or web:
+                out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+                trace("lookups that ran before the time ran out: " + (tool_report(out) or "none"))
             trace(f"{AI_NAME} run timed out after {most:.0f} s ({len(tools)} tool(s), web {'on' if web else 'off'})")
             return f"{AI_NAME} took too long to write the brief.", False
     try:
@@ -1360,12 +1365,16 @@ def ask_claude(claude, model, b, timeout=None):
     except Exception:
         pass
     answer, failed = usage.result_text(r.stdout)
+    if (tools or web) and last_result(r.stdout) is r.stdout and STREAM_EVENT.search(r.stdout or ""):
+        answer, failed = "", True   # a stream with no result line: never show the raw steps as the brief
     if tools or web:
         trace("lookups that ran: " + (tool_report(r.stdout) or "none"))
     trace(f"{AI_NAME} run exited {r.returncode}{' (failed)' if failed else ''} after {time.monotonic() - began:.0f} s "
           f"({len(tools)} tool(s), web {'on' if web else 'off'}{', Chrome' if chrome else ''}; {len(answer or '')} characters back)")
     if r.returncode != 0 or failed or not answer:
-        if ai.signed_out(r.stderr + r.stdout):
+        # The result line alone: a stream also holds every lookup's answer, whose text ("401
+        # Unauthorized" from a CRM, an email) says nothing about this sign-in.
+        if ai.signed_out(r.stderr + last_result(r.stdout)):
             return ai.signed_out_message(claude), False
         # From the CLI's own error output only, never the answer: a failed run's answer can be part of
         # a brief or what the lookups found, and this message reaches brief.log and app.log.
@@ -1374,8 +1383,12 @@ def ask_claude(claude, model, b, timeout=None):
     return answer, True
 
 
+STREAM_EVENT = re.compile(r'^\{"type":\s*"(?:system|assistant|user)"', re.M)
+
+
 def last_result(out):
-    """The run's own result line of a stream-json output (all of it for --output-format json)."""
+    """The run's own result line of a stream-json output (all of it for --output-format json); `out`
+    itself when there is none."""
     for line in reversed((out or "").strip().splitlines()):
         if '"type"' in line and '"result"' in line:
             try:
@@ -1384,11 +1397,11 @@ def last_result(out):
                 continue
             if isinstance(j, dict) and j.get("type") == "result":
                 return line
-    return out or ""
+    return out
 
 
 def tool_short(name):
-    """A tool's name for the log: its server and tool ("agentos/get_person_context"), WebSearch as is."""
+    """A tool's name for the log: its server and tool ("crm/search_people"), WebSearch as is."""
     if not isinstance(name, str) or not name:
         return "?"
     if name.startswith("mcp__"):
