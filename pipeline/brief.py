@@ -255,10 +255,25 @@ def domain(e):
 rows = people.rows   # a list of objects from a file a model wrote: only its objects
 
 
+SECOND_LEVEL = {"co", "com", "org", "net", "ac", "gov", "edu", "ltd", "plc"}
+
+
+def domain_company(mail):
+    """The company name a work address's domain gives: its registrable label ("mail.acme.co.uk" →
+    "acme"), "" for none."""
+    labels = [x for x in domain(mail or "").split(".") if x]
+    if len(labels) < 2:
+        return ""
+    labels = labels[:-1]   # the top-level domain
+    if len(labels) > 1 and labels[-1] in SECOND_LEVEL:
+        labels = labels[:-1]
+    return norm(labels[-1].replace("-", " "))
+
+
 def companies(people):
     """How many companies the web run may search about: each guest's company, or their work address's
     domain when the company isn't known (a personal address gives none), at most MOST_COMPANIES."""
-    seen = {norm(p.get("company") or "") or norm(domain(p.get("email") or "").rsplit(".", 1)[0]) for p in people}
+    seen = {norm(p.get("company") or "") or domain_company(p.get("email")) for p in people}
     return min(len(seen - {""}), MOST_COMPANIES)
 
 
@@ -1192,7 +1207,7 @@ def planned_searches(people):
         out.append(f"{name} {where}".strip())
         out.append(f"site:linkedin.com/in {name} {where}".strip())
     for p in people:
-        company = p.get("company") or norm(domain(p.get("email") or "").rsplit(".", 1)[0]).title()
+        company = p.get("company") or domain_company(p.get("email")).title()
         key = norm(company)
         if not company or key in seen or len(seen) >= MOST_COMPANIES:
             continue
@@ -1272,13 +1287,18 @@ EMPTY_FIRST = re.compile(r"\b((?:probably\s+)?(?:(?:a|the|your)\s+)?first\s+(?:c
                          r"\s*[:,;–—]\s*(?:there\s+(?:are|is|were|was)\s+)?(?:no|nothing)\b[^.]*", re.I)
 # What their company is NOT, in the Company line ("it isn't the telecom company Tejas Networks", "not to be confused with Acme
 # Corp"): the prompt rules it out; a clause of it goes, and a sentence that is only that goes whole.
-NOT_PART = re.compile(r"\s*(?:[,;:–—-]|\band\b)\s*(?:(?:it|they|this)\s+(?:is|are|was)\s*n['’]?o?t|(?:it|they|this)['’]s\s+not|not\s+to\s+be\s+confused\s+with|unrelated\s+to|no\s+relation\s+to)\s+[^.;]*", re.I)
-NOT_SENTENCE = re.compile(r"^\s*(?:(?:it|they|this)\s+(?:is|are|was)\s*n['’]?o?t\s+(?:the|a|an|related)\b|(?:it|they|this)['’]s\s+not\s+(?:the|a|an)\b|(?:it|they|this)\s+isn['’]t\s|not\s+(?:to\s+be\s+confused|related)\b|unrelated\s+to|no\s+relation\s+to)", re.I)
+_NOT_WHO = (r"(?:(?:it|they|this)\s+(?:is|are)\s*n['’]?o?t\s+the|(?:it|they|this)['’]s\s+not\s+the|(?:it|they|this)\s+isn['’]t\s+the"
+            r"|(?:(?:it|they|this)\s+(?:is|are)\s+)?(?:not\s+related\s+to|not\s+to\s+be\s+confused\s+with|unrelated\s+to|no\s+relation\s+to))")
+# The rest of that clause, up to a comma, semicolon, bracket or full stop (not one inside "$1.5M"),
+# naming another company (a capitalised word): "it is not a public company" is a fact and stays.
+_NOT_REST = r"\s+(?:[^,;.)]|\.(?=\S))*?\b[A-Z][\w&’'-]*(?:[^,;.)]|\.(?=\S))*"
+NOT_PART = re.compile(rf"\s*\(\s*{_NOT_WHO}{_NOT_REST}\)|\s*(?:[,;:–—]|\s-\s)\s*(?:and\s+)?{_NOT_WHO}{_NOT_REST}(?:,(?=\s))?|\s+and\s+{_NOT_WHO}{_NOT_REST}", re.I)
+NOT_SENTENCE = re.compile(rf"^\s*{_NOT_WHO}{_NOT_REST}[.!]?\s*$", re.I)
 EMPTY_SENTENCE = re.compile(
     r"turned\s+up\s+nothing|(?:didn['’]t|did\s+not)\s+turn\s+up|turned\s+up\s+no\b|found\s+nothing|nothing\s+in\s+[^.]{1,40}\s+shows|(?:found|finds?|returned)\s+no\s+(?:sure\s+)?match|no\s+sure\s+match"
     r"|nothing\s+(?:that\s+is\s+)?clearly\s+(?:him|her|them|this)|nothing\s+(?:else\s+)?(?:says|shows)\b"
     r"|(?:couldn['’]?t|could\s+not|can['’]?t|cannot)\s+(?:find|confirm|tell|identify)"
-    r"|^no\s+(?:\S+\s+){0,3}(?:information|info|data|details|news|record)\s+(?:was\s+|is\s+)?(?:found|available|public)", re.I)
+    r"|^no\s+(?:\S+\s+){0,3}(?:information|info|data|details|news|record)\s+(?:was\s+|is\s+)?(?:found|available|public)(?:\s+(?:in|on|from|online)(?:\s+\S+){0,2})?\s*[.!]?\s*$", re.I)
 # A Raise line that only asks who they are: their role, company, what they do or want, how they found us.
 _ASK = re.compile(r"\bask\b", re.I)
 _WHO_ASK = re.compile(r"\b(?:role|company|title|employer|what\s+(?:he|she|they)\s+(?:does|do|works?\s+on)|where\s+(?:he|she|they)\s+works?"
@@ -1376,16 +1396,19 @@ RANK = (("also there", 0), ("background", 1), ("met", 2), ("open, them", 3), ("d
         ("open, you", 6), ("company", 8), ("why now", 9))
 
 
-def rank(line, nth_point):
-    """How much a brief line matters (higher stays longer); None: never dropped."""
-    b = BULLET.match(line)
-    if b and not LABEL.match(line):
-        return None if nth_point == 0 else 7 - min(nth_point, 2)   # the 2nd point before the 3rd
+def rank(line, nth_point, first_in_section):
+    """How much a brief line matters (higher stays longer); None: never dropped. A "- " line without a
+    known label is a point (a colon or a time inside it doesn't make it a label): the first one under a
+    heading stays. The first line under each heading stays too, whatever language its label is in."""
     m = re.match(r"^\s*(?:[-*•]\s*)?([^:\n]{1,40}):", line)
     label = m.group(1).strip().lower() if m else ""
-    for name, r in RANK:
-        if label.startswith(name):
-            return None if r >= 8 else r
+    known = next((r for name, r in RANK if label.startswith(name)), None)
+    if known is not None:
+        return None if known >= 8 or first_in_section else known
+    if first_in_section:
+        return None
+    if BULLET.match(line):
+        return 7 - min(nth_point, 2)   # the 2nd point outlasts the 3rd
     return 5   # a line with another label: in the middle
 
 
@@ -1393,36 +1416,38 @@ def count_words(text):
     return len([w for w in text.split() if w.strip("#-•*")])
 
 
+def prune(lines):
+    """The lines without a heading that has nothing under it."""
+    return [l for j, l in enumerate(lines) if not (j and HEADING.match(l) and (j + 1 >= len(lines) or HEADING.match(lines[j + 1])))]
+
+
 def fit(brief, most):
     """The brief at most `most` words, by dropping whole lines that matter least (RANK), never by
-    cutting the end: the first line, Company, Why now and the first point to raise always stay.
-    A heading left with nothing under it goes too."""
+    cutting the end: the who-lines before the first heading, Company, Why now, the first line of each
+    section and its first point always stay. A heading left with nothing under it goes too."""
     lines = brief.splitlines()
     if count_words(brief) <= most or len(lines) < 2:
         return brief
-    ranked, nth = [], 0
+    ranked, nth, first, seen_heading = [], 0, False, False
     for i, l in enumerate(lines[1:], 1):
         if HEADING.match(l):
-            if "raise" in l.lower():
-                nth = 0
+            nth, first, seen_heading = 0, True, True
             continue
-        r = rank(l, nth)
-        if BULLET.match(l) and not LABEL.match(l):
+        if not seen_heading:
+            continue   # one who-line per guest: never dropped
+        r = rank(l, nth, first)
+        known = re.match(r"^\s*(?:[-*•]\s*)?([^:\n]{1,40}):", l)
+        if BULLET.match(l) and not (known and any(known.group(1).strip().lower().startswith(n) for n, _ in RANK)):
             nth += 1
+        first = False
         if r is not None:
             ranked.append((r, -i, i))   # the same rank: the later line goes first
     gone = set()
     for _, _, i in sorted(ranked):
-        if count_words("\n".join(l for j, l in enumerate(lines) if j not in gone)) <= most:
+        if count_words("\n".join(prune([l for j, l in enumerate(lines) if j not in gone]))) <= most:
             break
         gone.add(i)
-    kept = [l for j, l in enumerate(lines) if j not in gone]
-    out = [kept[0]] if kept else []
-    for j, l in enumerate(kept[1:], 1):
-        if HEADING.match(l) and (j + 1 >= len(kept) or HEADING.match(kept[j + 1])):
-            continue
-        out.append(l)
-    return "\n".join(out)
+    return "\n".join(prune([l for j, l in enumerate(lines) if j not in gone]))
 
 
 def language_rule(c):

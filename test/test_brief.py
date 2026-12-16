@@ -1127,9 +1127,11 @@ def test_fit_drops_least_important_lines_never_the_end():
         assert kept in out, kept
     for gone in ("Background:", "Also there:", "second point"):
         assert gone not in out, gone
-    # Only the must-keep lines left: a section with nothing under it loses its heading.
-    tight = brief.fit("Who they are.\n## About\nBackground: " + long + "\n## To raise\n- the point", 10)
-    assert "## About" not in tight and tight.endswith("## To raise\n- the point")
+    # A section's first line stays; a heading left with nothing under it goes.
+    tight = brief.fit("Who they are.\n## About\nCompany: Acme.\n## Where things stand\nWhy now: pricing.\nMet: " + long
+                      + "\n## Other\nDeal: " + long, 10)
+    assert "Met:" not in tight and "Company: Acme." in tight
+    assert brief.prune(["Who.", "## About", "## To raise", "- the point"]) == ["Who.", "## To raise", "- the point"]
 
 
 def test_prompt_gives_a_target_and_a_ceiling():
@@ -1144,6 +1146,15 @@ def test_company_line_never_says_what_they_are_not():
     assert out("Company: Tejas builds tools; it isn't the telecom company Tejas Networks.") == "Who.\n## About\nCompany: Tejas builds tools."
     assert out("Company: Acme sells X. Not to be confused with Acme Corp.") == "Who.\n## About\nCompany: Acme sells X."
     assert out("Company: It is not related to Foo Inc.") == "Who."
+    # Facts with a "not" in them stay; only telling them apart from another company goes.
+    assert out("Company: Acme, unrelated to Acme Corp, makes payroll software.").endswith("Company: Acme makes payroll software.")
+    assert out("Company: Acme makes X; it is not the Acme of Ohio, and raised $20M in Nov.").endswith("Acme makes X and raised $20M in Nov.")
+    assert out("Company: Acme makes X. It isn't profitable yet but raised $30M.").endswith("It isn't profitable yet but raised $30M.")
+    assert out("Company: It is not a public company; raised $30M in Nov.").endswith("It is not a public company; raised $30M in Nov.")
+    assert out("Company: Acme makes X - it is not the $1.5M-revenue Acme Ltd. Raised $3M.").endswith("Company: Acme makes X. Raised $3M.")
+    assert out("Company: Acme makes X (not to be confused with Acme Corp).").endswith("Company: Acme makes X.")
+    assert out("Company: No recent news found since its $20M round in Nov.").endswith("since its $20M round in Nov.")
+    assert out("Company: Acme makes X. No news found online.").endswith("Company: Acme makes X.")
     # Elsewhere a "not" says something.
     assert "not a customer yet" in out("Deal: they are not a customer yet; trial ends 3 Jan.")
     assert "not the CEO" in out("Background: not the CEO anymore; now advises startups.")
@@ -1152,3 +1163,27 @@ def test_company_line_never_says_what_they_are_not():
 def test_why_now_not_recorded_is_dropped():
     assert brief.drop_filler("Who.\n## Where things stand\nWhy now: Not recorded.") == "Who."
     assert brief.drop_filler("Who.\n## Where things stand\nWhy now: unclear") == "Who."
+
+
+def test_fit_keeps_every_guest_and_every_point():
+    long = "word " * 40
+    b = ("Dana Levi, VP Sales at Northwind.\nAvi Cohen, CTO at Northwind.\n## About\nCompany: Northwind makes billing.\n"
+         f"Background: {long}\n## Where things stand\nWhy now: pricing.\nOpen, you: {long}\n## To raise\n"
+         "- Pilot at 3 sites: is it on?\n- Confirm the 10:30 slot\n- third point")
+    out = brief.fit(b, 60)
+    assert "Avi Cohen" in out and "- Pilot at 3 sites: is it on?" in out
+    assert brief.count_words(out) <= 60 and "Background:" not in out
+    # Labels in another language: the first line of each section and the first point stay.
+    he = ("דנה לוי, מנהלת מכירות.\n## על החברה\nחברה: נורת'ווינד.\nרקע: " + long +
+          "\n## לשאול\n- נקודה ראשונה\n- נקודה שנייה " + long)
+    out = brief.fit(he, 20)
+    assert "חברה: נורת'ווינד." in out and "- נקודה ראשונה" in out and "רקע:" not in out
+    # It can't get under the ceiling: what must stay stays, nothing cut mid-line.
+    tight = brief.fit("Who.\n## About\nCompany: " + long, 5)
+    assert tight.endswith(long.strip()) or tight.endswith(long)
+
+
+def test_company_from_a_work_domain():
+    assert brief.domain_company("sam@mail.acme.co.uk") == "acme"
+    assert brief.domain_company("sam@acme-labs.io") == "acme labs"
+    assert brief.domain_company("sam@gmail.com") == ""
