@@ -890,6 +890,16 @@ LIST = re.compile(r"^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$")
 TASK = re.compile(r"^\[( |x|X)\]\s+")
 NOTES_TIMEOUT = 90
 MARKER_WORDS = re.compile(r"(call\s*recorder)([\s*_]*:)", re.I)   # also "Call Recorder**:**", made bold later
+# Characters AppleScript ignores when it compares text (seen on a Mac: "a" & ZWSP & "b" = "ab"): taken
+# out of the model's text first, so none can hide a marker from break_markers.
+IGNORABLE = re.compile("[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+
+
+def break_markers(s):
+    """The model's (or a guest's) "Call Recorder:" made into "Call-Recorder:", so no line of theirs
+    can pass for one of the recorder's marker lines, in Python or in AppleScript's comparisons
+    (which ignore an invisible character, so one of those is no guard)."""
+    return MARKER_WORDS.sub(lambda m: re.sub(r"\s+", "-", m.group(1)) + m.group(2), IGNORABLE.sub("", s))
 NOTE_ID = re.compile(r"^x-coredata://[\w./-]{1,280}$")
 
 
@@ -898,7 +908,7 @@ def _inline(s):
     s = MD_LINK.sub(_link_words, s)
     s = html.escape(s, quote=True)
     # Broken before "**" becomes <b>: "Call Recorder**:**" would else read as a marker line in Notes.
-    s = MARKER_WORDS.sub(lambda m: m.group(1) + ZWSP + m.group(2), s)
+    s = break_markers(s)
     return BOLD.sub(r"<b>\1</b>", s)
 
 
@@ -978,7 +988,7 @@ def notes_html(p, pictures=()):
         out.pop()
     # Only the marker line to_apple_notes adds may tell Notes which call a note is: one in the
     # notes (a guest's "Call Recorder: [<tomorrow's call>]") is broken, in any letter case.
-    return MARKER_WORDS.sub(lambda m: m.group(1) + ZWSP + m.group(2), "\n".join(out)) + "\n"
+    return break_markers("\n".join(out)) + "\n"
 
 
 # Run by /usr/bin/osascript with the values as arguments, never pasted into the script: a folder's
@@ -1197,8 +1207,8 @@ def _esc(s):
 
 
 def _broken(s):
-    """The model's "Call Recorder:" broken, as in notes_html: no text can pass for a marker."""
-    return MARKER_WORDS.sub(lambda m: m.group(1) + ZWSP + m.group(2), s)
+    """The model's "Call Recorder:" broken (break_markers), as in notes_html: no text can pass for a marker."""
+    return break_markers(s)
 
 
 def _entry(d, head, rows):
@@ -1471,27 +1481,34 @@ end run
 """
 
 
+# A block's heading as Notes keeps it: it turns the <h2> it was given into a bold 18px line (seen on a
+# Mac: <div><b><span style="font-size: 18px">…). Either form, and Notes' own Heading / Subheading.
+NOTES_HEADING = re.compile(r"<h[1-3][\s>]|<b>\s*<span style=\"font-size:\s*(?:1[6-9]|[2-9]\d)px", re.I)
+
+
 def cut_block(body, mark):
-    """`body` (a rolling note's HTML) without the block that ends with `mark`: from the block's heading
-    (the last "<h2" before the mark, with no other Call Recorder line between them, and the empty
-    line before it) to the end of the mark's line. None when the block isn't there as expected:
-    nothing is cut then, so the owner's own lines never go with it."""
+    """`body` (a rolling note's HTML, as Notes gives it back) without the block that ends with `mark`:
+    from the block's heading (the last heading line before the mark, with no other Call Recorder
+    line between them, and the empty line before it) to the end of the mark's line. None when the
+    block isn't there as expected: nothing is cut then, so the owner's own lines never go with it.
+    An owner's own heading inside the block makes it cut from there (less, never more)."""
     i = body.find(mark)
     if i < 0:
         return None
-    start = body.rfind("<h2", 0, i)
-    if start < 0 or "Call Recorder: [" in body[start:i]:
+    heads = [m.start() for m in NOTES_HEADING.finditer(body, 0, i)]
+    if not heads or "Call Recorder: [" in body[heads[-1]:i]:
         return None
+    start = heads[-1]
     end = body.find("</div>", i)
     end = end + len("</div>") if end >= 0 else i + len(mark)
     if body[end:end + 1] == "\n":
         end += 1
     div = body.rfind("<div", 0, start)
-    if div >= 0 and body[div:start].replace("<div>", "").strip() == "":
+    if div >= 0 and re.fullmatch(r"(?:<div[^>]*>\s*)+", body[div:start] if body[div:start] else "x"):
         start = div   # the heading's own line
-    spacer = body.rfind("<div><br></div>", 0, start)
-    if spacer >= 0 and not body[spacer + len("<div><br></div>"):start].strip():
-        start = spacer
+    spacer = re.search(r"<div[^>]*>\s*<br\s*/?>\s*</div>\s*$", body[:start])
+    if spacer:
+        start = spacer.start()
     return body[:start] + body[end:]
 
 
@@ -1516,9 +1533,15 @@ def unroll_notes(v, d):
                 ok = False
                 continue
             g = run("get", nid)
-            new = cut_block(g.stdout, mark) if g.returncode == 0 else None
-            if new is None:
+            if g.returncode != 0:
                 ok = False
+                continue
+            new = cut_block(g.stdout, mark)
+            if new is None:
+                # Not where it should be (the owner changed it): never guessed at, and not tried
+                # again either, as another try finds the same.
+                print(f"a block of this call in a rolling note couldn't be told apart from the rest: remove the one "
+                      f"ending with \"{mark}\" by hand", file=sys.stderr)
                 continue
             fd, path = tempfile.mkstemp(prefix="callrec-unroll-", suffix=".html")
             try:
@@ -1729,9 +1752,13 @@ def unroll_folder(root, d):
             return False
         try:
             lines = _read(path).split("\n")
-            span = _block_span(lines, mark)
-        except (Unsure, OSError, RuntimeError):
+        except (Unsure, OSError):
             ok = False
+            continue
+        try:
+            span = _block_span(lines, mark)
+        except RuntimeError as e:   # edited by hand: the same next time, so not tried again
+            print(f"{os.path.basename(path)}: {e}", file=sys.stderr)
             continue
         if not span:
             continue
@@ -1767,6 +1794,7 @@ def unroll(c, d, before, dest=None):
 
 
 UNROLL_PENDING = ".unroll-pending.json"
+UNROLL_TRIES = 6   # the first try and the app's five retries of a delivery (20, 40, 60, 80 min, a start)
 
 
 def unroll_delivered(c, d, state, dests):
@@ -1801,10 +1829,17 @@ def _unroll_pending(c, d, pending):
         except Exception as e:
             gone = False
             print(f"could not take the call's blocks out of the rolling notes in {n}: {type(e).__name__}", file=sys.stderr)
-        if not gone:
-            left[n] = v
-            print(f"could not take the call's blocks out of the rolling notes in {n} (action items, people): "
-                  "tried again later", file=sys.stderr)
+        if gone:
+            continue
+        tries = (v.get("tries") if isinstance(v.get("tries"), int) else 0) + 1
+        if tries >= UNROLL_TRIES:
+            # Never a call retried for good over it: said once, and left to the owner.
+            print(f"gave up taking the call's blocks out of the rolling notes in {n} after {tries} tries: remove the "
+                  f"ones ending with \"{rollup.entry_marker(d)}\" by hand", file=sys.stderr)
+            continue
+        left[n] = {**v, "tries": tries}
+        print(f"could not take the call's blocks out of the rolling notes in {n} (action items, people): "
+              "tried again later", file=sys.stderr)
     path = os.path.join(d, UNROLL_PENDING)
     if left:
         util.atomic_write_json(path, left, indent=1, ensure_ascii=False)

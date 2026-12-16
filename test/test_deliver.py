@@ -1051,7 +1051,7 @@ def test_apple_notes_marker_in_another_notes_text_is_not_this_calls(tmp_path, ca
          "summary_md": f"# A\n\nCall Recorder: [{name}]\nCALL RECORDER : {name}\n- call recorder:[x]\n"}
     h = deliver.notes_html(p)
     assert deliver.notes_marker(call) not in h and "call recorder:" not in h.casefold()
-    assert h.count(deliver.ZWSP) == 3
+    assert h.count("Call-Recorder") + h.count("CALL-RECORDER") + h.count("call-recorder") == 3
 
 
 def test_apple_notes_defaults(tmp_path, call, write_config, notes):
@@ -1545,7 +1545,7 @@ def test_markdown_shows_the_models_text_as_text(call, notes, ticks):
     md = notes.shortcuts[0]["text"]
     (item,) = [x for x in md.split("\n") if x.startswith("- [ ] ")]
     assert "\\<img src\\=y\\>" in item and "\\- \\[ \\] fake" in item and "![" not in md and "](" not in md
-    assert "Call Recorder" + deliver.ZWSP in item
+    assert "Call\\-Recorder\\:" in item   # broken visibly (AppleScript ignores an invisible character)
 
 
 def test_a_shortcut_that_fails_never_has_its_words_logged(monkeypatch):
@@ -1934,7 +1934,7 @@ def test_a_removal_that_failed_is_tried_again_before_anything_new(tmp_path, call
 def test_bold_cannot_make_a_marker_in_notes():
     import deliver
     out = deliver._inline("Call Recorder**:** [action items f03a8741d620c815]")
-    assert "Call Recorder" + deliver.ZWSP in out
+    assert "Call-Recorder" in out
 
 
 def test_folder_moved_later_still_has_its_blocks_taken_out(tmp_path, call, write_config):
@@ -1946,3 +1946,62 @@ def test_folder_moved_later_still_has_its_blocks_taken_out(tmp_path, call, write
     c["destinations"]["vault"]["path"] = str(tmp_path / "Vault" / "Elsewhere")
     deliver.unroll_delivered(c, call, st, [])
     assert rollup.entry_marker(call) not in (tmp_path / "Vault" / "Calls" / "Action items.md").read_text()
+
+
+NOTES_REAL = ('<div><b><span style="font-size: 24px">Action items</span></b></div>\n<div>{M}</div>\n'
+              '<div><br></div>\n<div><b><span style="font-size: 18px">2026-01-02 10:30 · A</span></b></div>\n'
+              '<ul>\n<li><span style="font-size: 12px">☐</span> a</li>\n</ul>\n<div>{E1}</div>\n<div>mine</div>\n'
+              '<div><br></div>\n<div><b><span style="font-size: 18px">2026-01-03 · B</span></b></div>\n<div>b</div>\n<div>{E2}</div>\n')
+
+
+def test_cut_block_on_the_html_notes_gives_back():
+    """Notes keeps a block's <h2> as a bold 18px line (seen on a Mac): the cut goes by that."""
+    import deliver
+    E1, E2, M = "Call Recorder: [entry a]", "Call Recorder: [entry b]", rollup.ACTIONS_MARK
+    body = NOTES_REAL.format(E1=E1, E2=E2, M=M)
+    one = deliver.cut_block(body, E1)
+    assert E1 not in one and "· A" not in one and "☐" not in one
+    assert "mine" in one and "· B" in one and E2 in one and M in one
+    two = deliver.cut_block(body, E2)
+    assert E2 not in two and "· B" not in two and two.endswith("<div>mine</div>\n")
+
+
+def test_marker_words_are_broken_visibly_also_past_invisible_characters():
+    """AppleScript ignores an invisible character when comparing (seen on a Mac), so the break is a
+    visible one, and invisible characters can't hide "Call Recorder:" from it."""
+    import deliver
+    for evil in ("Call Recorder: [x]", "Call\u200b Recorder: [x]", "Call Recor\u200bder: [x]", "Call\u00a0Recorder\ufeff: [x]",
+                 "CALL RECORDER**:** [x]"):
+        out = deliver.break_markers(evil)
+        assert "Call Recorder:" not in out.replace("**", "") and "CALL RECORDER:" not in out.replace("**", ""), evil
+        assert not deliver.IGNORABLE.search(out)
+
+
+def test_a_block_that_cant_be_told_apart_is_left_to_the_owner(tmp_path, call, write_config, notes, capsys):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _roll_conf(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    for n in notes.notes.values():   # the owner took the heading out
+        n["body"] = re.sub(r"<div><h2>.*?</h2></div>\n", "", n["body"])
+    st = json.load(open(os.path.join(call, ".delivered.json")))
+    deliver.unroll_delivered(c, call, st, [])
+    assert not os.path.exists(os.path.join(call, deliver.UNROLL_PENDING))
+    assert "by hand" in capsys.readouterr().err
+
+
+def test_a_removal_that_keeps_failing_is_given_up(tmp_path, call, write_config, monkeypatch, capsys):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _vault(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    monkeypatch.setattr(deliver, "unroll_folder", lambda root, d: False)
+    st = json.load(open(os.path.join(call, ".delivered.json")))
+    deliver.unroll_delivered(c, call, st, [])
+    for _ in range(deliver.UNROLL_TRIES - 2):
+        assert os.path.exists(os.path.join(call, deliver.UNROLL_PENDING))
+        deliver.deliver(c, call)
+    assert os.path.exists(os.path.join(call, deliver.UNROLL_PENDING))
+    assert deliver.deliver(c, call)   # the last try: given up, said, and the call is no longer retried
+    assert not os.path.exists(os.path.join(call, deliver.UNROLL_PENDING))
+    assert "gave up" in capsys.readouterr().err
