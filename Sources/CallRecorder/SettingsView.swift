@@ -170,7 +170,9 @@ struct LocalModelCard: View {
         else if v.lowercased() == "lmstudio" { server = "lmstudio" }
         else { server = "url"; url = v }
         vision = (s["localVision"] as? Bool) ?? false
-        assignments = s["localTaskModels"] as? [String: String] ?? [:]
+        // Only the tasks shown here: an unknown key from a hand edit would stop every run once saved back.
+        let known = Set(Self.tasks.map(\.0))
+        assignments = (s["localTaskModels"] as? [String: String] ?? [:]).filter { known.contains($0.key) }
     }
 
     /// The same rule as codex_shim.LOCAL_URL: http(s), a host, no user:password@.

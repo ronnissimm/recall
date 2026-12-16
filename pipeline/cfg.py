@@ -318,6 +318,13 @@ def check(c):
     if isinstance(ls, str) and ls.strip() and ls.strip().lower() not in ("ollama", "lmstudio") \
             and not re.match(r"^https?://[^\s/@]+(/\S*)?$", ls.strip()):
         out.append('localServer must be "ollama", "lmstudio" or the server\'s http:// address (like http://localhost:8080/v1, no user:password@)')
+    tm = c.get("localTaskModels")
+    if tm is not None and not (isinstance(tm, dict) and all(
+            k in ("analysis", "filing", "refile", "explain", "summarize") and isinstance(v, str)
+            and not v.strip().startswith("-") and "\x00" not in v for k, v in tm.items())):
+        out.append("localTaskModels must be an object of task (analysis, filing, refile, explain, summarize) → model id")
+    elif tm and not (isinstance(c.get("localModel"), str) and c["localModel"].strip()):
+        out.append("localTaskModels needs a default localModel: without one no call is filed")
     if isinstance(c.get("localModel"), str) and c["localModel"].strip() and _provider(c) != "openai":
         out.append("localModel runs through Codex: set aiProvider to \"openai\" (Codex) to use it")
     if "aiProvider" in c and c["aiProvider"] not in ("claude", "openai"):

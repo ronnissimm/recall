@@ -276,4 +276,4 @@ It removes the app, both LaunchAgents, `~/Library/Application Support/CallRecord
 
 With Codex using a local server, open **Settings → AI → Local model → Models by task**. Choose model IDs available on that server. A blank entry inherits the default model. A combined analysis and filing session uses the filing assignment. Separate analysis sessions use the analysis assignment. Refiling, live explanations and live summaries each have their own choice.
 
-The server and vision setting apply to every assignment. The setup check tests the default model only. Resetting local model settings clears the assignments.
+The server and vision setting apply to every assignment. The setup check tests the default model only, so try a task once after assigning it a model. To stop using local models, clear the assignments (**Reset all tasks to default**, then **Save**) before clearing the default model.

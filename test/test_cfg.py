@@ -323,3 +323,12 @@ def test_check_knows_every_wait_the_app_reads():
     for k in ("stopGraceSeconds", "unknownStopGraceSeconds", "askStopGraceSeconds", "askTimeoutSeconds"):
         assert f"{k} must be a number ≥ 0" in bad
     assert cfg.check({"unknownStopGraceSeconds": 45, "askStopGraceSeconds": 10.5, "askTimeoutSeconds": 0}) == []
+
+
+def test_local_task_models_checked():
+    import cfg
+    ok = {"aiProvider": "openai", "localModel": "base", "localServer": "lmstudio"}
+    assert not cfg.check({**ok, "localTaskModels": {"analysis": "big:14b"}})
+    assert any("localTaskModels must be" in p for p in cfg.check({**ok, "localTaskModels": {"other": "x"}}))
+    assert any("localTaskModels must be" in p for p in cfg.check({**ok, "localTaskModels": {"analysis": "--help"}}))
+    assert any("needs a default localModel" in p for p in cfg.check({"localTaskModels": {"analysis": "x"}}))
