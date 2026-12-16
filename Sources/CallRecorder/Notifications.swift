@@ -77,6 +77,12 @@ extension AppController {
             await MainActor.run { self.makePrivate(dir) }
             return
         }
+        if response.notification.request.content.categoryIdentifier == "send",
+           let path = response.notification.request.content.userInfo["dir"] as? String {
+            // Clicked "Send this call?": the card again, so it can be answered.
+            await MainActor.run { self.askToSend(URL(fileURLWithPath: path, isDirectory: true)) }
+            return
+        }
         if ["share", "share-personal"].contains(response.notification.request.content.categoryIdentifier) {
             await MainActor.run { self.showMenuAtPointer() }   // clicked the banner itself: the menu has the choice
             return

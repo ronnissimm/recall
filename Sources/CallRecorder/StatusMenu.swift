@@ -248,6 +248,17 @@ extension AppController {
                 m.addItem(it)
             }
         }
+        let fm = FileManager.default
+        let sends = ((try? fm.contentsOfDirectory(at: config.recordingsURL, includingPropertiesForKeys: nil)) ?? [])
+            .filter { fm.fileExists(atPath: $0.appendingPathComponent(".send-ask.json").path) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        if !sends.isEmpty {
+            m.addItem(.separator())
+            for d in sends.prefix(5) {
+                let x = item("? Send this call: \(Self.callName(d))…", #selector(sendAskClicked(_:)))
+                x.representedObject = d
+                m.addItem(x)
+            }
+        }
         if !Config.problem.isEmpty { m.addItem(item("⚠︎ " + Config.problem + "…", #selector(openConfig))) }
         if routing.nowhere {
             m.addItem(item("⚠︎ Nowhere to file calls yet: they wait. Set up with \(AI.name)…", #selector(setUpWithClaude)))

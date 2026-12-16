@@ -239,13 +239,14 @@ def meta_title(meta, default="Call"):
 
 
 def personal_decision(d):
-    """The owner's answer to the personal-remarks question: "omit", "keep" or ""."""
+    """The owner's answer to the personal-remarks question: "omit" (leave them out), "keep" (share as
+    is), "private" (keep the call from where others read it) or ""."""
     try:
         with open(os.path.join(d, PERSONAL_DECISION), encoding="utf-8") as f:
             v = f.read(20).strip()
     except OSError:
         return ""
-    return v if v in ("omit", "keep") else ""
+    return v if v in ("omit", "keep", "private") else ""
 
 
 def left_out_remarks(d, c=None):
@@ -259,6 +260,17 @@ def left_out_remarks(d, c=None):
     else:
         return []
     return [x for x in v if isinstance(x, dict) and isinstance(x.get("quote"), str)][:8]
+
+
+def keep_omitted(c, d):
+    """With personalCheck "omit", the remarks the filing session found (personal.json) are kept as
+    the owner's answer, so a later delivery leaves them out whatever the setting is by then."""
+    if not isinstance(c, dict) or c.get("personalCheck") != "omit" or personal_decision(d):
+        return
+    v = [x for x in read_json(os.path.join(d, "personal.json"), [], list) if isinstance(x, dict) and isinstance(x.get("quote"), str)][:8]
+    if v:
+        atomic_write_json(os.path.join(d, PERSONAL_REMARKS), v, mode=0o600)
+        atomic_write_bytes(os.path.join(d, PERSONAL_DECISION), b"omit", 0o600)
 
 
 def left_out_times(d, c=None):

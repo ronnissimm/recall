@@ -259,11 +259,15 @@ def plan(c, d, t, choice=None):
             lines.append(f"Its Notion page moves to {words(place, r)} (the link stays the same)."
                          + (" Teammates no longer see it." if old_place == "shared" else "")
                          + (" Your team can see it there." if place == "shared" else ""))
+            if place == "shared" and util.personal_decision(d) == "private":
+                # The owner kept it private because of personal things they said: those are on the page.
+                out["warning"] = ("When this call was filed, you kept it private because of personal things you said. "
+                                  "They are on its page, and your team will see them.")
             import prep
             if place != old_place and place not in ("private", "local") and prep.holds_whole_brief(d):
                 # Filed while its notes were the owner's alone: its page holds the whole brief.
-                out["warning"] = ("Its page's Before the call section has your whole brief (how you met, open items, "
-                                  "what to raise) and moves with it. Delete that section in Notion if they shouldn't see it.")
+                out["warning"] = " ".join(x for x in (out["warning"], "Its page's Before the call section has your whole brief (how you met, open items, "
+                                  "what to raise) and moves with it. Delete that section in Notion if they shouldn't see it.") if x)
     elif cur["kind"] == "duplicate":
         out["action"] = "type"
         if old_place != place:
@@ -771,7 +775,8 @@ def _run(c, d, t, choice, p, r):
         tidy_destinations(c, d, dests)
         _rm(d, ".filed", "result.json", ".asking", "ask.json", ".guess-place", ".deliver-pending", ".skipped", "call.json", PAGE_FILE,
             ".was-waiting", ".deferred", ".other-mac.json", "waiting.json", ".auth-error",
-            ".needs-setup", ".needs-setup-told",
+            ".needs-setup", ".needs-setup-told", util.PERSONAL_DECISION, util.PERSONAL_REMARKS, "personal.json",
+            ".send-answers.json", ".send-ask.json",
             *[f".failed-{n}" for n in range(1, 10)], *[f".waiting-{n}" for n in range(1, 13)])
         if p["from"]["kind"] == "notfiled":
             _rm(d, ".claude_started")

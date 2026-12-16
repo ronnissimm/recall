@@ -81,7 +81,7 @@ FOLDER = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}_[A-Za-z0-9-]{1,80}(-[
 # over the whole call, so its files go too, and the follow-up draft and review page made from them.
 # .pages-left.json stays (the owner's note of pages failed tries left), and .claude_started too unless
 # the call was filed (an unfiled call's earlier try may have claimed a page the next one carries on).
-FILED_FILES = (".filed", "result.json", ".personal-decision", ".personal-remarks.json", ".asking", "ask.json", ".guess-place", ".deliver-pending", ".skipped", "call.json",
+FILED_FILES = (".filed", "result.json", ".personal-decision", ".personal-remarks.json", "personal.json", ".send-answers.json", ".send-ask.json", ".asking", "ask.json", ".guess-place", ".deliver-pending", ".skipped", "call.json",
                ".notion-page", ".was-waiting", ".deferred", ".other-mac.json", "waiting.json", ".auth-error",
                ".needs-setup", ".needs-setup-told", "summary.md", "feedback.md", "notes.json",
                "moments.json", "followup.json", "keyframes.json", "speakers.json", "earlier.md", "review.html", ".followup-opened",

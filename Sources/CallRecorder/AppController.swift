@@ -268,6 +268,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         UNUserNotificationCenter.current().setNotificationCategories(
             [UNNotificationCategory(identifier: "recording", actions: [explain, summarize], intentIdentifiers: [], options: []),
              UNNotificationCategory(identifier: "share", actions: [toTeam, mine], intentIdentifiers: [], options: []),
+             UNNotificationCategory(identifier: "send", actions: [], intentIdentifiers: [], options: []),
              UNNotificationCategory(identifier: "share-personal", actions: [leaveOut, asIs, mine], intentIdentifiers: [], options: []),
              UNNotificationCategory(identifier: "filed-team", actions: [unshare], intentIdentifiers: [], options: [])])
         // Calls that were waiting on an answer when the app last stopped.
