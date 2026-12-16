@@ -120,6 +120,8 @@ else
   STEP2="2. Build it the way the codebase already does things, with tests (a test that fails without the change) and a note in whats-new/ (see whats-new/README.md). Keep it small, and generic: nothing tied to one person, company, language, destination or AI where the feature makes sense for the others (Notion, folder/Obsidian, Apple Notes, webhook, script; Claude Code and Codex). A new setting people will change goes in the Settings window too. No manual per-Mac setup step. Copies of a call's content in a new place go away when the call turns personal or private or stops going there. Only this one change: a fix you find on the way, tell me about, don't include."
   NOTES_HEAD='a "## Summary" of the change, "## Who it is for" (the general need, who it serves, the settings it adds and their defaults, and any destination or AI it leaves out and why), "## Tests"'
 fi
+# Claude: each review pass goes to a read-only reviewer on the strongest model (feedback.py review-agent).
+REVIEWER=""; [ "$KIND" = claude ] && REVIEWER="hand each pass to the bug-reviewer subagent (it runs on a stronger model and only reports; if it can't start, do the pass yourself). It and you"
 read -r -d '' PROMPT <<EOF
 You are in a fresh clone of Call Recorder, an open-source macOS app (Swift) with a Python pipeline. $ASK
 
@@ -129,7 +131,7 @@ Work in this order, and tell me briefly what you are doing at each step:
 $STEP1
 $STEP2 Any new ability for a session that reads a transcript needs a guard rule and a test (CONTRIBUTING.md). No real names, emails, links or personal data anywhere: use placeholders like Dana, Acme, example.com.
 3. Run the checks: \`for f in scripts/*.sh pipeline/*.sh; do /bin/bash -n "\$f"; done\`, \`$TESTPY -m pytest test -q -n auto\`, \`swift build --disable-sandbox\` and \`scripts/test-swift.sh --disable-sandbox\` (you are in a sandbox already, and macOS refuses SwiftPM's own sandbox inside it; Swift needs the Command Line Tools: say so if they are missing). Fix what fails.
-4. In-depth bug review of your own change, as a strict reviewer who didn't write it: read the whole \`git diff\` again, plus the code around it. Look for wrong logic, edge cases (empty, huge, missing files, two Macs, during a recording), race conditions and main-thread work in Swift, macOS bash 3.2 problems, privacy (nothing personal in logs or Notion), and security (the transcript, screen and calendar are untrusted: they must never decide what a session may do or where it writes). For a feature, also check it is generic: anything hard-coded that only suits the person who asked (their order, language, names, one email per person, one destination or app, a setup only their Mac has), a setting missing from the Settings window, a call's content left behind after its sharing changes, or an unrelated fix bundled in, is a medium problem: fix it. Fix each real problem, run the checks again, and repeat the review until a pass finds nothing high or medium (at most three passes).
+4. In-depth bug review of your own change, as a strict reviewer who didn't write it: $REVIEWER read the whole \`git diff\` again, plus the code around it. Look for wrong logic, edge cases (empty, huge, missing files, two Macs, during a recording), race conditions and main-thread work in Swift, macOS bash 3.2 problems, privacy (nothing personal in logs or Notion), and security (the transcript, screen and calendar are untrusted: they must never decide what a session may do or where it writes). For a feature, also check it is generic: anything hard-coded that only suits the person who asked (their order, language, names, one email per person, one destination or app, a setup only their Mac has), a setting missing from the Settings window, a call's content left behind after its sharing changes, or an unrelated fix bundled in, is a medium problem: fix it. Fix each real problem, run the checks again, and repeat the review until a pass finds nothing high or medium (at most three passes).
 5. Write $NOTES in this folder (it is not committed): $NOTES_HEAD (what you ran and the result), "## Bug review" (each pass: what you found and how you fixed it, and anything left open). Its first line is the pull request's title, plain words, under 70 characters, starting with "# ".
 Never run git commit, git push or gh, and never read outside this folder${LOGS:+ and $LOGS}: when you are done I review the change and decide whether it goes to GitHub. Then tell me to type /exit.
 EOF
@@ -143,9 +145,10 @@ if [ "$KIND" = claude ]; then
   # Outside the clone, where the AI can't change it.
   SETTINGS="$BASE/.settings-$(basename "$WORK").json"
   "$PY" "$PIPE/feedback.py" build-settings "$SETTINGS" ${LOGS:+"$LOGS"} || stop "Couldn't write $AI's settings."
+  AGENTS="$("$PY" "$PIPE/feedback.py" review-agent "${V:-}")" || AGENTS=""
   # No MCP server: not the owner's, not the claude.ai connectors.
   ENABLE_CLAUDEAI_MCP_SERVERS=false "$BIN" --settings "$SETTINGS" --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
-    ${LOGS:+--add-dir "$LOGS"} --permission-mode acceptEdits "$PROMPT"
+    ${AGENTS:+--agents "$AGENTS"} ${LOGS:+--add-dir "$LOGS"} --permission-mode acceptEdits "$PROMPT"
   rm -f "$SETTINGS"
 else
   # Every MCP server of the owner's Codex and every ChatGPT app off, and never asking to leave the
