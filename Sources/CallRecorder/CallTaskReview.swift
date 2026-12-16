@@ -45,6 +45,14 @@ enum CallReviewTask: String, CaseIterable {
 
     static func permitted(_ folder: URL) -> Bool {
         let fm = FileManager.default
+        // The local transcript still contains remarks omitted from shared notes.
+        if fm.fileExists(atPath: folder.appendingPathComponent(".personal-decision").path) { return false }
+        for name in ["personal.json", ".personal-remarks.json"] {
+            let url = folder.appendingPathComponent(name)
+            guard fm.fileExists(atPath: url.path) else { continue }
+            guard let data = read(url), let remarks = try? JSONSerialization.jsonObject(with: data) as? [Any],
+                  remarks.isEmpty else { return false }
+        }
         for name in ["meta.json", "result.json", "call.json", "ask.json", ".call-type"] {
             let url = folder.appendingPathComponent(name)
             if name != "meta.json", name != "result.json", !fm.fileExists(atPath: url.path) { continue }
@@ -55,7 +63,7 @@ enum CallReviewTask: String, CaseIterable {
                 type = value
             } else {
                 guard let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      row["personal"] as? Bool != true else { return false }
+                      row["personal"] as? Bool != true, (row["personal"] as? [Any] ?? []).isEmpty else { return false }
                 type = row["call_type"] as? String ?? ""
                 if name == "result.json" && type.isEmpty { return false }
             }

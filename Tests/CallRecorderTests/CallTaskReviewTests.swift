@@ -40,6 +40,21 @@ struct CallTaskReviewTests {
         }
     }
 
+    @Test func flaggedRemarksBlockReview() throws {
+        for marker in [".personal-decision", "personal.json", ".personal-remarks.json", "ask.json"] {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try Data("{}".utf8).write(to: folder.appendingPathComponent("meta.json"))
+            try Data(#"{"call_type":"business"}"#.utf8).write(to: folder.appendingPathComponent("result.json"))
+            #expect(CallReviewTask.permitted(folder))
+            let remarks = #"[{"quote":"Synthetic remark"}]"#
+            let value = marker == "ask.json" ? "{\"personal\":\(remarks)}" : marker == ".personal-decision" ? "omit" : remarks
+            try Data(value.utf8).write(to: folder.appendingPathComponent(marker))
+            #expect(!CallReviewTask.permitted(folder))
+        }
+    }
+
     @Test func recheckPrivacyAndRejectLinkedTranscripts() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
