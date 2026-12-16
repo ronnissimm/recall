@@ -155,6 +155,8 @@ What you give up:
 - **Slower.** A long call needs 64k or more of context and can take many minutes on a laptop; the live answers and the brief at the start of a call may run out of time.
 - **A server that isn't on this Mac** (an `http://` address elsewhere) gets the call's text; **Check everything** says so. A `localServer` that isn't an address stops the calls rather than sending them to OpenAI.
 
+**Review one task with Codex.** In **Home → Recent calls → …**, choose **Review a task with Codex** on a completed, non-personal call with a transcript. Choose a task, trim the transcript and optionally specify an OpenAI model ID. Review the complete prompt before clicking **Send once to OpenAI**. This sends that text to OpenAI even when automatic processing is local. The reply stays in the window. Your saved notes and task assignments stay unchanged. This requires Codex as your chosen AI, a signed native Codex executable supporting isolated sessions and ChatGPT sign-in in the default Codex folder. A custom CODEX_HOME blocks sending.
+
 **Some tasks on OpenAI.** Under **Models by task**, tick **OpenAI** beside a task (separate call analysis, filing, re-filing, live explanation, live summary) to run just that task on OpenAI's models, signed in to Codex, while the rest stay local (`localCloudTasks`). A call analysed and filed by one session counts as filing; key screenshots come back only when both analysis and filing are ticked. That task gets web search again, and the call's text for it goes to OpenAI. **Check everything** checks the Codex sign-in then.
 
 ### Connections
