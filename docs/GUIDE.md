@@ -271,3 +271,9 @@ Check a settings file with `~/Library/Application\ Support/CallRecorder/venv/bin
 
 It removes the app, both LaunchAgents, `~/Library/Application Support/CallRecorder` (settings, Whisper, the update copy and key, the app's signing keychain, your voice key) and the logs. It asks before deleting your recordings in `~/CallRecordings`, and keeps them unless you type `delete`; even then it deletes only the call folders Recall made, and anything else in that folder stays. Claude Code keeps its own record of each session that filed a call, with the transcript it read, in `~/.claude/projects`: the uninstaller lists those folders and asks before deleting them too (Codex keeps none). It prints the commands that reset the macOS permissions and the app's preferences (`tccutil reset All org.callrecorder.app; defaults delete org.callrecorder.app`) and that delete the Whisper model from Hugging Face's shared cache (`~/.cache/huggingface`, about 1.5 GB) instead of running them.
 
+
+## Local models by task
+
+With Codex using a local server, open **Settings → AI → Local model → Models by task**. Choose model IDs available on that server. A blank entry inherits the default model. A combined analysis and filing session uses the filing assignment. Separate analysis sessions use the analysis assignment. Refiling, live explanations and live summaries each have their own choice.
+
+The server and vision setting apply to every assignment. The setup check tests the default model only. Resetting local model settings clears the assignments.

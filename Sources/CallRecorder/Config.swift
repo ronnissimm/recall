@@ -378,24 +378,30 @@ struct Config: Codable {
     /// be read this time: nothing is lost then.
     @discardableResult
     static func set(_ key: String, _ value: Any, in fileURL: URL = Config.fileURL) -> Bool {
+        setMany([key: value], in: fileURL)
+    }
+
+    /// Save a model, its server and assignments as one settings change.
+    @discardableResult
+    static func setMany(_ values: [String: Any], in fileURL: URL = Config.fileURL) -> Bool {
         return withLock(beside: fileURL) { () -> Bool in
             var user: [String: Any] = [:]
             if FileManager.default.fileExists(atPath: fileURL.path) {
                 guard let data = try? Data(contentsOf: fileURL) else {
-                    Log.write("settings: not changing \(key): config.json can't be read")
+                    Log.write("settings: not changing \(values.keys.sorted()): config.json can't be read")
                     return false
                 }
                 guard let u = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-                    Log.write("settings: not changing \(key): config.json is not valid JSON")
+                    Log.write("settings: not changing \(values.keys.sorted()): config.json is not valid JSON")
                     return false
                 }
                 user = u
             }
-            user[key] = value
+            for (key, value) in values { user[key] = value }
             guard let d = try? JSONSerialization.data(withJSONObject: user, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
                   PrivateFile.write(d, to: fileURL) else { return false }
             // The key only: a value can be a secret (calendarLinks).
-            Log.write("settings: \(key) changed")
+            Log.write("settings: \(values.keys.sorted()) changed")
             return true
         }
     }

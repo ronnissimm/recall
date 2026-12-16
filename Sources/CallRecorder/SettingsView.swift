@@ -155,6 +155,11 @@ struct LocalModelCard: View {
     @State private var server = "ollama"
     @State private var url = ""
     @State private var vision = false
+    @State private var assignments: [String: String] = [:]
+    private static let tasks = [
+        ("analysis", "Separate call analysis"), ("filing", "Filing and combined calls"),
+        ("refile", "Re-filing"), ("explain", "Live explanation"), ("summarize", "Live summary")
+    ]
     @State private var note = ""
 
     private func load() {
@@ -165,6 +170,7 @@ struct LocalModelCard: View {
         else if v.lowercased() == "lmstudio" { server = "lmstudio" }
         else { server = "url"; url = v }
         vision = (s["localVision"] as? Bool) ?? false
+        assignments = s["localTaskModels"] as? [String: String] ?? [:]
     }
 
     /// The same rule as codex_shim.LOCAL_URL: http(s), a host, no user:password@.
@@ -177,19 +183,31 @@ struct LocalModelCard: View {
     private func save() {
         let m = name.trimmingCharacters(in: .whitespaces)
         let where_ = server == "url" ? url.trimmingCharacters(in: .whitespaces) : server
-        // Turning it off (no name) always saves; a model needs a server that is one, or the calls
-        // would stop (the pipeline refuses to fall back to OpenAI).
         if !m.isEmpty && server == "url" && !LocalModelCard.serverAddress(where_) {
             note = "Give the server's address, like http://localhost:8080/v1"
             return
         }
-        var ok = Config.set("localVision", vision) && Config.set("localModel", m)
-        if !m.isEmpty || server != "url" { ok = Config.set("localServer", where_) && ok }
+        let routes = assignments.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.value.isEmpty }
+        if routes.values.contains(where: { $0.hasPrefix("-") || $0.contains("\0") }) {
+            note = "Check the model IDs under Models by task."
+            return
+        }
+        if m.isEmpty && !routes.isEmpty {
+            note = "Enter a default local model or reset the task assignments before switching to OpenAI."
+            return
+        }
+        var values: [String: Any] = ["localVision": vision, "localModel": m, "localTaskModels": routes]
+        if !m.isEmpty || server != "url" { values["localServer"] = where_ }
+        guard Config.setMany(values) else {
+            note = "Could not save the local model settings."
+            return
+        }
         // A local model runs through Codex: picking one is choosing Codex (and calls waiting on a
         // sign-in go again).
         if !m.isEmpty && AI.provider != .openai { model.actions.chooseAI(.openai) }
-        note = !ok ? "Couldn't save: check the settings file" : m.isEmpty ? "Off: Codex uses OpenAI's models"
-            : "Saved: \(m) writes your notes, with the limits above. Run Check everything to test it."
+        note = m.isEmpty ? "Off: Codex uses OpenAI's models"
+            : "Saved. Check everything tests the default model. Try each assigned task to check its model."
     }
 
     var body: some View {
@@ -216,7 +234,20 @@ struct LocalModelCard: View {
                 }.labelsHidden().fixedSize()
                 if server == "url" { TextField("http://localhost:8080/v1", text: $url).frame(maxWidth: 220) }
             }
-            Toggle("The model can see images (screenshots from the call)", isOn: $vision)
+            DisclosureGroup("Models by task") {
+                Note("Enter model IDs from the same server. Blank fields use the default model above. When one session analyses and files a call, it uses the filing model.")
+                ForEach(Self.tasks, id: \.0) { task, label in
+                    HStack {
+                        Text(label)
+                        Spacer()
+                        TextField("Default", text: Binding(get: { assignments[task] ?? "" },
+                                                           set: { assignments[task] = $0 })).frame(maxWidth: 220)
+                            .accessibilityLabel(label)
+                    }
+                }
+                Button("Reset all tasks to default") { assignments.removeAll() }
+            }
+            Toggle("All selected models can see images (screenshots from the call)", isOn: $vision)
             HStack {
                 Button("Save") { save() }.buttonStyle(.bordered)
                 if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
