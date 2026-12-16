@@ -504,7 +504,10 @@ extension AppController {
         c.title = title
         c.body = text
         c.labelled = !problem
-        c.bodyLines = 36   // sectioned, up to about 280 words: cut rather than too tall for a laptop screen
+        // Shown whole, never cut: the model aims at about 220 words (280 for several guests) and
+        // brief.py drops its least important lines past 300/340. On a screen too short for it the
+        // body scrolls inside the card.
+        c.scrolls = true
         c.footer = sources.isEmpty ? "" : "Checked: " + sources.joined(separator: ", ")
         return c
     }

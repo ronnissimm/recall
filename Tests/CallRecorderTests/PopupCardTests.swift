@@ -69,14 +69,19 @@ import Foundation
         #expect(text == "Sam Lee, CTO.\n\nTO RAISE\n•  the pilot")
     }
 
-    @Test func briefRowsShareTheLineBudget() {
-        let rows = CardView.rows("Sam Lee, CTO.\n\n## To raise\n- the pilot\n- " + String(repeating: "x", count: 120), budget: 4, perLine: 54)
-        #expect(rows.map(\.text) == ["Sam Lee, CTO.", "## To raise", "the pilot", String(repeating: "x", count: 120)])
-        #expect(rows.map(\.point) == [false, false, true, true])
+    @Test func briefRowsAreAllShown() {
+        let long = String(repeating: "x", count: 400)
+        let text = "Sam Lee, CTO.\n\n## To raise\n- the pilot\n- " + long + "\n" + Array(repeating: "Met: line", count: 60).joined(separator: "\n")
+        let rows = CardView.rows(text)
+        #expect(rows.count == 64)   // every line, however long the brief
+        #expect(Array(rows.map(\.text).prefix(4)) == ["Sam Lee, CTO.", "## To raise", "the pilot", long])
+        #expect(Array(rows.map(\.point).prefix(5)) == [false, false, true, true, false])
         #expect(rows[1].heading && rows[1].index == 1)
-        #expect(rows[3].lines == 1)   // needs 3 lines, 1 left
-        #expect(CardView.rows("a\nb\nc", budget: 2).count == 2)
-        #expect(CardView.rows("a\nb\nc", budget: 0).count == 3)
+        let card = AppController.briefCard(title: "Sam Lee", text: text)
+        #expect(card.scrolls && card.bodyLines == 0)
+        // Scrolls only past the screen's height, less room for the rest of the card.
+        #expect(CardView.bodyMaxHeight(screen: 875) == 683)
+        #expect(CardView.bodyMaxHeight(screen: 300) == 200)
     }
 
     @Test func longQuotesKeepTheirEnd() {

@@ -17,7 +17,8 @@ import SwiftUI
 ///   ───────────── countdown bar
 ///
 /// Every piece but the eyebrow is optional. Long text wraps and is cut with "…" at a fixed number
-/// of lines; buttons that don't fit on one row go one under the other: nothing runs off the card.
+/// of lines, except the brief, shown whole and scrolling inside the card on a screen too short for
+/// it; buttons that don't fit on one row go one under the other: nothing runs off the card.
 struct CardContent {
     enum Kind {
         case ready, ask, join, brief, explain, summary, record, info, problem
@@ -91,8 +92,12 @@ struct CardContent {
     /// Body lines that start with a short "Label: " (the brief's "Last time (12 Nov): ", "Raise: ")
     /// get the label in bold.
     var labelled = false
-    /// Lines of the body shown at most (the rest is cut with "…"); 0: no limit.
+    /// Lines of the body shown at most (the rest is cut with "…"); 0: no limit. Not for a labelled
+    /// body (the brief), which is always shown whole.
     var bodyLines = 0
+    /// The body is shown whole, and scrolls inside the card when the card would be taller than the
+    /// screen (the brief): never cut, never off the card.
+    var scrolls = false
     var notes: [Note] = []
     var footer: String = ""
     /// Buttons, the first one the main one (drawn filled, on the right). Pressing one closes the card.
@@ -166,27 +171,24 @@ struct CardView: View {
                     .overlay(alignment: .leading) { Rectangle().fill(c.kind.tint.opacity(0.6)).frame(width: 2) }
             }
             if !c.body.isEmpty, c.labelled {
-                // One row a line, so a point wraps under its own text (a hanging indent) and items
-                // get a little air between them; the rows share the card's line budget.
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(Self.rows(c.body, budget: c.bodyLines).enumerated()), id: \.offset) { _, r in
-                        Group {
-                            if r.point {
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Text("•")
-                                    Text(Self.labelled(r.text)).lineLimit(r.lines)
-                                }
-                            } else {
-                                Text(Self.labelled(r.text)).lineLimit(r.lines)
-                            }
+                if c.scrolls {
+                    // Whole when it fits under the cap; past it, the cap's height with the rest a scroll away.
+                    CappedHeight(max: Self.bodyMaxHeight()) {
+                        ViewThatFits(in: .vertical) {
+                            rowsView(c.body)
+                            // Faded at the bottom edge: there is more below. The padding lets the last
+                            // line clear the fade once scrolled to the end.
+                            ScrollView(.vertical) { rowsView(c.body).padding(.trailing, 10).padding(.bottom, 36) }
+                                .scrollIndicators(.visible)
+                                .mask(LinearGradient(stops: [.init(color: .black, location: 0),
+                                                             .init(color: .black, location: 0.95),
+                                                             .init(color: .black.opacity(0.1), location: 1)],
+                                                     startPoint: .top, endPoint: .bottom))
                         }
-                        .padding(.top, r.heading && r.index > 0 ? 8 : 0)
                     }
+                } else {
+                    rowsView(c.body)
                 }
-                .font(.system(size: 12.5))
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
             } else if !c.body.isEmpty {
                 Text(AttributedString(c.body))
                     .font(.system(size: 12.5))
@@ -365,27 +367,48 @@ struct CardView: View {
         return out
     }
 
-    struct Row { var text: String; var point: Bool; var heading: Bool; var index: Int; var lines: Int? }
+    struct Row { var text: String; var point: Bool; var heading: Bool; var index: Int }
 
-    /// A labelled body's rows: one per non-empty line, a point without its bullet. `budget` (0: no
-    /// limit) is the card's line cap, shared out by an estimate of about 54 characters a line; rows
-    /// past it are left out and the last one kept is cut to what is left.
-    nonisolated static func rows(_ text: String, budget: Int, perLine: Int = 54) -> [Row] {
+    /// A labelled body's rows: one per non-empty line, a point without its bullet. All of them: the
+    /// brief is never cut (the model keeps it short, brief.py drops its least important lines).
+    nonisolated static func rows(_ text: String) -> [Row] {
         let lines = text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        var out: [Row] = []
-        var left = budget
-        for (i, line) in lines.enumerated() {
+        return lines.enumerated().map { i, line in
             let p = bullet(of: line)
-            var r = Row(text: p ?? line, point: p != nil, heading: heading(of: line) != nil, index: i, lines: nil)
-            if budget > 0 {
-                if left <= 0 { break }
-                let need = max(1, (r.text.count + perLine - 1) / perLine)
-                if need > left { r.lines = left }
-                left -= need
-            }
-            out.append(r)
+            return Row(text: p ?? line, point: p != nil, heading: heading(of: line) != nil, index: i)
         }
-        return out
+    }
+
+    /// A labelled body, one row a line, so a point wraps under its own text (a hanging indent) and
+    /// items get a little air between them.
+    @ViewBuilder func rowsView(_ body: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(Self.rows(body).enumerated()), id: \.offset) { _, r in
+                Group {
+                    if r.point {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text("•")
+                            Text(Self.labelled(r.text))
+                        }
+                    } else {
+                        Text(Self.labelled(r.text))
+                    }
+                }
+                .padding(.top, r.heading && r.index > 0 ? 8 : 0)
+            }
+        }
+        .font(.system(size: 12.5))
+        .lineSpacing(2)
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled)
+    }
+
+    /// The tallest a scrolling body is shown before it scrolls: the screen's height less room for the
+    /// rest of the card (header, a two-line title, footer, buttons: about 140), the recording badge
+    /// (32, whether or not it shows, so the card doesn't change as a call starts) and the margins (20).
+    nonisolated static func bodyMaxHeight(screen: CGFloat? = nil) -> CGFloat {
+        let h = screen ?? MainActor.assumeIsolated { NSScreen.main?.visibleFrame.height } ?? 800
+        return max(200, h - 192)
     }
 
     /// "About" for "## About" (one to four #); nil when the line isn't a heading.
@@ -668,4 +691,22 @@ private final class HoverView: NSVisualEffectView {
     }
     override func mouseEntered(with event: NSEvent) { onHover?(true) }
     override func mouseExited(with event: NSEvent) { onHover?(false) }
+}
+
+
+/// Its one subview at its own height up to `max`, and at `max` past that: the subview (a
+/// ViewThatFits of the text and the text in a scroll view) then picks the scroll view.
+struct CappedHeight: Layout {
+    var max: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let s = subviews.first else { return .zero }
+        let natural = s.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: proposal.width ?? natural.width, height: min(natural.height, max))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+                              proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
 }
