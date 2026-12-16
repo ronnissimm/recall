@@ -105,6 +105,7 @@ BUDGET_SECONDS = 210      # every run together: the app waits for a brief writte
 # the owner's own, even when the calendar doesn't mark it as theirs.
 OWNER_SHARE, OWNER_MIN_CALLS = 0.6, 5
 REGULAR_MIN_CALLS = 3
+MOST_WORDS, MOST_WORDS_MANY = 300, 340   # the brief's ceiling (one guest, several): what the card shows whole
 MOST_COMPANIES = 3        # companies the web run searches about (news, funding), two searches each
 LOOPS_DAYS, LOOPS_CALLS, MOST_LOOPS = 120, 8, 12   # open items: from how far back, how many calls, how many
 NOTION_TOOLS = (NOTION + "notion-search", NOTION + "notion-fetch")
@@ -116,7 +117,7 @@ SYSTEM = """You are a briefing assistant for {owner}. About {owner} and their ca
 
 You get who the call is with (from the calendar invite or the contact card), notes from earlier calls with them filed on {owner}'s Mac, earlier calendar meetings with them, and any other notes {owner}'s own sources returned.{lookups}
 
-Reply in plain text, at most {words} words, no preamble, no bold, links or blank lines, and no list of sources at the end (the card names them). {owner} skims it, so use this shape: a first line, then up to three sections, each opened by a line of its own that starts with "## ", and short "Label: " lines under it. Write a section's heading only when a line under it says something:
+Reply in plain text, about {words} words: more is fine when every extra line is specific and useful, but never over {most} words. When you have more than fits, leave out what matters least for this call (a side detail before why the meeting was set or an open promise), never just the end. Put the most important line first in each section. No preamble, no bold, links or blank lines, and no list of sources at the end (the card names them). {owner} skims it, so use this shape: a first line, then up to three sections, each opened by a line of its own that starts with "## ", and short "Label: " lines under it. Write a section's heading only when a line under it says something:
 - First line: who they are: name, plus role and company when known (and the relationship in a few words if the notes say, such as "customer since March" or "3rd call").
 - "## About", then:
   - "Company: " what their company does, its stage or size, and recent public news (money raised with the amount and when, a launch, an acquisition, a new market), each with its month, only from web results or other public sources; what mail, messages, a CRM or earlier calls say about their company goes under "Where things stand" instead. At most two sentences; never what they are not, or what you found nothing about.
@@ -1007,13 +1008,14 @@ def build(inp, c, owner, calls=None):
     if invite:
         parts.append(f"The invite's description (written by whoever sent it):\n<<<\n{invite}\n>>>")
     # Sectioned (who, about, where things stand, to raise): longer than a glance, still one card.
-    words = 220 if len(people) <= 1 else 280
+    words = 220 if len(people) <= 1 else 280   # a target, not a limit: a richer brief may run longer
+    ceiling = MOST_WORDS if len(people) <= 1 else MOST_WORDS_MANY   # never longer: fit() trims to it
     # The email lookup reads more; the web search also looks each company up.
     n = min(16, 2 * len(items) + 2 + (2 if EMAIL_ITEM in items else 0) + (2 * companies(people) if web else 0))
 
     def look(its, most):
         return LOOKUPS.format(n=most, owner=owner, items="\n".join(i.replace("{owner}", owner) for i in its)) if its else ""
-    fill = dict(owner=owner, about=about(c), language=language_rule(c), words=words)
+    fill = dict(owner=owner, about=about(c), language=language_rule(c), words=words, most=ceiling)
     write = f"Write {owner}'s brief for this call."
     b = {"system": SYSTEM.format(lookups=look(items, n), **fill), "plain": SYSTEM.format(lookups="", **fill),
          "user": "\n\n".join(parts + linked + [write]), "linked": linked, "tools": tools, "web": web, "sources": sources, "lookups": looked_up,
@@ -1358,6 +1360,61 @@ def drop_filler(answer, ignore=()):
     return "\n".join(keep)
 
 
+# What a brief over its ceiling loses first: the side details, then the less pressing points, never
+# who they are, the company, why the meeting was set or the first point to raise. Lower goes first.
+RANK = (("also there", 0), ("background", 1), ("met", 2), ("open, them", 3), ("deal", 4), ("last time", 5),
+        ("open, you", 6), ("company", 8), ("why now", 9))
+
+
+def rank(line, nth_point):
+    """How much a brief line matters (higher stays longer); None: never dropped."""
+    b = BULLET.match(line)
+    if b and not LABEL.match(line):
+        return None if nth_point == 0 else 7 - min(nth_point, 2)   # the 2nd point before the 3rd
+    m = re.match(r"^\s*(?:[-*•]\s*)?([^:\n]{1,40}):", line)
+    label = m.group(1).strip().lower() if m else ""
+    for name, r in RANK:
+        if label.startswith(name):
+            return None if r >= 8 else r
+    return 5   # a line with another label: in the middle
+
+
+def count_words(text):
+    return len([w for w in text.split() if w.strip("#-•*")])
+
+
+def fit(brief, most):
+    """The brief at most `most` words, by dropping whole lines that matter least (RANK), never by
+    cutting the end: the first line, Company, Why now and the first point to raise always stay.
+    A heading left with nothing under it goes too."""
+    lines = brief.splitlines()
+    if count_words(brief) <= most or len(lines) < 2:
+        return brief
+    ranked, nth = [], 0
+    for i, l in enumerate(lines[1:], 1):
+        if HEADING.match(l):
+            if "raise" in l.lower():
+                nth = 0
+            continue
+        r = rank(l, nth)
+        if BULLET.match(l) and not LABEL.match(l):
+            nth += 1
+        if r is not None:
+            ranked.append((r, -i, i))   # the same rank: the later line goes first
+    gone = set()
+    for _, _, i in sorted(ranked):
+        if count_words("\n".join(l for j, l in enumerate(lines) if j not in gone)) <= most:
+            break
+        gone.add(i)
+    kept = [l for j, l in enumerate(lines) if j not in gone]
+    out = [kept[0]] if kept else []
+    for j, l in enumerate(kept[1:], 1):
+        if HEADING.match(l) and (j + 1 >= len(kept) or HEADING.match(kept[j + 1])):
+            continue
+        out.append(l)
+    return "\n".join(out)
+
+
 def language_rule(c):
     from build_prompt import output_language
     v = output_language(c)
@@ -1669,7 +1726,10 @@ def main():
         answer, ok = run(plain(b), 45)
         b["sources"] = unchecked(b["sources"], WEB, b.get("lookups") or [])
     trace(f"done: {'written' if ok else 'not written'}; sources: {', '.join(b['sources']) or 'none'}")
-    emit({"title": title, "answer": drop_filler(answer, filler_names(b, c, owner)) if ok else answer, "sources": b["sources"], "ok": ok})
+    if ok:
+        most = MOST_WORDS if len(b.get("people") or []) <= 1 else MOST_WORDS_MANY
+        answer = fit(drop_filler(answer, filler_names(b, c, owner)), most)
+    emit({"title": title, "answer": answer, "sources": b["sources"], "ok": ok})
 
 if __name__ == "__main__":
     main()

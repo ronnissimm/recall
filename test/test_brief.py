@@ -1112,3 +1112,27 @@ def test_planned_searches_pass_the_guard_and_cover_the_company(tmp_path):
                                                                   for p in people]}))
     for q in qs:
         assert search_guard.check({"tool_input": {"query": q}}, str(tmp_path), topics=search_guard.COMPANY_TOPICS) is None, q
+
+
+def test_fit_drops_least_important_lines_never_the_end():
+    long = "word " * 40
+    b = ("Dana Levi, VP Sales at Northwind.\n## About\nCompany: Northwind makes billing software.\n"
+         f"Background: {long}\nAlso there: Avi Cohen, CTO.\n## Where things stand\nWhy now: they asked for pricing.\n"
+         "Open, you: send the report (12 Nov).\n## To raise\n- ask about the rollout\n"
+         f"- second point {long}\n- third point")
+    assert brief.fit(b, 500) == b                       # under the ceiling: as written
+    out = brief.fit(b, 40)
+    assert brief.count_words(out) <= 40
+    for kept in ("Dana Levi", "Company:", "Why now:", "- ask about the rollout", "## To raise"):
+        assert kept in out, kept
+    for gone in ("Background:", "Also there:", "second point"):
+        assert gone not in out, gone
+    # Only the must-keep lines left: a section with nothing under it loses its heading.
+    tight = brief.fit("Who they are.\n## About\nBackground: " + long + "\n## To raise\n- the point", 10)
+    assert "## About" not in tight and tight.endswith("## To raise\n- the point")
+
+
+def test_prompt_gives_a_target_and_a_ceiling():
+    b = brief.build({"attendees": [{"name": "Dana Levi", "email": "dana@northwind.example"}]}, {}, "Ron")
+    assert "about 220 words" in b["plain"] and f"never over {brief.MOST_WORDS} words" in b["plain"]
+    assert "never just the end" in b["plain"]
