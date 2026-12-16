@@ -483,19 +483,34 @@ def payload(c, d, include, event="call.filed", pictures=False):
 TURN_TIME = re.compile(r"^\[(\d+):(\d+)(?::(\d+))?\] ")
 
 
+def _secs(t):
+    p = [int(x) for x in t.split(":")]
+    return p[0] * 3600 + p[1] * 60 + p[2] if len(p) == 3 else p[0] * 60 + p[1]
+
+
 def leave_out(text, times):
-    """The transcript with the words of each turn at `times` ("12:03", the remarks the owner left
-    out: util.left_out_times) replaced by "[left out]"; the speaker and time stay."""
+    """The transcript with the words of the turn at each of `times` ("12:03", the remarks the owner
+    left out: util.left_out_times) replaced by "[left out]": the turn starting then, or else the one
+    before it, where the remark was said. The speaker and time stay."""
     if not times or not text:
         return text
-    out = []
-    for line in text.split("\n"):
+    lines = text.split("\n")
+    starts = []   # (seconds, line index) of each turn
+    for i, line in enumerate(lines):
         m = TURN_TIME.match(line)
-        if m and line[1:m.end() - 2] in times:
-            who, sep, _ = line[m.end():].partition(": ")
-            line = line[:m.end()] + (who + sep if sep else "") + "[left out]"
-        out.append(line)
-    return "\n".join(out)
+        if m:
+            starts.append((_secs(line[1:m.end() - 2]), i))
+    hit = set()
+    for t in times:
+        s = _secs(t)
+        before = [i for at, i in starts if at <= s]
+        if before:
+            hit.add(before[-1])
+    for i in hit:
+        line = lines[i]
+        m = TURN.match(line) or TURN_TIME.match(line)
+        lines[i] = line[:m.end()] + "[left out]"
+    return "\n".join(lines)
 
 
 def mark_screens(text, shots):

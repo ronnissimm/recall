@@ -478,11 +478,18 @@ extension AppController {
         guard ["shared", "private", "omit"].contains(given), fm.fileExists(atPath: dir.appendingPathComponent(".asking").path) else { return }
         let personal = PersonalRemarks.list(dir)
         let choice = given == "omit" ? "shared" : given
-        if !personal.isEmpty || given == "omit" {
-            // What the next run reads (util.personal_decision / left_out_remarks), kept after ask.json goes.
-            if let data = try? JSONSerialization.data(withJSONObject: personal) { _ = PrivateFile.write(data, to: dir.appendingPathComponent(".personal-remarks.json")) }
-            let answer = given == "omit" ? "omit" : "keep"
-            _ = PrivateFile.write(Data(answer.utf8), to: dir.appendingPathComponent(".personal-decision"))
+        let decision = dir.appendingPathComponent(".personal-decision")
+        if given == "omit" {
+            // What the next run reads (util.personal_decision / left_out_remarks), kept after ask.json
+            // goes. Nothing to leave out (a stale notification), or not saved: no answer, ask again.
+            guard !personal.isEmpty, let data = try? JSONSerialization.data(withJSONObject: personal),
+                  PrivateFile.write(data, to: dir.appendingPathComponent(".personal-remarks.json")),
+                  PrivateFile.write(Data("omit".utf8), to: decision) else { return }
+        } else if given == "shared", !personal.isEmpty {
+            guard PrivateFile.write(Data("keep".utf8), to: decision) else { return }
+        } else if given == "private" {
+            // Keeping it private answers nothing about the remarks: a later move to the team asks again.
+            try? FileManager.default.removeItem(at: decision)
         }
         try? choice.write(to: dir.appendingPathComponent(".share-decision"), atomically: true, encoding: .utf8)
         try? fm.removeItem(at: dir.appendingPathComponent(".asking"))

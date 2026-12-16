@@ -2100,7 +2100,7 @@ def test_left_out_remarks_leave_the_transcript(tmp_path):
     import deliver
     import util
     d = str(tmp_path)
-    text = "[00:01] Alex: hi\n[12:03] Alex: my back hurts\n[1:02:03] Dana: ok"
+    text = "[00:01] **Alex:** hi\n[12:00] **Alex:** so: my back hurts\n[1:02:03] **Dana:** ok"
     assert deliver.leave_out(text, set()) == text
     with open(os.path.join(d, util.PERSONAL_REMARKS), "w") as f:
         json.dump([{"t": "12:03", "quote": "my back hurts"}, {"t": "../x", "quote": "y"}], f)
@@ -2108,4 +2108,6 @@ def test_left_out_remarks_leave_the_transcript(tmp_path):
     with open(os.path.join(d, util.PERSONAL_DECISION), "w") as f:
         f.write("omit\n")
     assert util.left_out_times(d) == {"12:03"}
-    assert deliver.leave_out(text, util.left_out_times(d)) == "[00:01] Alex: hi\n[12:03] Alex: [left out]\n[1:02:03] Dana: ok"
+    # Said in the turn that started at 12:00; the speaker and time stay.
+    assert deliver.leave_out(text, util.left_out_times(d)) == "[00:01] **Alex:** hi\n[12:00] **Alex:** [left out]\n[1:02:03] **Dana:** ok"
+    assert deliver.leave_out(text, {"62:03"}) == "[00:01] **Alex:** hi\n[12:00] **Alex:** so: my back hurts\n[1:02:03] **Dana:** [left out]"

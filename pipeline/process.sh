@@ -520,7 +520,11 @@ if [ ! -s "$DIR/result.json" ] && [ -s "$DIR/waiting.json" ]; then
 fi
 # The owner decides where this one goes ("ask"): the app asks, then runs it again with the answer.
 if [ ! -s "$DIR/result.json" ] && [ -s "$DIR/ask.json" ]; then
-  if [ -e "$DIR/.share-decision" ] || "$PY" "$HERE/refile.py" answered "$DIR"; then
+  # A personal-remarks question (ask.json "personal") is new after a Team/Private or type answer:
+  # asked unless the owner answered that one already (.personal-decision).
+  if [ ! -e "$DIR/.personal-decision" ] && "$PY" -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("personal") else 1)' "$DIR/ask.json" 2>/dev/null; then
+    :
+  elif [ -e "$DIR/.share-decision" ] || "$PY" "$HERE/refile.py" answered "$DIR"; then
     # The owner already answered: asking again is not an outcome (a failed try, retried).
     echo "asked again after the owner's answer: $(head -c 300 "$DIR/ask.json")"; rm -f "$DIR/ask.json"; exit "$EXIT_FAILED"
   fi
