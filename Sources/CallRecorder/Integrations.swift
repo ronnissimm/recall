@@ -265,9 +265,11 @@ struct ConnectionsCard: View {
     let section: SettingsSection
     let title: String
     let note: String
+    /// Rows shown elsewhere on the page (the calendar card's).
+    var hidden: Set<String> = []
 
     var body: some View {
-        let items = list.current(model.checks).filter { SettingsSection.of($0) == section }
+        let items = list.current(model.checks).filter { SettingsSection.of($0) == section && !hidden.contains($0.id) }
         Card {
             HStack {
                 Text(title).font(.headline)
@@ -322,21 +324,12 @@ struct IntegrationRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: symbol).foregroundStyle(color)
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(Text(item.name).bold())  \(Text(item.detail).foregroundStyle(item.state == .problem ? Color.red : Color.secondary))")
+                Text("\(Text(item.name).bold())  \(Text(detail).foregroundStyle(item.state == .problem ? Color.red : Color.secondary))")
                 Text(item.what).font(.caption).foregroundStyle(.tertiary)
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 6)
             control
-        }
-        // The Join card's calendars, under its switch.
-        if item.id == "join-card" && model.joinPopup && model.joinPopupSeconds > 0 {
-            DisclosureGroup(model.calendarLinks.isEmpty ? "Calendar links" : "Calendar links (\(model.calendarLinks.count))") {
-                CalendarLinksView(model: model).padding(.top, 4)
-                // The conversation checks the Mac's Calendar and walks through adding a calendar's link.
-                Button("Set up with \(AI.name)…") { run() }.controlSize(.small)
-            }
-            .font(.callout).padding(.leading, 24)
         }
         if let note = model.switchNote[item.id], !note.isEmpty {
             Text(note).font(.caption).foregroundStyle(.orange).padding(.leading, 24)
@@ -351,6 +344,13 @@ struct IntegrationRow: View {
             Text(model.followUpNote).font(.caption).foregroundStyle(.orange).padding(.leading, 24)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// The Join card's calendars are the calendar card's (above it): here only whether it can show.
+    private var detail: String {
+        guard item.id == "join-card", item.state != .off else { return item.detail }
+        return item.state == .on || model.calendarSetup.joinCardReads ? "before each meeting with a video link"
+            : "needs your calendar: see Your calendar above"
     }
 
     private func toggle(_ get: @escaping () -> Bool, _ set: @escaping (Bool) -> Void) -> some View {

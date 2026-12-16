@@ -630,13 +630,19 @@ struct SettingRow<Control: View>: View {
     }
 }
 
-/// Before a call: the Join card, and the brief with everything it reads about the guests.
+/// Before a call: the calendar first (what the rest reads), then the Join card, and the brief with
+/// everything it reads about the guests.
 struct BeforeCallSettings: View {
     @ObservedObject var model: MainModel
     var body: some View {
-        ConnectionsCard(model: model, list: model.integrations, section: .before,
-                        title: "Join card and brief",
-                        note: "A card to join each meeting, and a short brief on who you're meeting when the call starts.")
+        VStack(alignment: .leading, spacing: 16) {
+            CalendarCard(model: model, list: model.integrations)
+            // Google Calendar is one of the calendar card's ways, so it isn't listed twice.
+            ConnectionsCard(model: model, list: model.integrations, section: .before,
+                            title: "Join card and brief",
+                            note: "A card to join each meeting, and a short brief on who you're meeting when the call starts.",
+                            hidden: ["google-calendar"])
+        }
     }
 }
 
@@ -913,7 +919,7 @@ struct CalendarLinksView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Note("Work calendar not in macOS Calendar? Paste its secret iCal address. Only this Mac reads the calendar; "
+                Note("Paste the calendar's secret iCal address. Only this Mac reads the calendar; "
                      + "the address is kept in the settings file, which Set up with \(AI.name) and the Connect buttons send to \(AI.name).")
                 Button { how.toggle() } label: { Image(systemName: "questionmark.circle") }
                     .buttonStyle(.borderless).help("Where to find it")

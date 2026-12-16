@@ -325,7 +325,7 @@ ITEMS = [
     {"id": "join-card", "group": AROUND, "name": "Join card", "status": join_card, "connect": "claude", "builtin": True,
      "app_check": "calendar",
      "what": "Before a meeting with a Meet, Zoom or Teams link, a card joins it in one click.",
-     "ask": "Help me get my work meetings into the Join card: check whether they show up in the Mac's Calendar app, and if not, help me add my calendar's secret link (step 12 in your guide)."},
+     "ask": "Help me connect my calendar so Call Recorder sees my work meetings: find out where they are, then walk me through the simplest of the three ways that works for me (step 12 in your guide)."},
     {"id": "brief", "group": AROUND, "name": "Brief", "status": brief, "connect": "", "builtin": True,
      "what": "When a call starts: who it is with, last time, what is still open. Only you see it."},
     {"id": "brief-no-link", "group": AROUND, "name": "Meetings with no video link", "status": brief_no_link, "connect": "",

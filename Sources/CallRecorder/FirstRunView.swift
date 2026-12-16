@@ -37,7 +37,7 @@ struct FirstRunView: View {
                 Spacer()
                 Button("Check again") { model.refreshPermissions() }.controlSize(.small)
             }
-            Note("Only the call app's sound and window are recorded, never your other apps. Calendar is optional: it tells who a call is with.")
+            Note("Only the call app's sound and window are recorded, never your other apps. Calendar is optional: it puts a Join button before each meeting and tells who a call is with. Work meetings not in the Mac's Calendar app? Settings → Before a call → Your calendar has two other ways.")
             ForEach(model.checks.filter { ["screen", "mic", "notifications", "calendar"].contains($0.id) }) { c in
                 CheckRow(model: model, check: c)
             }

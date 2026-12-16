@@ -141,6 +141,8 @@ final class MainModel: ObservableObject {
     @Published var joinPopupSeconds = Config().joinPopupSeconds
     /// Calendar links (secret iCal addresses) the Join card reads, and the paste box's message.
     @Published var calendarLinks: [String] = []
+    /// The ways the meetings can be read and how each stands (CalendarCard).
+    @Published var calendarSetup = CalendarSetup()
     @Published var linkStatus: [String: String] = [:]
     @Published var linkNote = ""
     /// Why a switch in Settings didn't take, by its row ("join-card", "brief", "web-lookup").
@@ -380,19 +382,7 @@ final class MainModel: ObservableObject {
                 : "needed for the Join card and for who the brief is about (or turn them off in Settings)"
             var fix = ok == false ? "calendar" : ""
             if ok == true {
-                // Which accounts macOS Calendar has (Google and Outlook are added in Internet Accounts).
-                // Read once a minute: the window refreshes every few seconds.
-                if Date().timeIntervalSince(accountsReadAt) > 60 {
-                    accountsReadAt = Date()
-                    eventStore.refreshSourcesIfNecessary()
-                    accounts = Array(Set(eventStore.calendars(for: .event)
-                        .compactMap { c -> String? in
-                            // A calendar can be without a source (its account was just removed).
-                            guard let s = c.source, s.sourceType != .local, s.sourceType != .birthdays,
-                                  s.sourceType != .subscribed else { return nil }
-                            return s.title
-                        })).sorted()
-                }
+                readCalendarAccounts()
                 if accounts.isEmpty {
                     ok = nil
                     detail = "no calendar accounts on this Mac: add Google or Outlook in Internet Accounts for the Join card and the brief"
@@ -435,6 +425,7 @@ final class MainModel: ObservableObject {
         } else {
             checks.removeAll { $0.id == "calendar" || $0.id == "calendar-links" }
         }
+        refreshCalendarSetup()
         if !checks.contains(where: { $0.id == "notifications" }) { put("notifications", "Notifications", nil, "checking…", "") }
         UNUserNotificationCenter.current().getNotificationSettings { st in
             let ok = st.authorizationStatus == .authorized || st.authorizationStatus == .provisional
@@ -451,6 +442,40 @@ final class MainModel: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Which accounts macOS Calendar has (Google and Outlook are added in Internet Accounts). Read
+    /// once a minute, with calendar access only: the window refreshes every few seconds.
+    private func readCalendarAccounts() {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess,
+              Date().timeIntervalSince(accountsReadAt) > 60 else { return }
+        accountsReadAt = Date()
+        eventStore.refreshSourcesIfNecessary()
+        accounts = Array(Set(eventStore.calendars(for: .event)
+            .compactMap { c -> String? in
+                // A calendar can be without a source (its account was just removed).
+                guard let s = c.source, s.sourceType != .local, s.sourceType != .birthdays,
+                      s.sourceType != .subscribed else { return nil }
+                return s.title
+            })).sorted()
+    }
+
+    /// Settings → Before a call → Your calendar (CalendarCard): each way of reading the meetings and
+    /// how it stands. The connector's own state comes from the integrations list, in the view.
+    private func refreshCalendarSetup() {
+        var s = CalendarSetup()
+        switch EKEventStore.authorizationStatus(for: .event) {
+        case .notDetermined: s.mac = .notAsked
+        case .fullAccess:
+            readCalendarAccounts()
+            s.accounts = accounts
+            // Counted only while the Join card is on (nil): then accounts alone say it reads.
+            s.mac = accounts.isEmpty ? .noAccounts : MeetingJoin.macMeetingsWithLink == 0 ? .noMeetings : .reading
+        default: s.mac = .denied
+        }
+        s.connectorFeeds = ConnectorCalendar.inUse
+        s.count(links: calendarLinks, status: MeetingJoin.feedStatus)
+        if s != calendarSetup { calendarSetup = s }
     }
 
     func runCheck() {
