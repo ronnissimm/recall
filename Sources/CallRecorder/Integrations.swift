@@ -363,6 +363,8 @@ struct IntegrationRow: View {
         case "join-card": toggle({ model.joinPopup && model.joinPopupSeconds > 0 }, { model.setJoinPopup($0) })
         case "brief": toggle({ model.brief && model.briefSeconds > 0 }, { model.setBrief($0) })
         case "web-lookup": toggle({ model.webLookup }, { model.setWebLookup($0) })
+        case "brief-no-link": toggle({ model.briefNoLink && model.brief && model.briefSeconds > 0 }, { model.setBriefNoLink($0) })
+            .disabled(!(model.brief && model.briefSeconds > 0))
         // Claude in Chrome reads the profile, and only Claude Code has it: with Codex the switch is off and fixed.
         case "brief-linkedin": toggle({ model.briefLinkedIn && !AI.isOpenAI }, { model.setBriefLinkedIn($0) }).disabled(AI.isOpenAI)
         case "follow-up":

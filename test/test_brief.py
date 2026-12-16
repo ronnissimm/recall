@@ -354,7 +354,7 @@ def test_a_cofounder_on_every_call_is_never_the_brief(tmp_path):
     b = brief.build(inp, config(tmp_path, webLookup=False), "Dana")
     assert [p["name"] for p in b["people"]] == ["Sam Park"]
     assert "none found" in b["user"]            # no earlier call matches on the co-founder
-    # A call with only the co-founder is about them.
+    # A call with only the regular is about them: someone on most calls may be a weekly client.
     solo = brief.build({"attendees": [{"name": "Alex Kim", "email": "alex@ours.com"}]}, config(tmp_path, webLookup=False), "Dana")
     assert [p["name"] for p in solo["people"]] == ["Alex Kim"]
 
@@ -365,6 +365,77 @@ def test_teammates_setting(tmp_path):
     assert [p["name"] for p in b["people"]] == ["Sam Park"]
     assert cfg.check({"teammates": ["Alex Kim", "alex@ours.com"]}) == []
     assert cfg.check({"teammates": "Alex"})
+
+
+def test_no_brief_for_a_meeting_with_only_teammates(tmp_path):
+    c = config(tmp_path, webLookup=False, teammates=["Alex Kim", "lee@gmail.com"])
+    me = {"name": "Dana Levi", "email": "dana@ours.com", "me": True}
+    # By the setting, by name or address.
+    assert brief.build({"attendees": [me, {"name": "Alex Kim", "email": "alex.k@ours.com"}]}, c, "Dana") is None
+    assert brief.build({"attendees": [me, {"name": "Lee", "email": "lee@gmail.com"}]}, c, "Dana") is None
+    # At the owner's own company domain, though not in the setting.
+    assert brief.build({"attendees": [me, {"name": "Noa Bar", "email": "noa@ours.com"}]}, c, "Dana") is None
+    # Someone else on it: the brief is about them alone, never the colleague.
+    b = brief.build({"attendees": [me, {"name": "Noa Bar", "email": "noa@ours.com"},
+                                   {"name": "Sam Park", "email": "sam@theirs.com"}]}, c, "Dana")
+    assert [p["name"] for p in b["people"]] == ["Sam Park"]
+    # Public mail is no company: a stranger at gmail is still briefed on.
+    c2 = config(tmp_path, webLookup=False)
+    me2 = {"name": "Dana Levi", "email": "dana@gmail.com", "me": True}
+    assert brief.build({"attendees": [me2, {"name": "Sam Park", "email": "sam@gmail.com"}]}, c2, "Dana") is not None
+    # Nor is a provider outside the plain list, in any country, nor a university.
+    for d in ("yahoo.co.uk", "gmx.de", "tau.ac.il"):
+        me3 = {"name": "Dana Levi", "email": f"dana@{d}", "me": True}
+        assert brief.build({"attendees": [me3, {"name": "Sam Park", "email": f"sam@{d}"}]}, c2, "Dana") is not None, d
+    # A teammate's domain is not your company: one listed advisor doesn't make their firm your team.
+    c3 = config(tmp_path, webLookup=False, teammates=["advisor@bigbank.com", "Alex Kim <alex@ours.com>"])
+    assert brief.build({"attendees": [me, {"name": "Sam Park", "email": "sam@bigbank.com"}]}, c3, "Dana") is not None
+    assert brief.build({"attendees": [me, {"name": "", "email": "alex@ours.com"}]}, c3, "Dana") is None   # "Name <addr>"
+    assert brief.build({"contact": {"name": "Kim Ross"}}, c3, "Dana") is not None
+
+
+def test_your_domain_is_never_guessed_from_call_history(tmp_path):
+    # A client on most calls looks like the owner's own address: their colleagues still get briefs.
+    root = str(tmp_path / "calls")
+    for i in range(6):
+        a_call(root, f"c{i}", recent(5 + i), people=[{"name": "Pat Lee", "email": "pat@client.com"}] if i else [])
+    c = config(tmp_path, webLookup=False)
+    assert brief.build({"attendees": [{"name": "Kim Ross", "email": "kim@client.com"}]}, c, "Dana") is not None
+    assert brief.build({"contact": {"name": "Kim Ross", "emails": ["kim@client.com"]}}, c, "Dana") is not None
+
+
+def test_a_regular_and_a_colleague_brief_on_the_regular_alone(tmp_path):
+    root = str(tmp_path / "calls")
+    for i in range(4):
+        a_call(root, f"c{i}", recent(5 + i), people=[{"name": "Pat Lee", "email": "pat@client.com"},
+                                                     {"name": f"Guest Number{i}", "email": f"g{i}@other{i}.com"}])
+    me = {"name": "Dana Levi", "email": "dana@ours.com", "me": True}
+    b = brief.build({"attendees": [me, {"name": "Pat Lee", "email": "pat@client.com"},
+                                   {"name": "Noa Bar", "email": "noa@ours.com"}]}, config(tmp_path, webLookup=False), "Dana")
+    assert [p["name"] for p in b["people"]] == ["Pat Lee"]
+
+
+def test_brief_no_link_setting(tmp_path):
+    guest = {"attendees": [{"name": "Sam Park", "email": "sam@theirs.com"}]}
+    off = config(tmp_path, webLookup=False)                                       # off by default
+    assert brief.no_link_skip(guest, off, ahead=True)                             # written ahead, no link
+    assert brief.no_link_skip({**guest, "meetingURL": " "}, off, ahead=True)
+    assert not brief.no_link_skip({**guest, "meetingURL": "https://meet.google.com/abc-defg-hij"}, off, ahead=True)
+    assert not brief.no_link_skip(guest, off, ahead=False)                        # a call being recorded
+    assert not brief.no_link_skip(guest, config(tmp_path, briefNoLink=True), ahead=True)
+    # End to end: written ahead with no link, a skip, and Claude never asked.
+    claude = tmp_path / "claude"
+    claude.write_text("#!/bin/sh\necho called > " + str(tmp_path / "ran") + "\n")
+    claude.chmod(0o755)
+    write(str(tmp_path / "in.json"), guest)
+    write(str(tmp_path / "config.json"), off)
+    r = subprocess.run([sys.executable, os.path.join(PIPELINE, "brief.py"), str(tmp_path / "in.json"), str(claude),
+                        "--ready", str(tmp_path / "ready.json")],
+                       capture_output=True, text=True, env=dict(os.environ, CALLREC_CONFIG=str(tmp_path / "config.json")), timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert json.load(open(tmp_path / "ready.json")).get("skip") is True and not (tmp_path / "ran").exists()
+    assert cfg.check({"briefNoLink": False}) == []
+    assert cfg.check({"briefNoLink": "no"})
 
 
 def test_lookups_are_asked_for_first_when_the_role_is_unknown(tmp_path):
@@ -424,7 +495,8 @@ def test_a_crm_in_brief_tools_is_asked_for_the_deal(tmp_path):
 
 def test_ready_mode_writes_the_brief_to_a_file_and_prints_nothing(tmp_path):
     claude = executable(tmp_path / "claude", "#!/bin/sh\necho 'Sam Park, CTO at Theirs'\n")
-    write(str(tmp_path / "in.json"), {"event": "Theirs <> Ours", "attendees": [{"name": "Sam Park", "email": "sam@theirs.com"}]})
+    write(str(tmp_path / "in.json"), {"event": "Theirs <> Ours", "meetingURL": "https://meet.google.com/abc-defg-hij",
+                                      "attendees": [{"name": "Sam Park", "email": "sam@theirs.com"}]})
     env = dict(os.environ, CALLREC_CONFIG=str(tmp_path / "config.json"))
     write(str(tmp_path / "config.json"), config(tmp_path, webLookup=False))
     out = str(tmp_path / "ready.json")

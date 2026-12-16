@@ -204,10 +204,10 @@ def test_built_in_features_are_not_counted_as_connected():
     them, so a new install says 0 connected."""
     import integrations
     rows = {r["id"]: r for r in integrations.rows({}, {"connectors": {}})}
-    assert {i for i, r in rows.items() if r.get("builtin")} == {"brief", "web-lookup", "follow-up", "join-card", "brief-linkedin"}
+    assert {i for i, r in rows.items() if r.get("builtin")} == {"brief", "brief-no-link", "web-lookup", "follow-up", "join-card", "brief-linkedin"}
     assert all(rows[i]["state"] == "on" for i in ("brief", "web-lookup", "follow-up"))
     s = integrations.summary({}, {"connectors": {}})
-    assert s["connected"] == 0 and s["names"] == [] and s["of"] == len(rows) - 6   # and the AI row
+    assert s["connected"] == 0 and s["names"] == [] and s["of"] == len(rows) - 7   # and the AI row
     s = integrations.summary({"notionCallsURL": DB}, {"connectors": {"claude.ai Notion": True, "claude.ai Google Calendar": True}})
     assert s["names"] == ["Notion", "Google Calendar"] and s["connected"] == 2 and s["problems"] == []
     s = integrations.summary({"notionCallsURL": DB}, {"connectors": {"claude.ai Notion": False}})
@@ -233,6 +233,9 @@ def test_brief_linkedin():
     assert states({})["brief-linkedin"][0] == "off"
     assert states({"briefLinkedIn": True})["brief-linkedin"][0] == "on"
     assert states({"briefLinkedIn": True, "webLookup": False})["brief-linkedin"][0] == "problem"
+    assert states({})["brief-no-link"][0] == "off"            # off by default
+    assert states({"briefNoLink": True})["brief-no-link"][0] == "on"
+    assert states({"brief": False})["brief-no-link"][:2] == ("off", "off: the brief is off")
 
 
 def test_brief_linkedin_is_off_and_says_why_with_codex():

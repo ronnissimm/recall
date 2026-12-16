@@ -300,8 +300,10 @@ extension AppController {
         if case .recording = state { recording = true }
         // By key, and by start and link: the same meeting in the other calendar has another key.
         let done = briefsAhead.values.reduce(into: Set(briefsAhead.keys)) { $0.formUnion($1.ids) }, join = meetingJoin
+        let noLink = config.briefNoLink   // off: none for a meeting in person or by phone
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let next = join.soon(ahead: TimeInterval(min(minutes, 30)) * 60, skipping: done, startedToo: !recording).first else { return }
+            guard let next = join.soon(ahead: TimeInterval(min(minutes, 30)) * 60, skipping: done, startedToo: !recording)
+                .first(where: { $0.linked || noLink }) else { return }
             DispatchQueue.main.async { self?.writeAhead(next) }
         }
     }
@@ -315,7 +317,8 @@ extension AppController {
         guard config.brief, config.briefSeconds > 0 else { return }
         if case .recording = state { return }
         if let panel = briefPanel, panel.isShown { return }
-        guard let hit = briefsAhead.first(where: { Self.dueAtStart($0.value, now: now) }) else { return }
+        // One with no link written before briefNoLink was turned off: not shown either.
+        guard let hit = briefsAhead.first(where: { Self.dueAtStart($0.value, now: now) && ($0.value.linked || config.briefNoLink) }) else { return }
         briefsAhead[hit.key]?.shown = true
         guard showWritten(hit.value) else { return }
         Log.write(hit.value.linked ? "brief: written ahead, shown at the meeting's start (not recording yet)"
