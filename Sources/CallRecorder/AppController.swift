@@ -179,6 +179,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         // The LaunchAgent copy always wins; any other copy (relaunched by macOS or double-clicked)
         // quits, or is told to quit when the LaunchAgent copy starts.
         let me = getpid()
+        let openRequest = Config.supportDir.appendingPathComponent("open-main-window")
         let fromLaunchd = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == Self.agentLabel
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
             .filter { $0.processIdentifier != me && !$0.isTerminated }
@@ -199,6 +200,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         } else if !fromLaunchd && launchctlHasJob() {
             // Started by hand while the LaunchAgent is loaded but not running: let launchd own it.
             Log.write("started outside the LaunchAgent; handing over to it")
+            if NSApp.activationPolicy() == .regular {
+                try? Data().write(to: openRequest, options: .atomic)
+            }
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
             p.arguments = ["kickstart", "gui/\(getuid())/\(Self.agentLabel)"]
@@ -259,8 +263,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         for d in askingCalls() { askWhere(d, remind: false) }
         // Once after install (or after the update that brought it): the welcome and setup check.
         WelcomeWindow.cleanLeftovers()
-        if !FileManager.default.fileExists(atPath: WelcomeWindow.shownMarker.path) {
+        let requested = FileManager.default.fileExists(atPath: openRequest.path)
+        if requested { try? FileManager.default.removeItem(at: openRequest) }
+        if firstRun {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.showWelcome() }
+        } else if (!fromLaunchd || requested) && NSApp.activationPolicy() == .regular {
+            self.showWelcome()
         }
         // Which AI writes the notes, settled once so it can't change by itself when the other one is
         // installed later. With both and no choice yet, the Settings page asks (AI.choiceNeeded).

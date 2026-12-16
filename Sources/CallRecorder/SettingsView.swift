@@ -561,12 +561,22 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 }
 
 struct SettingsPage: View {
+    @AppStorage(DockPresence.key) private var showInDock = false
     @ObservedObject var model: MainModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // The part is picked in the sidebar (MainView).
-            Text(model.settingsSection.title).font(.title2.bold())
+            HStack {
+                Text(model.settingsSection.title).font(.title2.bold())
+                Spacer()
+                Toggle("Show in Dock", isOn: $showInDock)
+                    .onChange(of: showInDock) { _, visible in
+                        if !NSApp.setActivationPolicy(DockPresence.policy(visible)) {
+                            showInDock = NSApp.activationPolicy() == .regular
+                        }
+                    }
+                    .help("Show Call Recorder in the Dock and Command-Tab. Closing the window keeps the recorder running.")
+            }
             // What needs fixing comes first, on every part; when nothing does, the check is under AI and updates.
             if model.hasFailures { ChecksCard(model: model) }
             switch model.settingsSection {

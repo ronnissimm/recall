@@ -12,7 +12,7 @@ CLI.runIfAsked(args)
 let app = NSApplication.shared
 let controller = AppController()
 app.delegate = controller
-app.setActivationPolicy(.accessory)
+MainActor.assumeIsolated { DockPresence.install(on: app, controller: controller) }
 // Keep the elapsed time in the menu bar and on the corner badge ticking.
 // .common: also while a menu is open.
 let clock = Timer(timeInterval: 1, repeats: true) { _ in
