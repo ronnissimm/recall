@@ -557,6 +557,9 @@ if [ -s "$DIR/result.json" ] && "$PY" "$HERE/session_settings.py" result "$DIR";
   # (speakers.json) can teach this Mac those voices, and the owner's print is made from the mic
   # when there is none (both only after two calls agree). Never blocks or fails the call.
   { "$PY" "$HERE/speakers.py" learn-call "$DIR" 2>&1 | tail -5 || true; }
+  # Then the names go into transcript.md itself (transcript.json keeps the labels learning read):
+  # a call kept on this Mac has no page that shows them. Best effort.
+  "$PY" "$HERE/deliver.py" name-transcript "$DIR" || echo "could not write the names into transcript.md"
   # The owner's other destinations (deliver.py: a notes folder, a webhook), from the files just
   # written. The call is filed either way; one that fails is sent again later (exit 21: the app
   # runs this script again, which then only delivers).

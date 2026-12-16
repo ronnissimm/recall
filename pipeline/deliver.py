@@ -5,6 +5,7 @@
                             nothing is left to try (or there are none), 21 when one failed and is
                             tried again later
   deliver.py <call dir> --again   the same, also trying again those that failed for good
+  deliver.py name-transcript <call dir>   write the names in speakers.json into transcript.md
   deliver.py owed           exit 0 when the settings name any destination (process.sh)
   deliver.py check-config   print each problem with the destinations settings (exit 1 if any)
 
@@ -295,6 +296,28 @@ def named_transcript(text, names):
             line = "Speakers: " + ", ".join(dict.fromkeys(names.get(x, x) for x in head.split(", "))) + ". " + rest
         out.append(line)
     return "\n".join(out)
+
+
+def name_transcript(d):
+    """Writes the names the sessions worked out (speakers.json) into the call folder's transcript.md
+    itself, so the file reads "Dana Cohen" where it said "Other side" or "Speaker 2". Every page
+    made from it already showed the names; a call kept on this Mac (personal, local) has no page,
+    and its transcript.md was the only one there is. transcript.json keeps the voice labels (the
+    review page and learning read those). True when the file changed."""
+    path = os.path.join(d, "transcript.md")
+    if os.path.islink(path) or not os.path.isfile(path):
+        return False
+    names = speaker_names(d)
+    try:
+        with open(path, "rb") as f:
+            text = f.read().decode("utf-8")   # whole and exact: never a cut or mended copy written back
+    except (OSError, UnicodeDecodeError):
+        return False
+    named = named_transcript(text, names)
+    if not names or not text or named == text:
+        return False
+    util.atomic_write_bytes(path, named.encode(), mode=0o600)
+    return True
 
 
 def _name_key(v):
@@ -1224,6 +1247,10 @@ if __name__ == "__main__":
         sys.exit(1 if probs else 0)
     if len(sys.argv) == 2 and sys.argv[1] == "owed":
         sys.exit(0 if configured(cfg.load()) else 1)
+    if len(sys.argv) == 3 and sys.argv[1] == "name-transcript" and os.path.isdir(sys.argv[2]):
+        if name_transcript(os.path.abspath(sys.argv[2])):
+            print("names written into transcript.md")
+        sys.exit(0)
     again = len(sys.argv) == 3 and sys.argv[2] == "--again"
     if not (len(sys.argv) == 2 or again) or not os.path.isdir(sys.argv[1]):
         sys.exit(__doc__)

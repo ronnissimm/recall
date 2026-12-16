@@ -809,6 +809,34 @@ def test_transcript_without_names_is_as_written(tmp_path, call, write_config):
     assert deliver.speaker_names(call) == {}
 
 
+def test_names_go_into_transcript_md_itself(tmp_path, call, write_config):
+    """A call kept on this Mac has no page: its transcript.md said "Other side" all through, though
+    speakers.json had the guest's name. process.sh now writes the names into the file once filed."""
+    from conftest import run_py
+    import deliver
+    write_config(conf(tmp_path))
+    tm = os.path.join(call, "transcript.md")
+    raw = ("# Transcript: Meet\n\nSpeakers: Alex, Other side. Names are matched by voice print.\n\n"
+           "[00:01] **Alex:** hello Other side, shalom \u05e9\u05dc\u05d5\u05dd\n\n[00:02] **Other side:** yes\n")
+    with open(tm, "w", encoding="utf-8") as f:
+        f.write(raw)
+    assert deliver.name_transcript(call) is False            # no speakers.json: untouched
+    with open(os.path.join(call, "speakers.json"), "w") as f:
+        json.dump({"Other side": "Dana Cohen"}, f)
+    assert run_py("deliver.py", "name-transcript", call)[0] == 0
+    out = open(tm, encoding="utf-8").read()
+    assert out == raw.replace("Alex, Other side.", "Alex, Dana Cohen.").replace("**Other side:**", "**Dana Cohen:**")
+    assert oct(os.stat(tm).st_mode & 0o777) == "0o600"
+    assert deliver.name_transcript(call) is False            # again: nothing left to change
+    # A file that isn't UTF-8 is never rewritten (it would come back mended), nor a link.
+    with open(tm, "wb") as f:
+        f.write(b"[00:02] **Other side:** \xff\n")
+    assert deliver.name_transcript(call) is False and open(tm, "rb").read() == b"[00:02] **Other side:** \xff\n"
+    os.remove(tm)
+    os.symlink(os.path.join(call, "speakers.json"), tm)
+    assert deliver.name_transcript(call) is False
+
+
 def test_owner_is_never_not_known(tmp_path, call, write_config):
     import deliver
     c = write_config(conf(tmp_path))
