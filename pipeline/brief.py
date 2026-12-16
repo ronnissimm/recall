@@ -1235,7 +1235,7 @@ def about(c):
 
 # The owner's rule for the card: a line with nothing to say is left out, never written to say so.
 # The prompt asks for that; this makes sure of it, whatever the model wrote.
-_NOTHING = (r"(?:none|n\s*/?\s*a|nothing|nil|tbd|unknown|not\s+(?:found|known|available|applicable|sure|yet|set)|"
+_NOTHING = (r"(?:none|n\s*/?\s*a|nothing|nil|tbd|unknown|unclear|not\s+(?:found|known|available|applicable|sure|yet|set|recorded|stated|given|mentioned|specified|clear)|"
             r"no\s+sure\s+match|[-–—]+)")
 _FOUND = r"(?:found|known|available|recorded)"
 _SO_FAR = r"(?:yet|so\s+far|at\s+this\s+time|on\s+file)"
@@ -1270,6 +1270,10 @@ _UNKNOWN = (r"(?:(?:his|her|their)\s+)?(?:role|company|title|employer|job)(?:\s+
 UNKNOWN_PART = re.compile(rf"\s*\(\s*{_UNKNOWN}\s*\)|\s*[,;:–—-]\s*{_UNKNOWN}(?=[\s.,;)]|$)|\b{_UNKNOWN}\s*[.;,]?\s*([a-z])?", re.I)
 EMPTY_FIRST = re.compile(r"\b((?:probably\s+)?(?:(?:a|the|your)\s+)?first\s+(?:call|meeting)(?:\s+(?:with\s+(?:him|her|them)|on\s+file))?)"
                          r"\s*[:,;–—]\s*(?:there\s+(?:are|is|were|was)\s+)?(?:no|nothing)\b[^.]*", re.I)
+# What their company is NOT, in the Company line ("it isn't the telecom company Tejas Networks", "not to be confused with Acme
+# Corp"): the prompt rules it out; a clause of it goes, and a sentence that is only that goes whole.
+NOT_PART = re.compile(r"\s*(?:[,;:–—-]|\band\b)\s*(?:(?:it|they|this)\s+(?:is|are|was)\s*n['’]?o?t|(?:it|they|this)['’]s\s+not|not\s+to\s+be\s+confused\s+with|unrelated\s+to|no\s+relation\s+to)\s+[^.;]*", re.I)
+NOT_SENTENCE = re.compile(r"^\s*(?:(?:it|they|this)\s+(?:is|are|was)\s*n['’]?o?t\s+(?:the|a|an|related)\b|(?:it|they|this)['’]s\s+not\s+(?:the|a|an)\b|(?:it|they|this)\s+isn['’]t\s|not\s+(?:to\s+be\s+confused|related)\b|unrelated\s+to|no\s+relation\s+to)", re.I)
 EMPTY_SENTENCE = re.compile(
     r"turned\s+up\s+nothing|(?:didn['’]t|did\s+not)\s+turn\s+up|turned\s+up\s+no\b|found\s+nothing|nothing\s+in\s+[^.]{1,40}\s+shows|(?:found|finds?|returned)\s+no\s+(?:sure\s+)?match|no\s+sure\s+match"
     r"|nothing\s+(?:that\s+is\s+)?clearly\s+(?:him|her|them|this)|nothing\s+(?:else\s+)?(?:says|shows)\b"
@@ -1297,7 +1301,13 @@ def scrub(line, ignore=()):
     if opened and label.rstrip().endswith(":") and not body.lstrip().startswith("("):
         label = label.rstrip()[:-1] + ". "   # "Sam Lee: role unknown, first call" → "Sam Lee. First call"
     body = EMPTY_FIRST.sub(r"\1", body)
-    keep = [x for x in _sentences(body) if not EMPTY_SENTENCE.search(x)]
+    company = re.sub(r"[^a-z]", "", label.lower()).startswith("company")
+    stop = body.rstrip().endswith(".")
+    if company:   # only there: elsewhere "they are not a customer yet" says something
+        body = NOT_PART.sub("", body)
+    if company and stop and body.strip() and body.rstrip()[-1] not in ".!?":
+        body = body.rstrip() + "."   # the clause took the full stop with it
+    keep = [x for x in _sentences(body) if not EMPTY_SENTENCE.search(x) and not (company and NOT_SENTENCE.search(x))]
     if label and re.sub(r"[^a-z]", "", label.lower()).startswith("raise"):
         skip = {w.casefold() for n in ignore for w in re.findall(r"\w+", n or "")}
 

@@ -1136,3 +1136,19 @@ def test_prompt_gives_a_target_and_a_ceiling():
     b = brief.build({"attendees": [{"name": "Dana Levi", "email": "dana@northwind.example"}]}, {}, "Ron")
     assert "about 220 words" in b["plain"] and f"never over {brief.MOST_WORDS} words" in b["plain"]
     assert "never just the end" in b["plain"]
+
+
+def test_company_line_never_says_what_they_are_not():
+    def out(line):
+        return brief.drop_filler("Who.\n## About\n" + line)
+    assert out("Company: Tejas builds tools; it isn't the telecom company Tejas Networks.") == "Who.\n## About\nCompany: Tejas builds tools."
+    assert out("Company: Acme sells X. Not to be confused with Acme Corp.") == "Who.\n## About\nCompany: Acme sells X."
+    assert out("Company: It is not related to Foo Inc.") == "Who."
+    # Elsewhere a "not" says something.
+    assert "not a customer yet" in out("Deal: they are not a customer yet; trial ends 3 Jan.")
+    assert "not the CEO" in out("Background: not the CEO anymore; now advises startups.")
+
+
+def test_why_now_not_recorded_is_dropped():
+    assert brief.drop_filler("Who.\n## Where things stand\nWhy now: Not recorded.") == "Who."
+    assert brief.drop_filler("Who.\n## Where things stand\nWhy now: unclear") == "Who."
