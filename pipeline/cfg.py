@@ -304,7 +304,7 @@ def check(c):
     out = []
     if not isinstance(c, dict):
         return ["the file must be one JSON object"]
-    strs = ("ownerName", "recordingsDir", "notionCallsURL", "notionCallsDatabase", "privateNotionURL",
+    strs = ("ownerName", "recordingsDir", "calendarOwnerEmail", "meetingPrepStatePath", "notionCallsURL", "notionCallsDatabase", "privateNotionURL",
             "privateNotionDatabase", "aboutUs", "feedbackHeading", "explainModel", "claudePath",
             "callLanguage", "outputLanguage", "whisperModel", "codexPath", "openaiModel", "openaiFastModel",
             "filingModel", "openaiFilingModel", "localModel", "localServer", "feedbackRepo")

@@ -1,14 +1,37 @@
 import AppKit
 import SwiftUI
 
+enum StudioPalette {
+    static func canvas(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.08, green: 0.11, blue: 0.14) : Color(red: 0.98, green: 0.97, blue: 0.95)
+    }
+    static func surface(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.13, green: 0.17, blue: 0.20) : Color(red: 1, green: 0.995, blue: 0.98)
+    }
+    static func ink(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.96, green: 0.96, blue: 0.94) : Color(red: 0.12, green: 0.17, blue: 0.20)
+    }
+    static func coral(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 1, green: 0.67, blue: 0.60) : Color(red: 0.62, green: 0.27, blue: 0.23)
+    }
+    static func sage(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.58, green: 0.78, blue: 0.65) : Color(red: 0.20, green: 0.42, blue: 0.31)
+    }
+    static func lavender(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.72, green: 0.64, blue: 0.88) : Color(red: 0.40, green: 0.32, blue: 0.58)
+    }
+}
+
 /// A row of the window's sidebar: Home, or one part of Settings.
 enum SidebarItem: Hashable {
-    case home
+    case home, meetings, people
     case settings(SettingsSection)
 }
 
 struct MainView: View {
     @ObservedObject var model: MainModel
+    @Environment(\.colorScheme) private var colorScheme
+    @StateObject private var workspace = WorkspaceModel()
 
     var body: some View {
         Group {
@@ -18,15 +41,19 @@ struct MainView: View {
                 NavigationSplitView {
                     // Home, then the four parts of Settings, each its own row (not tabs on the page).
                     List(selection: Binding<SidebarItem?>(
-                        get: { model.page == .home ? .home : .settings(model.settingsSection) },
+                        get: { model.page == .meetings ? .meetings : model.page == .people ? .people : model.page == .home ? .home : .settings(model.settingsSection) },
                         set: { item in
                             switch item {
                             case .home: model.page = .home
+                            case .meetings: model.page = .meetings
+                            case .people: model.page = .people
                             case .settings(let s): model.settingsSection = s; model.page = .settings
                             case nil: break
                             }
                         })) {
                         Label("Home", systemImage: "house").tag(SidebarItem.home)
+                        Label("Meetings", systemImage: "calendar").tag(SidebarItem.meetings)
+                        Label("People", systemImage: "person.2").tag(SidebarItem.people)
                         Section {
                             ForEach(SettingsSection.allCases) { s in
                                 Label(s.title, systemImage: s.icon)
@@ -46,17 +73,23 @@ struct MainView: View {
                     .navigationSplitViewColumnWidth(min: 160, ideal: 180, max: 220)
                     .toolbar(removing: .sidebarToggle)
                 } detail: {
-                    ScrollView {
-                        Group {
-                            switch model.page {
-                            case .home: HomeView(model: model)
-                            case .settings: SettingsPage(model: model)
+                    Group {
+                        switch model.page {
+                        case .meetings: MeetingsPage(main: model, workspace: workspace)
+                        case .people: PeoplePage(main: model, workspace: workspace)
+                        case .home, .settings:
+                            ScrollView {
+                                Group {
+                                    if model.page == .home { HomeView(model: model) }
+                                    else { SettingsPage(model: model) }
+                                }
+                                .frame(maxWidth: 640, alignment: .leading)
+                                .padding(24)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
-                        .frame(maxWidth: 640, alignment: .leading)
-                        .padding(24)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .background(StudioPalette.canvas(colorScheme))
                 }
                 .onChange(of: model.page) { _, page in
                     if page == .settings && model.checkIsStale && !model.checking { model.runCheck() }
@@ -67,6 +100,7 @@ struct MainView: View {
         }
         // On the window, so Change type… from a card works on any page (also during the first run).
         .sheet(item: $model.refileAsk) { _ in RefileSheet(model: model) }
+        .tint(StudioPalette.coral(colorScheme))
     }
 }
 

@@ -271,3 +271,7 @@ Check a settings file with `~/Library/Application\ Support/CallRecorder/venv/bin
 
 It removes the app, both LaunchAgents, `~/Library/Application Support/CallRecorder` (settings, Whisper, the update copy and key, the app's signing keychain, your voice key) and the logs. It asks before deleting your recordings in `~/CallRecordings`, and keeps them unless you type `delete`; even then it deletes only the call folders Recall made, and anything else in that folder stays. Claude Code keeps its own record of each session that filed a call, with the transcript it read, in `~/.claude/projects`: the uninstaller lists those folders and asks before deleting them too (Codex keeps none). It prints the commands that reset the macOS permissions and the app's preferences (`tccutil reset All org.callrecorder.app; defaults delete org.callrecorder.app`) and that delete the Whisper model from Hugging Face's shared cache (`~/.cache/huggingface`, about 1.5 GB) instead of running them.
 
+
+## Local meeting snapshots
+
+Set calendarOwnerEmail to your address. The calendar view requires a calendar titled with that address. For an existing local briefing workflow, set meetingPrepStatePath to a trusted JSON file. It replaces the calendar feed. Include source "meeting-prep", snapshot_at (ISO 8601) and a meetings array. Each record needs event_id, title, start (ISO 8601), status, a matching owner_email and is_work set to true. Optional attendees contain name, email and me. To link a local PDF, set available and access_verified to true and provide an absolute pdf_path.

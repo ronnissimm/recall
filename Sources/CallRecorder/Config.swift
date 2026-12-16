@@ -221,6 +221,11 @@ struct Config: Codable {
     /// it reads the whole calendar. Read every 10 minutes, only by this Mac; but kept in this file,
     /// which the Set up with Claude and Connect sessions read.
     var calendarLinks: [String] = []
+    /// Exact email address of the calendar account whose meetings belong to this app's owner.
+    /// When set, meetings from other macOS and connector accounts are excluded.
+    var calendarOwnerEmail = ""
+    /// Optional JSON snapshot of upcoming meetings and earlier briefs.
+    var meetingPrepStatePath = ""
     /// When the Mac's Calendar has no meetings with a link (or no access), the Join card and the brief
     /// read Google Calendar through the owner's claude.ai Google Calendar connector: about every
     /// 15 minutes near a meeting, every 90 otherwise, not while the owner is away (pipeline/gcal.py,
@@ -231,6 +236,15 @@ struct Config: Codable {
     /// sources (earlier calls on this Mac, the calendar, web search, briefNotion, briefEmail, briefTools, briefCommand) are read
     /// by the pipeline from this file.
     var brief = true
+    var personContextCommand: [String] {
+        let args = UserDefaults.standard.stringArray(forKey: "selectedPersonSources") ?? []
+        guard !args.isEmpty else { return [] }
+        let allowed = Set(["--msgvault-db", "--whatsapp-db", "--wiki-people-dir"])
+        guard args.count.isMultiple(of: 2), args.indices.allSatisfy({
+            $0.isMultiple(of: 2) ? allowed.contains(args[$0]) : args[$0].hasPrefix("/")
+        }) else { return [] }
+        return [Pipeline.python, Pipeline.script("person_context.py")] + args
+    }
     /// The brief card closes itself after this many seconds (paused while the pointer is on it).
     var briefSeconds: Int = 240
     /// The brief for a macOS Calendar meeting is written this many minutes before it starts, so it

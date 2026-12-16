@@ -455,8 +455,14 @@ final class MeetingJoin {
         return (mac + more.filter { $0.ids.isDisjoint(with: have) }).filter { $0.ids.isDisjoint(with: done) }.sorted { $0.end < $1.end }
     }
 
+    func workspaceEvents(ahead: TimeInterval, ownerEmail: String, at now: Date) -> [Soon] {
+        let owner = ownerEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !owner.isEmpty else { return [] }
+        return macSoon(ahead: ahead, skipping: [], startedToo: true, at: now, history: false, workspaceOwner: owner)
+    }
+
     private func macSoon(ahead: TimeInterval, skipping done: Set<String>, startedToo: Bool, at now: Date,
-                         history wantHistory: Bool) -> [Soon] {
+                         history wantHistory: Bool, workspaceOwner: String? = nil) -> [Soon] {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return [] }
         let mates = Self.teammateEmails()
         return queue.sync { () -> [Soon] in
@@ -464,6 +470,9 @@ final class MeetingJoin {
             let pred = store.predicateForEvents(withStart: now.addingTimeInterval(-10 * 60),
                                                 end: now.addingTimeInterval(ahead), calendars: nil)
             return store.events(matching: pred).compactMap { e -> Soon? in
+                if let owner = workspaceOwner {
+                    guard e.calendar?.title.lowercased() == owner else { return nil }
+                }
                 guard !e.isAllDay, e.status != .canceled, let s = e.startDate, let end = e.endDate,
                       s <= now.addingTimeInterval(ahead), s >= now.addingTimeInterval(startedToo ? -10 * 60 : 0), end > now,
                       !done.contains(Self.key(e)) else { return nil }

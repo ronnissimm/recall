@@ -6,7 +6,7 @@ import UserNotifications
 
 @MainActor
 final class MainModel: ObservableObject {
-    enum Page: Hashable { case home, settings }
+    enum Page: Hashable { case meetings, people, home, settings }
     struct Suggestion: Hashable { let title: String; let url: String }
     struct Check: Identifiable, Equatable {
         let id: String

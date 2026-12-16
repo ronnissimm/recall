@@ -601,6 +601,7 @@ struct SettingRow<Control: View>: View {
 struct BeforeCallSettings: View {
     @ObservedObject var model: MainModel
     var body: some View {
+        Card { LocalPersonSources() }
         ConnectionsCard(model: model, list: model.integrations, section: .before,
                         title: "Join card and brief",
                         note: "A card to join each meeting, and a short brief on who you're meeting when the call starts.")
