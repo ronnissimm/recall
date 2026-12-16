@@ -9,6 +9,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let processor = Processor()
     let live = LiveTranscriber()
+    let livePanel = LivePanel()
     var timer: Timer?
 
     enum State { case idle, recording(DetectedCall?, Recorder, URL, Date) }
@@ -1048,6 +1049,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         // "Recording…" is over: with the Alerts style it would stay on screen after the call.
         clearNotification(Self.noteID("recording", dir))
         // The live transcription stops before the files are finished and trimmed; what it did is kept.
+        livePanel.close()
         live.stop()
         stopBrief()
         Task { @MainActor in
