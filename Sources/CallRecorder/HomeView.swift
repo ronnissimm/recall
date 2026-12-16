@@ -132,9 +132,16 @@ struct RefileSheet: View {
 struct CallRow: View {
     let call: CallItem
     @ObservedObject var model: MainModel
+    @State private var fixingNames = false
 
     /// A call whose type can be changed now: done with (filed, kept, not filed, waiting for an
     /// answer, given up on, or waiting to be filed by hand), and not being filed or changed now.
+    /// Fix speaker names: a call done with (never while it is being filed or changed, when a
+    /// session may still write speakers.json) that has a transcript.
+    private var canFixNames: Bool {
+        [CallState.filed, .duplicate, .kept, .notFiled].contains(call.state) && call.hasReview
+            && !changing && !model.actions.isFiling(call.id)
+    }
     private var canChangeType: Bool {
         let done: [CallState] = [.filed, .duplicate, .kept, .notFiled, .asking, .failed, .manual]
         return done.contains(call.state) && !changing && !model.actions.isFiling(call.id)
@@ -302,6 +309,7 @@ struct CallRow: View {
                     Button("Open follow-up email draft") { model.actions.openFollowUp(call.id) }
                 }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([call.id]) }
+                if canFixNames { Button("Fix speaker names…") { fixingNames = true } }
                 if canChangeType {
                     Divider()
                     Button("Change type…") { model.pickType(call) }
@@ -318,6 +326,7 @@ struct CallRow: View {
             .help("More for this call")
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
+        .sheet(isPresented: $fixingNames) { SpeakerNamesSheet(dir: call.id) }
         // The row itself opens the call: the review, or its folder while there is none yet.
         .contentShape(Rectangle())
         .onTapGesture {

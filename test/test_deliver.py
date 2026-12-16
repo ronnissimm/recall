@@ -851,6 +851,41 @@ def test_names_go_into_transcript_md_itself(tmp_path, call, write_config):
     assert deliver.name_transcript(call) is False
 
 
+def test_owner_fixes_go_over_the_sessions_names(tmp_path, call, write_config):
+    """Fix speaker names (Recent calls): the owner's own names win over speakers.json in the
+    transcript, the notes and the review page, and a filing again (a new speakers.json) keeps them."""
+    import deliver
+    import util
+    write_config(conf(tmp_path))
+    tm = os.path.join(call, "transcript.md")
+    raw = ("# Transcript: Meet\n\nSpeakers: Alex, Other side, Speaker 2. Names are matched by voice print.\n\n"
+           "[00:01] **Alex:** hello\n\n[00:02] **Other side:** yes\n\n[00:03] **Speaker 2:** hi\n")
+    with open(tm, "w", encoding="utf-8") as f:
+        f.write(raw)
+    with open(os.path.join(call, "speakers.json"), "w") as f:
+        json.dump({"Other side": "Dana Cohen", "Speaker 2": "Bo Lee"}, f)
+    fixes = os.path.join(call, util.SPEAKER_FIXES)
+    # The session's wrong name put right, a label the session left kept as is, and the owner's own
+    # name for a voice (which a session's map may never give).
+    with open(fixes, "w") as f:
+        json.dump({"Other side": "Michael\nItzhaki", "Speaker 2": "Speaker 2", "Alex": "Alex Smith", "x": 3}, f)
+    assert deliver.speaker_names(call) == {"Other side": "Michael Itzhaki", "Alex": "Alex Smith"}
+    assert deliver.name_transcript(call)
+    out = open(tm, encoding="utf-8").read()
+    assert "**Michael Itzhaki:** yes" in out and "**Speaker 2:** hi" in out and "**Alex Smith:** hello" in out
+    assert "Speakers: Alex Smith, Michael Itzhaki, Speaker 2." in out
+    # Filed again: a new speakers.json, the fixes still stand.
+    with open(os.path.join(call, "speakers.json"), "w") as f:
+        json.dump({"Other side": "Someone Else"}, f)
+    assert deliver.name_transcript(call) is False and open(tm, encoding="utf-8").read() == out
+    # Fixes taken away: the sessions' names again, from the labelled file.
+    os.remove(fixes)
+    assert deliver.name_transcript(call) and "**Someone Else:** yes" in open(tm, encoding="utf-8").read()
+    # A link in place of the file is never read.
+    os.symlink(os.path.join(call, "speakers.json"), fixes)
+    assert util.speaker_fixes(call) == {}
+
+
 def test_owner_is_never_not_known(tmp_path, call, write_config):
     import deliver
     c = write_config(conf(tmp_path))

@@ -1,6 +1,7 @@
 """Small helpers shared by the pipeline scripts."""
 import json
 import os
+import re
 import sys
 import time
 
@@ -49,6 +50,40 @@ def labelled_transcript(d):
     transcript.md, else transcript.md."""
     p = os.path.join(d, LABELS_MD)
     return p if os.path.isfile(p) and not os.path.islink(p) else os.path.join(d, "transcript.md")
+
+
+# The owner's own names for a call's voices (label → name), set from Recent calls (Fix speaker
+# names). They go over speakers.json wherever names are shown (deliver.speaker_names, review.py,
+# transcript.md), and survive a filing again, which writes speakers.json anew. A name equal to its
+# label means "no name": the label stays even where a session named the voice.
+SPEAKER_FIXES = ".speaker-names.json"
+
+
+def speaker_fixes(d):
+    """The owner's fixes as {label: name}, each one line of plain text (at most 80 characters)."""
+    p = os.path.join(d, SPEAKER_FIXES)
+    if os.path.islink(p):
+        return {}
+    v = read_json(p, {}, dict)
+    out = {}
+    for k, name in v.items():
+        if isinstance(k, str) and isinstance(name, str) and k.strip():
+            name = re.sub(r"[\x00-\x1f\x7f*`\[\]<>|]", " ", name)
+            name = re.sub(r"\s+", " ", name).strip()[:80]
+            if name:
+                out[k] = name
+    return out
+
+
+def with_fixes(names, d):
+    """`names` (label → name, as a session wrote them) with the owner's fixes over them."""
+    out = dict(names)
+    for k, v in speaker_fixes(d).items():
+        if v == k:
+            out.pop(k, None)
+        else:
+            out[k] = v
+    return out
 
 
 def restore_labels(d):

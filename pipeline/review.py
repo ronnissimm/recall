@@ -83,6 +83,8 @@ def main():
         names = {k: v for k, v in names.items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
     except Exception:
         names = {}
+    import util
+    names = util.with_fixes(names, d)   # the owner's own fixes (Fix speaker names) win
     try:
         result = json.load(open(os.path.join(d, "result.json")))
     except Exception:

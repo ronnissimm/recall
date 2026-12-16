@@ -85,3 +85,10 @@ def test_page_is_private(call, monkeypatch):
     os.chmod(call / "review.html", 0o644)      # one written by an older version
     render(call, monkeypatch)
     assert os.stat(call / "review.html").st_mode & 0o777 == 0o600
+
+
+def test_owner_fix_names_the_voice(call, monkeypatch):
+    """Fix speaker names: the owner's name for a voice wins over the session's."""
+    (call / ".speaker-names.json").write_text(json.dumps({"Speaker 1": "Michael Itzhaki"}))
+    page = render(call, monkeypatch)
+    assert "Michael Itzhaki" in page and "Dana" not in page

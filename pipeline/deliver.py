@@ -280,7 +280,8 @@ UNKNOWN_BRACKET = re.compile(r"\s*\((?:not known|unknown|n/?a)\)", re.I)
 
 def speaker_names(d):
     """The names the sessions worked out for the transcript's voices (speakers.json: label → name),
-    as plain one-line text. The same map review.py shows the transcript with."""
+    as plain one-line text, with the owner's own fixes over them (util.SPEAKER_FIXES). The same map
+    review.py shows the transcript with."""
     v = _json(d, "speakers.json")
     out = {}
     for k, name in (v.items() if isinstance(v, dict) else []):
@@ -289,7 +290,7 @@ def speaker_names(d):
             name = re.sub(r"\s+", " ", name).strip()[:80]
             if name and name != k:
                 out[k] = name
-    return out
+    return util.with_fixes(out, d)
 
 
 def named_transcript(text, names):
@@ -326,6 +327,10 @@ def name_transcript(d):
     names = {k: v for k, v in speaker_names(d).items()
              if (k == "Other side" or voice_lines.unnamed(k)) and v.casefold() != owner
              and v != "Other side" and not voice_lines.unnamed(v)}
+    # The owner's own fixes stand as given (their own name, or a voice print's name put right).
+    fixes = util.speaker_fixes(d)
+    names = {k: v for k, v in names.items() if k not in fixes}
+    names.update({k: v for k, v in fixes.items() if v != k})
     def read(p):
         with open(p, "rb") as f:
             return f.read().decode("utf-8")   # whole and exact: never a cut or mended copy written back
