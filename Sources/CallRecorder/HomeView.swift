@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct HomeView: View {
+    @AppStorage("workstreamsHome") private var showStreams = false
     @ObservedObject var model: MainModel
 
     private var line: String {
@@ -47,6 +48,23 @@ struct HomeView: View {
 
             if let next = model.nextCall { NextCallCard(model: model, next: next) }
 
+            Picker("Home", selection: $showStreams) {
+                Text("Recent calls").tag(false)
+                Text("Workstreams").tag(true)
+            }.pickerStyle(.segmented).labelsHidden()
+            if showStreams {
+                if model.calls.contains(where: { [.asking, .failed, .manual, .signedOut, .waitingSetup].contains($0.state) }) {
+                    Button("Review calls that need attention") { showStreams = false }
+                }
+                WorkstreamHome(main: model)
+            } else {
+                recent
+            }
+        }
+    }
+
+    private var recent: some View {
+        VStack(alignment: .leading, spacing: 18) {
             HStack {
                 Text("Recent calls").font(.title3.bold())
                 Spacer()
