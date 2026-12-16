@@ -125,9 +125,10 @@ final class MeetingJoin {
 
     /// Ask for the calendars now, if the Join card or the brief wants them and macOS was never
     /// asked: the first run's permissions step. Main thread, like tick.
-    func askNow(_ config: Config) {
+    /// `force`: the owner pressed Allow… in Settings, so asked whatever is switched on.
+    func askNow(_ config: Config, force: Bool = false) {
         mayAsk = true
-        guard (config.joinPopup && config.joinPopupSeconds > 0) || config.brief, !asked,
+        guard force || ((config.joinPopup && config.joinPopupSeconds > 0) || config.brief), force || !asked,
               EKEventStore.authorizationStatus(for: .event) == .notDetermined else { return }
         asked = true
         Log.write("calendar: asking for access (join card, brief)")

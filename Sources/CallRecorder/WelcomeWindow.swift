@@ -38,6 +38,8 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
         var checkUpdates: () -> Void
         /// Ask macOS for Screen Recording, the Microphone, Notifications and the calendars (once).
         var askPermissions: () -> Void
+        /// Ask macOS for the calendars now (Settings → Your calendar → Allow…), whatever is switched on.
+        var askCalendar: () -> Void
         var record: () -> Void
         var stop: () -> Void
         var resume: () -> Void

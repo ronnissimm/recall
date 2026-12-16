@@ -325,7 +325,7 @@ ITEMS = [
     {"id": "join-card", "group": AROUND, "name": "Join card", "status": join_card, "connect": "claude", "builtin": True,
      "app_check": "calendar",
      "what": "Before a meeting with a Meet, Zoom or Teams link, a card joins it in one click.",
-     "ask": "Help me get my work meetings into the Join card: check whether they show up in the Mac's Calendar app, and if not, help me add my calendar's secret link (step 12 in your guide)."},
+     "ask": "Help me connect my calendar so Call Recorder sees my work meetings: find out where they are, then walk me through the simplest of the three ways that works for me (step 12 in your guide)."},
     {"id": "brief", "group": AROUND, "name": "Brief", "status": brief, "connect": "", "builtin": True,
      "what": "When a call starts: who it is with, last time, what is still open. Only you see it."},
     {"id": "brief-no-link", "group": AROUND, "name": "Meetings with no video link", "status": brief_no_link, "connect": "",
@@ -360,7 +360,8 @@ ITEMS = [
      "ask": "Explain in two lines what email lookups in the call-start brief do (briefEmail), check my Gmail connector is there (if not, send me to claude.ai → Settings → Connectors), then ask me whether to turn it on and set it."},
     {"id": "brief-more", "group": GUESTS, "name": "Other sources", "status": other_sources, "connect": "claude",
      "what": "A CRM, contacts or your own notes, for the brief (only you see it). The read-only lookups in the tools you "
-             "connected to Claude are found and turned on by themselves; switch each off below. A CRM can also feed the filed notes.",
+             "connected to Claude are found and turned on by themselves; switch each off below, or add your own tool server or "
+             "program under Add your own source. A CRM can also feed the filed notes.",
      # briefTools results are shown only on the owner's screen; extraTools results go onto filed pages
      # the team may see. So a tool goes into extraTools only for professional background, and only
      # once the owner says yes to that (setup.md, steps 9 and the brief).

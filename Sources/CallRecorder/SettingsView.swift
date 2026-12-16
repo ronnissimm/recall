@@ -156,6 +156,8 @@ struct LocalModelCard: View {
     @State private var url = ""
     @State private var vision = false
     @State private var assignments: [String: String] = [:]
+    /// Tasks sent to OpenAI while the rest stay local (localCloudTasks, codex_shim.cloud_tasks).
+    @State private var cloud: Set<String> = []
     private static let tasks = [
         ("analysis", "Separate call analysis"), ("filing", "Filing and combined calls"),
         ("refile", "Re-filing"), ("explain", "Live explanation"), ("summarize", "Live summary")
@@ -173,6 +175,7 @@ struct LocalModelCard: View {
         // Only the tasks shown here: an unknown key from a hand edit would stop every run once saved back.
         let known = Set(Self.tasks.map(\.0))
         assignments = (s["localTaskModels"] as? [String: String] ?? [:]).filter { known.contains($0.key) }
+        cloud = Set((s["localCloudTasks"] as? [String] ?? []).filter { known.contains($0) })
     }
 
     /// The same rule as codex_shim.LOCAL_URL: http(s), a host, no user:password@.
@@ -199,7 +202,8 @@ struct LocalModelCard: View {
             note = "Enter a default local model or reset the task assignments before switching to OpenAI."
             return
         }
-        var values: [String: Any] = ["localVision": vision, "localModel": m, "localTaskModels": routes]
+        var values: [String: Any] = ["localVision": vision, "localModel": m, "localTaskModels": routes,
+                                     "localCloudTasks": m.isEmpty ? [] : cloud.sorted()]
         if !m.isEmpty || server != "url" { values["localServer"] = where_ }
         guard Config.setMany(values) else {
             note = "Could not save the local model settings."
@@ -238,16 +242,20 @@ struct LocalModelCard: View {
             }
             DisclosureGroup("Models by task") {
                 Note("Enter model IDs from the same server. Blank fields use the default model above. When one session analyses and files a call, it uses the filing model.")
+                Note("OpenAI sends that task to OpenAI's models instead, signed in to Codex: the call's text for that task leaves this Mac. The other tasks stay local. A call analysed and filed by one session counts as filing.")
                 ForEach(Self.tasks, id: \.0) { task, label in
                     HStack {
                         Text(label)
                         Spacer()
                         TextField("Default", text: Binding(get: { assignments[task] ?? "" },
                                                            set: { assignments[task] = $0 })).frame(maxWidth: 220)
-                            .accessibilityLabel(label)
+                            .accessibilityLabel(label).disabled(cloud.contains(task))
+                        Toggle("OpenAI", isOn: Binding(get: { cloud.contains(task) },
+                                                       set: { on in if on { cloud.insert(task) } else { cloud.remove(task) } }))
+                            .toggleStyle(.checkbox).accessibilityLabel("\(label) on OpenAI")
                     }
                 }
-                Button("Reset all tasks to default") { assignments.removeAll() }
+                Button("Reset all tasks to default") { assignments.removeAll(); cloud.removeAll() }
             }
             Toggle("All selected models can see images (screenshots from the call)", isOn: $vision)
             HStack {
@@ -630,13 +638,19 @@ struct SettingRow<Control: View>: View {
     }
 }
 
-/// Before a call: the Join card, and the brief with everything it reads about the guests.
+/// Before a call: the calendar first (what the rest reads), then the Join card, and the brief with
+/// everything it reads about the guests.
 struct BeforeCallSettings: View {
     @ObservedObject var model: MainModel
     var body: some View {
-        ConnectionsCard(model: model, list: model.integrations, section: .before,
-                        title: "Join card and brief",
-                        note: "A card to join each meeting, and a short brief on who you're meeting when the call starts.")
+        VStack(alignment: .leading, spacing: 16) {
+            CalendarCard(model: model, list: model.integrations)
+            // Google Calendar is one of the calendar card's ways, so it isn't listed twice.
+            ConnectionsCard(model: model, list: model.integrations, section: .before,
+                            title: "Join card and brief",
+                            note: "A card to join each meeting, and a short brief on who you're meeting when the call starts.",
+                            hidden: ["google-calendar"])
+        }
     }
 }
 
@@ -915,7 +929,7 @@ struct CalendarLinksView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Note("Work calendar not in macOS Calendar? Paste its secret iCal address. Only this Mac reads the calendar; "
+                Note("Paste the calendar's secret iCal address. Only this Mac reads the calendar; "
                      + "the address is kept in the settings file, which Set up with \(AI.name) and the Connect buttons send to \(AI.name).")
                 Button { how.toggle() } label: { Image(systemName: "questionmark.circle") }
                     .buttonStyle(.borderless).help("Where to find it")

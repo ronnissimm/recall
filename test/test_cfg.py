@@ -332,6 +332,9 @@ def test_local_task_models_checked():
     assert any("localTaskModels must be" in p for p in cfg.check({**ok, "localTaskModels": {"other": "x"}}))
     assert any("localTaskModels must be" in p for p in cfg.check({**ok, "localTaskModels": {"analysis": "--help"}}))
     assert any("needs a default localModel" in p for p in cfg.check({"localTaskModels": {"analysis": "x"}}))
+    assert not cfg.check({**ok, "localCloudTasks": ["analysis", "explain"]})
+    assert any("localCloudTasks must be" in p for p in cfg.check({**ok, "localCloudTasks": ["other"]}))
+    assert any("localCloudTasks must be" in p for p in cfg.check({**ok, "localCloudTasks": "analysis"}))
 
 
 def test_personal_check_settings():

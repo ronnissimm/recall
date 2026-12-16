@@ -325,6 +325,9 @@ def check(c):
         out.append("localTaskModels must be an object of task (analysis, filing, refile, explain, summarize) → model id")
     elif tm and not (isinstance(c.get("localModel"), str) and c["localModel"].strip()):
         out.append("localTaskModels needs a default localModel: without one no call is filed")
+    ct = c.get("localCloudTasks")
+    if ct is not None and not (isinstance(ct, list) and all(t in ("analysis", "filing", "refile", "explain", "summarize") for t in ct)):
+        out.append("localCloudTasks must be a list of tasks (analysis, filing, refile, explain, summarize) sent to OpenAI")
     if "personalCheck" in c and c["personalCheck"] not in (True, False, "ask", "omit"):
         out.append('personalCheck must be "ask" (the default), "omit" (always leave them out) or false (off)')
     if "personalTopics" in c and not (isinstance(c["personalTopics"], str) and len(c["personalTopics"]) <= 400):

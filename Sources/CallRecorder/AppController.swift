@@ -311,6 +311,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         refile: { [weak self] d, t, choice, done in self?.refile(d, t, choice, done: done) },
         checkUpdates: { [weak self] in self?.checkUpdates() },
         askPermissions: { [weak self] in self?.askPermissions() },
+        askCalendar: { [weak self] in
+            guard let self else { return }
+            self.meetingJoin.askNow(self.config, force: true)
+        },
         record: { [weak self] in self?.manualStart() },
         stop: { [weak self] in self?.manualStop() },
         resume: { [weak self] in self?.resumeAuto() },
