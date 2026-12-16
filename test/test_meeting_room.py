@@ -558,3 +558,29 @@ def test_a_short_room_delay_with_words_timed_early_is_still_one_copy():
             w["e"] = round(w["e"] - 0.35, 2)
     mic, system, in_room = c.run()
     assert in_room and system == [] and len(mic) == 5
+
+
+# ---------------------------------------------------------------- echo spelled differently (seen on a live run)
+
+def test_echo_whisper_spelled_differently_goes():
+    """A Hebrew call on laptop speakers: the mic's copy of the guest's lines stayed as "Speaker in
+    the room", as Whisper spelled a few words differently on each track (עבורי/עבורים, הכל/הכול)."""
+    system = [line(46.0, "כן כשהקרת אותה כבר למדע דואלינגו בעברית"),
+              line(51.2, "היא הייתה לפרקים יותר דתייה ממני יותר הכול ממני")]
+    mic = [line(46.05, "כן כשהקראת אותה כבר למדת דואלינגו בעברית"),
+           line(51.28, "היא הייתה לפרקים יותר דעתייה ממני יותר הכל ממני")]
+    assert transcribe.drop_echo(mic, system) == []
+
+
+def test_a_reply_that_repeats_the_guest_later_stays():
+    """The owner saying the guest's words back a moment later is not echo: it isn't at the call
+    audio's own moment, though within drop_copies' slack."""
+    system = [line(10.0, "we land in warsaw on the twentieth of december")]
+    mic = [line(11.2, "we land in warszawa on the twentieth of decembre")]
+    assert transcribe.drop_echo(mic, system) == mic
+
+
+def test_short_or_different_lines_stay():
+    system = [line(5.0, "how are the kids doing these days")]
+    mic = [line(5.05, "sorry what"), line(5.1, "fine thanks they are great and busy")]
+    assert transcribe.drop_echo(mic, system) == mic

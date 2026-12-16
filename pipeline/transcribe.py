@@ -538,12 +538,52 @@ def leftover(seg, source, delay, slack, whole=False):
     return out
 
 
+ECHO_LIKE = 0.8         # two words this alike (difflib ratio, 3+ letters) are one word heard twice
+ECHO_NEAR = 0.35        # s: a loudspeaker's echo is at the call audio's own moment, give or take this
+
+
+def _alike(a, b):
+    return a == b or (min(len(a), len(b)) >= 3 and difflib.SequenceMatcher(None, a, b).ratio() >= ECHO_LIKE)
+
+
+def _echo_alike(m, times, words, slack=1.5):
+    """Whether a mic line is the call audio heard through the owner's loudspeaker, though Whisper
+    spelled some words differently on the two tracks (Hebrew above all: עבורי/עבורים, הכל/הכול,
+    הכראת/הכרת). Each mic word close to a word the call audio said ±slack s around it counts as
+    that word; then the line must repeat it as drop_copies() asks (_repeats), and its matched
+    words must sit at the call audio's own moment (ECHO_NEAR), which a reply that echoes the
+    guest's words a moment later never does. Needs both tracks' word timestamps."""
+    mw = m.get("words") or []
+    toks = [(w.get("s"), _norm(w.get("w", ""))) for w in mw]
+    toks = [(t, w) for t, w in toks if w and isinstance(t, (int, float))]
+    if len(toks) < 4:
+        return False      # short lines: only an exact copy goes (drop_copies), real replies stay
+    i, j = bisect.bisect_left(times, m["start"] - slack), bisect.bisect_right(times, m["end"] + slack)
+    win = [(t, w) for t, w in zip(times[i:j], words[i:j]) if w]
+    if not win:
+        return False
+    mapped = []
+    for _, w in toks:
+        hit = next((x for _, x in win if x == w), None) or next((x for _, x in win if _alike(w, x)), None)
+        mapped.append(hit or w)
+    window = [w for _, w in win]
+    if not _repeats(mapped, window):
+        return False
+    sm = difflib.SequenceMatcher(None, mapped, window, autojunk=False)
+    lags = [toks[b.a + k][0] - win[b.b + k][0] for b in sm.get_matching_blocks() if b.size >= 2 for k in range(b.size)]
+    return bool(lags) and abs(float(np.median(lags))) <= ECHO_NEAR
+
+
 def drop_echo(mic, system):
     """If the owner is on speakers the mic also hears the other side. Drop a mic segment only
     when at least 80% of its words repeat, in runs of 2+ words, what the call audio said at
     the same moment (by word timestamps). Short lines under 4 words are kept unless they are
-    exactly the guest's words at that moment, so real replies said while the guest talks stay."""
-    return drop_copies(mic, system)
+    exactly the guest's words at that moment, so real replies said while the guest talks stay.
+    A line of 4+ words whose copy Whisper spelled a little differently goes too when its words
+    sit at the call audio's own moment (_echo_alike)."""
+    kept = drop_copies(mic, system)
+    times, words = word_times(system)
+    return [m for m in kept if not _echo_alike(m, times, words)]
 
 
 # In a meeting room that is itself on the call (a Zoom Room, a Meet room), with the owner's laptop
