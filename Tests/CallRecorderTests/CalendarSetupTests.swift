@@ -57,4 +57,22 @@ import Foundation
         #expect(s.linkRow.state == .on && s.linkRow.detail == "reads 1 link for the Join card")
         #expect(s.headline.contains("Join card only"))
     }
+
+    // Connected in the AI but turned off, or a link is read: the connector only names guests.
+    @Test func theConnectorFeedsOnlyWhenTheAppMayReadIt() {
+        var s = CalendarSetup(mac: .noAccounts, connector: .on, connectorAllowed: false)
+        #expect(!s.connected && s.connectorRow.detail == "connected: names guests in your notes")
+        // A read that worked counts, whatever the last setup check saw.
+        s.connector = .off
+        s.connectorFeeds = true
+        #expect(s.connected && s.connectorRow.state == .on)
+    }
+
+    @Test func linksAreNotReadWhileTheJoinCardIsOff() {
+        let a = "https://calendar.google.com/calendar/ical/x/basic.ics"
+        var s = CalendarSetup(joinOn: false)
+        s.count(links: [a], status: [CalendarLink.label(a): (true, "read")])
+        #expect(s.linksOK == 0 && !s.connected && !s.joinCardReads)
+        #expect(s.linkRow.state == .off && s.linkRow.detail.contains("Join card is off"))
+    }
 }

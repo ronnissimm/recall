@@ -37,6 +37,10 @@ struct CalendarSetup: Equatable {
     var connector: Integration.State = .unknown
     /// The Join card and the brief read Google Calendar through the connector now.
     var connectorFeeds = false
+    /// The app may read it for the Join card and brief: `calendarConnector` on and no calendar link read.
+    var connectorAllowed = true
+    /// The Join card is on (calendar links are read only then).
+    var joinOn = true
     var links = 0
     var linksOK = 0
     var linksBad = 0
@@ -47,12 +51,12 @@ struct CalendarSetup: Equatable {
     var joinCardReads: Bool { mac == .reading || connectorFeeds || linksOK > 0 }
 
     /// Some way reads the meetings.
-    var connected: Bool { mac == .reading || connector == .on || connectorFeeds || linksOK > 0 }
+    var connected: Bool { mac == .reading || (connector == .on && connectorAllowed) || connectorFeeds || linksOK > 0 }
 
     /// The line at the top of the card.
     var headline: String {
         if mac == .reading { return "Connected through the Mac's Calendar" }
-        if connector == .on || connectorFeeds { return "Connected through Google Calendar in \(ai)" }
+        if (connector == .on && connectorAllowed) || connectorFeeds { return "Connected through Google Calendar in \(ai)" }
         if linksOK > 0 { return "Connected through a calendar link (Join card only)" }
         return "Not connected yet: pick one way below"
     }
@@ -79,24 +83,28 @@ struct CalendarSetup: Equatable {
     }
 
     var connectorRow: Row {
+        // A read that worked says it is connected, whatever the last setup check saw.
+        if connectorFeeds {
+            return Row(state: .on, detail: "connected: the Join card and brief read it, and it names guests in your notes",
+                       button: "Manage…", action: .connect)
+        }
         switch connector {
         case .on:
-            let what = connectorFeeds ? "the Join card and brief read it, and it names guests in your notes"
-                : mac == .reading ? "names guests in your notes (the Join card uses the Mac's Calendar)"
+            let what = mac == .reading ? "names guests in your notes (the Join card uses the Mac's Calendar)"
+                : !connectorAllowed ? "names guests in your notes"
                 : "names guests in your notes; the Join card reads it within about 15 minutes"
             return Row(state: .on, detail: "connected: " + what, button: "Manage…", action: .connect)
         case .off:
             return Row(state: .off, detail: "not connected", button: "Connect…", action: .connect)
         case .problem, .unknown:
-            return Row(state: connectorFeeds ? .on : .unknown,
-                       detail: connectorFeeds ? "the Join card and brief read it" : "not checked yet: press Check again after connecting",
-                       button: "Connect…", action: .connect)
+            return Row(state: .unknown, detail: "not checked yet: press Check again after connecting", button: "Connect…", action: .connect)
         }
     }
 
     var linkRow: Row {
         if links == 0 { return Row(state: .off, detail: "none", button: "Paste a link…", action: .pasteLink) }
         let n = links == 1 ? "1 link" : "\(links) links"
+        if !joinOn { return Row(state: .off, detail: "\(n): not read while the Join card is off", button: "Links…", action: .pasteLink) }
         if linksBad > 0 { return Row(state: .problem, detail: "\(n): \(linksBad) can't be read", button: "Links…", action: .pasteLink) }
         if linksOK == links { return Row(state: .on, detail: "reads \(n) for the Join card", button: "Links…", action: .pasteLink) }
         return Row(state: .unknown, detail: "\(n), read within a minute", button: "Links…", action: .pasteLink)
@@ -105,7 +113,8 @@ struct CalendarSetup: Equatable {
     /// The calendar links' states (MeetingJoin.feedStatus) counted.
     mutating func count(links all: [String], status: [String: (ok: Bool?, detail: String)]) {
         links = all.count
-        let st = all.map { status[CalendarLink.label($0)]?.ok }
+        // A status left from before the Join card was turned off says nothing now.
+        let st = joinOn ? all.map { status[CalendarLink.label($0)]?.ok } : []
         linksOK = st.filter { $0 == true }.count
         linksBad = st.filter { $0 == false }.count
     }

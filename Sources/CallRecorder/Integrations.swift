@@ -348,8 +348,8 @@ struct IntegrationRow: View {
 
     /// The Join card's calendars are the calendar card's (above it): here only whether it can show.
     private var detail: String {
-        guard item.id == "join-card", item.state != .off else { return item.detail }
-        return item.state == .on || model.calendarSetup.joinCardReads ? "before each meeting with a video link"
+        guard item.id == "join-card", item.state != .off, item.state != .problem else { return item.detail }
+        return model.calendarSetup.joinCardReads ? "before each meeting with a video link"
             : "needs your calendar: see Your calendar above"
     }
 

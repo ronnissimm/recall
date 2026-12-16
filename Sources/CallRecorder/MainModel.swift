@@ -464,7 +464,9 @@ final class MainModel: ObservableObject {
     /// how it stands. The connector's own state comes from the integrations list, in the view.
     private func refreshCalendarSetup() {
         var s = CalendarSetup()
-        switch EKEventStore.authorizationStatus(for: .event) {
+        let config = actions.config()
+        let cal = EKEventStore.authorizationStatus(for: .event)
+        switch cal {
         case .notDetermined: s.mac = .notAsked
         case .fullAccess:
             readCalendarAccounts()
@@ -473,7 +475,17 @@ final class MainModel: ObservableObject {
             s.mac = accounts.isEmpty ? .noAccounts : MeetingJoin.macMeetingsWithLink == 0 ? .noMeetings : .reading
         default: s.mac = .denied
         }
+        // As ConnectorCalendar decides it: only while it is on and no calendar link is read, and the
+        // Mac's Calendar doesn't already have the same meetings.
+        let links = MeetingJoin.linksState()
+        s.connectorAllowed = config.calendarConnector && links == .none
+        let same = cal == .fullAccess
+            ? ConnectorCalendar.sameAsMac(ConnectorCalendar.loadSame(), macAccounts: MeetingJoin.macAccounts, now: Date()) : nil
         s.connectorFeeds = ConnectorCalendar.inUse
+            && ConnectorCalendar.needed(on: config.calendarConnector, connector: nil, macAccess: cal == .fullAccess,
+                                        macMeetings: MeetingJoin.macMeetingsWithLink, links: links, same: same)
+        // The links are read only while the Join card is on.
+        s.joinOn = config.joinPopup && config.joinPopupSeconds > 0
         s.count(links: calendarLinks, status: MeetingJoin.feedStatus)
         if s != calendarSetup { calendarSetup = s }
     }
@@ -481,6 +493,7 @@ final class MainModel: ObservableObject {
     func runCheck() {
         guard process == nil else { rerun = true; return }
         rerun = false; cancelled = false; sawDone = false
+        accountsReadAt = .distantPast   // an account just added shows at once
         seen = ["screen", "mic", "notifications", "calendar", "calendar-links"]
         lastCheck = Date()
         refreshPermissions()
