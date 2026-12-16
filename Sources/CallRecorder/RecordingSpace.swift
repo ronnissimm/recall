@@ -30,6 +30,7 @@ struct RecordingSpace {
     static func freeBytes(at folder: URL) -> Int64? {
         var u = folder
         while !FileManager.default.fileExists(atPath: u.path) && u.pathComponents.count > 1 { u = u.deletingLastPathComponent() }
+        u.removeAllCachedResourceValues()   // read on a queue with no run loop: the cache would never be flushed
         if let v = (try? u.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage, v > 0 {
             return v
         }
