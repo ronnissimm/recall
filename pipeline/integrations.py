@@ -330,7 +330,7 @@ ITEMS = [
      "what": "When a call starts: who it is with, last time, what is still open. Only you see it."},
     {"id": "brief-no-link", "group": AROUND, "name": "Meetings with no video link", "status": brief_no_link, "connect": "",
      "builtin": True,
-     "what": "A brief for calendar meetings with no Meet, Zoom or Teams link too (in person, a phone call), shown as they start. Meetings with only teammates never get one."},
+     "what": "A brief for calendar meetings with no video link too (in person, a phone call), shown a minute before they start. Meetings with only teammates never get one."},
     {"id": "follow-up", "group": AROUND, "name": "Follow-up email", "status": follow_up,
      "connect": "claude", "builtin": True,
      "what": "After a work call, a recap email drafted for you to check and send. Never sent by itself.",

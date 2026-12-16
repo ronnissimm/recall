@@ -238,7 +238,7 @@ struct Config: Codable {
     /// Ten minutes leaves room for the lookups and the web search, which run one after the other.
     var briefAheadMinutes: Int = 10
     /// A brief, written ahead, for a calendar meeting with no video link too (in person, a phone call),
-    /// shown at its start. Off (the default): only meetings with a Meet, Zoom or Teams link (and calls
+    /// shown at its start. Off (the default): only meetings with a video link (MeetingLink; and calls
     /// recorded) get one.
     var briefNoLink = false
     /// How long the call app may go quiet (mic released) before the recording stops: long enough for

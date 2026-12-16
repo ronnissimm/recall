@@ -17,7 +17,7 @@ recording starts.
    "invite": "<the calendar event's description, or empty>"}
 
 No brief (a skip) for a meeting with only teammates on it (the `teammates` setting, or anyone at
-your own or a teammate's company email domain), and, unless briefNoLink is on (default off),
+your own company's email domain, as the invite marks your address), and, unless briefNoLink is on (default off),
 none written ahead for a calendar meeting with no video link (in person, a phone call).
 
 Prints JSON lines: {"skip": true} when there is no one to brief on; otherwise first
@@ -334,7 +334,8 @@ def teammates(c):
     out = set()
     for t in c.get("teammates") if isinstance(c.get("teammates"), list) else []:
         if isinstance(t, str):
-            out |= {email(t), full_name(t)} - {""}
+            name, mail = split_named(t, "")   # "Alex Kim <alex@ours.com>" too
+            out |= {email(mail or name), full_name(name)} - {""}
     return out
 
 
@@ -494,16 +495,35 @@ def split_named(name, mail):
     return m.group(1).strip(" \"'"), mail or email(m.group(2))
 
 
-def our_domains(mine, side):
-    """The company domains of your own and your teammates' addresses (never public mail): anyone else
-    at one of them is a colleague."""
-    return {domain(m) for m in set(mine) | {k for k in side if "@" in k}} - {""}
+# Mail providers by the first part of their domain, in any country ("yahoo.co.uk", "gmx.de"), and a
+# few more that many unrelated people share: a domain the owner shares with them names no company.
+SHARED_MAIL = {"gmail", "googlemail", "outlook", "hotmail", "live", "msn", "yahoo", "ymail", "rocketmail", "icloud",
+               "aol", "proton", "protonmail", "pm", "gmx", "web", "yandex", "mail", "zoho", "fastmail", "hey", "walla",
+               "qq", "163", "126", "sina", "naver", "daum", "comcast", "verizon", "att", "sbcglobal", "btinternet",
+               "orange", "free", "laposte", "libero", "t-online", "bigpond", "rediffmail", "bezeqint", "012", "netvision"}
+
+
+def company_domain(mail):
+    """The company an address is at, by its domain: "" for shared mail (domain(), SHARED_MAIL) and for
+    schools and universities, where the same domain says nothing about being on the same team."""
+    d = domain(email(mail))
+    parts = d.split(".")
+    if not d or parts[0] in SHARED_MAIL or parts[-1] == "edu" or (len(parts) >= 3 and parts[-2] in ("ac", "edu")):
+        return ""
+    return d
+
+
+def our_domains(inp):
+    """Your company's domains: those of your own addresses as the invite marks them (`me`), never one
+    guessed from call history (the most frequent address can be a client's), nor a teammate's (one
+    listed advisor would make their whole company your team). Anyone else there is a colleague."""
+    return {company_domain(a.get("email")) for a in (inp.get("attendees") or []) if isinstance(a, dict) and a.get("me")} - {""}
 
 
 def ours(g, side, domains):
     """Whether a guest is on your side: a teammate or regular (`side`), or at your company's domain."""
     return bool(({g.get("email") or "", full_name(g.get("name"))} - {""}) & set(side)) \
-        or bool(g.get("email") and domain(g["email"]) in domains)
+        or bool(g.get("email") and company_domain(g["email"]) in domains)
 
 
 def guests(inp, owner, mine=frozenset(), side=frozenset(), domains=frozenset()):
@@ -554,7 +574,9 @@ def guests(inp, owner, mine=frozenset(), side=frozenset(), domains=frozenset()):
             out.append({"name": name, "email": mails[0] if mails else "", "company": clip(c.get("company"), 80),
                         "role": clip(c.get("jobTitle"), 80), "phones": [clip(p, 30) for p in (c.get("phones") if isinstance(c.get("phones"), list) else [])[:2]]})
     theirs = [g for g in out if not ours(g, side, domains)]
-    return (theirs or out)[:12]
+    # Only your side on it: a regular may still be a weekly client, a colleague never is.
+    rest = [g for g in out if not ours(g, frozenset(), domains)]
+    return (theirs or rest or out)[:12]
 
 
 def past_calls(calls, people, inp, mine=frozenset()):
@@ -884,7 +906,7 @@ def build(inp, c, owner, calls=None):
     # Teammates by your word (the setting) or by your company's address: not someone who is merely
     # on most of your calls, who may be a client you meet every week (still left out beside others).
     team = teammates(c)
-    domains = our_domains(mine, team)
+    domains = our_domains(inp)
     people = guests(inp, owner, mine, side, domains)
     if people and all(ours(p, team, domains) for p in people):
         trace(f"skipped: all {len(people)} guest(s) are teammates")
