@@ -1002,10 +1002,26 @@ def local_server(c):
     return LOCAL_SERVERS.get(server.lower()) or (server.rstrip("/") if LOCAL_URL.match(server) else None)
 
 
+TASKS = ("analysis", "filing", "refile", "explain", "summarize")
+
+
+def cloud_tasks(c):
+    """The tasks the owner sends to OpenAI while the rest stay on the local model ("localCloudTasks")."""
+    v = (c.get("localCloudTasks") or []) if isinstance(c, dict) else []
+    return [t for t in v if t in TASKS] if isinstance(v, list) else []
+
+
+def cloud_now(c):
+    """This run (CALLREC_ROLE) is one of those tasks: it runs on OpenAI's models, signed in, as without
+    a local model."""
+    return local_requested(c if isinstance(c, dict) else {}) and os.environ.get("CALLREC_ROLE") in cloud_tasks(c)
+
+
 def local(c):
-    """{"model", "url", "vision"} when the owner runs a local model through Codex, else None."""
+    """{"model", "url", "vision"} when the owner runs a local model through Codex (and this task isn't
+    one sent to OpenAI), else None."""
     c = c if isinstance(c, dict) else {}
-    if not local_requested(c) or not local_server(c):
+    if not local_requested(c) or not local_server(c) or cloud_now(c):
         return None
     return {"model": cfg_text(c, "localModel"), "url": local_server(c), "vision": c.get("localVision") is True}
 
@@ -1015,12 +1031,15 @@ def local_problem(c):
     then nothing runs, rather than the call going to OpenAI instead."""
     routes = (c.get("localTaskModels") or {}) if isinstance(c, dict) else {}
     if not isinstance(routes, dict) or any(
-            role not in ("analysis", "filing", "refile", "explain", "summarize")
+            role not in TASKS
             or not isinstance(model, str) or model.strip().startswith("-") or "\x00" in model
             for role, model in routes.items()):
         return "Check the task model IDs in Settings → AI → Local model."
     if routes and not local_requested(c):
         return "Choose a default local model or clear the task assignments in Settings → AI → Local model."
+    cloud = c.get("localCloudTasks") if isinstance(c, dict) else None
+    if cloud is not None and not (isinstance(cloud, list) and all(t in TASKS for t in cloud)):
+        return "Check the tasks sent to OpenAI in Settings → AI → Local model."
     if local_requested(c) and not local_server(c):
         return ("localServer isn't a server address: use \"ollama\", \"lmstudio\" or http://host:port/v1 "
                 "(Settings → AI → Local model)")
@@ -1218,7 +1237,8 @@ def _stop(sig, _frame):
 
 def run_print(o, codex, env, work):
     global CHILD
-    if not test_args() and not local_requested(config()) and not (env.get("OPENAI_API_KEY") or env.get("CODEX_API_KEY")):
+    c = config()
+    if not test_args() and not (local_requested(c) and not cloud_now(c)) and not (env.get("OPENAI_API_KEY") or env.get("CODEX_API_KEY")):
         r = subprocess.run([codex, "login", "status"], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         if r.returncode != 0:
             print("Codex is not logged in: run `codex login` (Call Recorder menu → Sign in…)", file=sys.stderr)

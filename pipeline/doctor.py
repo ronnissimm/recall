@@ -264,6 +264,13 @@ def main():
         rest_blocked(f"{cli} needs to work first")
         return
     say("claude", cli, True, "answering with the local model" if loc else "signed in and answering")
+    cloud = codex_shim.cloud_tasks(c) if loc else []
+    if cloud:
+        # Those tasks run on OpenAI's models: they need the Codex sign-in the local model doesn't.
+        rc, so, se = run([claude, "login", "status"], 60, env)
+        say("cloud-tasks", "OpenAI for some tasks", rc == 0,
+            ("signed in; " if rc == 0 else "Codex isn't signed in (run `codex login`): ") + ", ".join(cloud) + " use OpenAI",
+            "" if rc == 0 else "signin")
     if not ai.openai(c):
         can_file(c, claude, env)
     newer = codex_untested(c)

@@ -153,6 +153,8 @@ What you give up:
 - **Slower.** A long call needs 64k or more of context and can take many minutes on a laptop; the live answers and the brief at the start of a call may run out of time.
 - **A server that isn't on this Mac** (an `http://` address elsewhere) gets the call's text; **Check everything** says so. A `localServer` that isn't an address stops the calls rather than sending them to OpenAI.
 
+**Some tasks on OpenAI.** Under **Models by task**, tick **OpenAI** beside a task (separate call analysis, filing, re-filing, live explanation, live summary) to run just that task on OpenAI's models, signed in to Codex, while the rest stay local (`localCloudTasks`). That task gets web search again, and the call's text for it goes to OpenAI. **Check everything** checks the Codex sign-in then.
+
 ### Connections
 
 Settings lists everything Recall can connect to, each in the part of a call it is for (**Before a call**, **After a call**, **AI and updates**), and shows for each one whether it is connected (green), not connected (grey) or set up but not working (red). **Connect…** or **Change…** opens Set up with Claude about just that integration (`setup-with-claude.sh --connect <id>`); a claude.ai connector opens claude.ai's connector settings. **Connect something else…** asks Claude whether, and how, Recall can use any other tool. The list is `pipeline/integrations.py`: see [CONTRIBUTING.md](../CONTRIBUTING.md#adding-an-integration) to add one.

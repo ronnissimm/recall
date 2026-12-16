@@ -325,6 +325,9 @@ def check(c):
         out.append("localTaskModels must be an object of task (analysis, filing, refile, explain, summarize) → model id")
     elif tm and not (isinstance(c.get("localModel"), str) and c["localModel"].strip()):
         out.append("localTaskModels needs a default localModel: without one no call is filed")
+    ct = c.get("localCloudTasks")
+    if ct is not None and not (isinstance(ct, list) and all(t in ("analysis", "filing", "refile", "explain", "summarize") for t in ct)):
+        out.append("localCloudTasks must be a list of tasks (analysis, filing, refile, explain, summarize) sent to OpenAI")
     if isinstance(c.get("localModel"), str) and c["localModel"].strip() and _provider(c) != "openai":
         out.append("localModel runs through Codex: set aiProvider to \"openai\" (Codex) to use it")
     if "aiProvider" in c and c["aiProvider"] not in ("claude", "openai"):

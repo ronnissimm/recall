@@ -960,6 +960,27 @@ def test_local_task_models(monkeypatch, role):
     assert codex_shim.model_args(o, c)[-1] == "base"
 
 
+@pytest.mark.parametrize("role", ["analysis", "explain"])
+def test_cloud_task_leaves_the_local_model(monkeypatch, role):
+    c = {"localModel": "base", "localServer": "lmstudio", "localCloudTasks": [role]}
+    o = codex_shim.parse(["-p", "test"])
+    monkeypatch.setenv("CALLREC_ROLE", role)
+    assert codex_shim.local(c) is None and codex_shim.cloud_now(c)
+    assert 'model_provider="callrec_local"' not in codex_shim.model_args(o, c)
+    monkeypatch.setenv("CALLREC_ROLE", "filing")
+    assert codex_shim.local(c) and not codex_shim.cloud_now(c)
+    assert 'model_provider="callrec_local"' in codex_shim.model_args(o, c)
+    # Without a local model there is nothing to leave.
+    monkeypatch.setenv("CALLREC_ROLE", role)
+    assert not codex_shim.cloud_now({"localCloudTasks": [role]})
+
+
+@pytest.mark.parametrize("cloud", ["analysis", ["nope"], [3]])
+def test_bad_cloud_tasks_stop_processing(cloud):
+    with pytest.raises(SystemExit, match="sent to OpenAI"):
+        codex_shim.model_args({}, {"localModel": "base", "localCloudTasks": cloud})
+
+
 @pytest.mark.parametrize("routes", ["x", ["a"], {"unknown": "a"}, {"analysis": 3}, {"analysis": "--help"}])
 def test_bad_local_assignments_stop_processing(routes):
     with pytest.raises(SystemExit, match="task model"):
