@@ -34,6 +34,38 @@ struct SpeakerNamesTests {
         #expect(SpeakerNames.fixes(voices).isEmpty)
     }
 
+    @Test func previewCountsAllTurnsAndLeavesEarlierFixesOnDisk() throws {
+        let dir = try call([
+            "transcript.json": #"{"turns":[{"speaker":"B","text":"one"},{"speaker":"A","text":"two"},{"speaker":"B","text":"three"},{"speaker":"B","text":"four"},{"speaker":"C","text":"five"}]}"#,
+            "speakers.json": #"{"B":"First","A":"Second"}"#,
+            SpeakerNames.fileName: #"{"B":"Earlier","A":"A","C":"Unchanged"}"#,
+        ])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let original = try #require(SpeakerNames.load(dir))
+        var edited = original
+        edited[0].name = ""
+        edited[1].name = "Second"
+        edited[2].name = " Unchanged* "
+        let changes = SpeakerNames.preview(from: original, to: edited)
+        #expect(changes == [
+            SpeakerNames.Change(id: "B", before: "Earlier", after: "B", turnCount: 3),
+            SpeakerNames.Change(id: "A", before: "A", after: "Second", turnCount: 1)
+        ])
+        #expect(SpeakerNames.load(dir) == original)
+    }
+
+    @Test func previewUsesTheSameCleanNameAsSave() {
+        let original = [SpeakerNames.Voice(id: "A", filed: "", sample: [], name: "", turnCount: 1)]
+        var edited = original
+        edited[0].name = "  *  "
+        #expect(SpeakerNames.preview(from: original, to: edited).isEmpty)
+        edited[0].name = "  Guest\n[Two] "
+        let changes = SpeakerNames.preview(from: original, to: edited)
+        #expect(changes.first?.before == "A")
+        #expect(changes.first?.after == "Guest Two")
+        #expect(changes.first?.after == SpeakerNames.fixes(edited)["A"])
+    }
+
     @Test func noTranscriptNoVoices() throws {
         let dir = try call(["transcript.json": "not json"])
         defer { try? FileManager.default.removeItem(at: dir) }

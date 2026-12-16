@@ -17,6 +17,7 @@ struct SpeakerNames {
         let sample: [String]
         /// The name in the field: the owner's fix, else the filed name, else "".
         var name: String
+        var turnCount = 0
     }
 
     private struct Turn: Decodable { let speaker: String; let text: String }
@@ -29,8 +30,10 @@ struct SpeakerNames {
         let filed = strings(dir.appendingPathComponent("speakers.json"))
         let fixes = strings(dir.appendingPathComponent(fileName))
         var order: [String] = []
+        var counts: [String: Int] = [:]
         var samples: [String: [String]] = [:]
         for t in turns where !t.speaker.isEmpty {
+            counts[t.speaker, default: 0] += 1
             if samples[t.speaker] == nil { order.append(t.speaker) }
             let line = t.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !line.isEmpty, samples[t.speaker, default: []].count < 2 {
@@ -44,7 +47,8 @@ struct SpeakerNames {
             let given = fixes[label].map(clean)
             // A fix equal to its label means "no name" (the field shows empty).
             let name = given.map { $0 == label ? "" : $0 } ?? (f == label ? "" : f)
-            return Voice(id: label, filed: f == label ? "" : f, sample: samples[label] ?? [], name: name)
+            return Voice(id: label, filed: f == label ? "" : f, sample: samples[label] ?? [],
+                         name: name, turnCount: counts[label, default: 0])
         }
     }
 
@@ -58,6 +62,26 @@ struct SpeakerNames {
             out[v.id] = name.isEmpty ? v.id : name
         }
         return out
+    }
+
+    struct Change: Identifiable, Equatable {
+        let id: String
+        let before: String
+        let after: String
+        let turnCount: Int
+    }
+
+    /// Compare with the names the owner opened, including any earlier fixes.
+    static func preview(from original: [Voice], to edited: [Voice]) -> [Change] {
+        let saved = fixes(original)
+        let proposed = fixes(edited)
+        return original.compactMap { voice in
+            let fallback = voice.filed.isEmpty ? voice.id : voice.filed
+            let before = saved[voice.id] ?? fallback
+            let after = proposed[voice.id] ?? fallback
+            guard before != after else { return nil }
+            return Change(id: voice.id, before: before, after: after, turnCount: voice.turnCount)
+        }
     }
 
     /// One line of plain text, at most 80 characters (as the pipeline reads it).
@@ -100,14 +124,34 @@ struct SpeakerNamesSheet: View {
     let dir: URL
     @Environment(\.dismiss) private var dismiss
     @State private var voices: [SpeakerNames.Voice]?
+    @State private var original: [SpeakerNames.Voice] = []
+    @State private var preview: [SpeakerNames.Change]?
     @State private var saving = false
     @State private var failed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Fix speaker names").font(.title2.bold())
-            Note("Type who each voice is. Leave a field empty to keep the voice's label. The transcript and review page change now, and filing the call again uses them. A note or Notion page already made keeps its names until then.")
-            if let voices {
+            Text(preview == nil ? "Fix speaker names" : "Review speaker names").font(.title2.bold())
+            if let preview {
+                Note("Save applies these names to this call’s local transcript and rebuilds its review page if present. Existing notes and pages stay as they are. File the call again to use the names in new notes.")
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if preview.isEmpty { Text("No speaker names have changed.") }
+                        ForEach(preview) { change in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text(verbatim: change.id).font(.headline)
+                                    Text(change.turnCount == 1 ? "1 turn" : "\(change.turnCount) turns")
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(verbatim: "From: \(change.before)")
+                                Text(verbatim: "To: \(change.after)")
+                            }
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else if let voices {
+                Note("Type who each voice is. Leave a field empty to keep the voice's label.")
                 if voices.isEmpty {
                     Text("This call's transcript has no voices.").foregroundStyle(.secondary)
                 } else {
@@ -140,8 +184,15 @@ struct SpeakerNamesSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(saving ? "Saving…" : "Save") {
+                if preview != nil {
+                    Button("Back") { preview = nil }
+                }
+                Button(preview == nil ? "Preview" : (saving ? "Saving…" : "Save")) {
                     guard let voices else { return }
+                    if preview == nil {
+                        preview = SpeakerNames.preview(from: original, to: voices)
+                        return
+                    }
                     saving = true
                     failed = false
                     let d = dir
@@ -154,13 +205,14 @@ struct SpeakerNamesSheet: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(saving || voices?.isEmpty != false)
-            }
+                .disabled(voices?.isEmpty != false)
+            }.disabled(saving)
         }
         .padding(20).frame(width: 600, height: 480)
         .task {
             let d = dir
             voices = await Task.detached { SpeakerNames.load(d) }.value
+            original = voices ?? []
         }
     }
 }
