@@ -132,6 +132,8 @@ struct RefileSheet: View {
 struct CallRow: View {
     let call: CallItem
     @ObservedObject var model: MainModel
+    @State private var crmUpdate: CRMUpdate?
+    @State private var unavailable = false
 
     /// A call whose type can be changed now: done with (filed, kept, not filed, waiting for an
     /// answer, given up on, or waiting to be filed by hand), and not being filed or changed now.
@@ -302,6 +304,12 @@ struct CallRow: View {
                     Button("Open follow-up email draft") { model.actions.openFollowUp(call.id) }
                 }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([call.id]) }
+                if call.state == .filed, canChangeType, !["", "personal", "empty"].contains(call.callType) {
+                    Button("Review CRM update…") {
+                        crmUpdate = CRMUpdate.read(call.id, config: model.actions.config())
+                        unavailable = crmUpdate == nil
+                    }
+                }
                 if canChangeType {
                     Divider()
                     Button("Change type…") { model.pickType(call) }
@@ -325,6 +333,12 @@ struct CallRow: View {
             else if call.state != .recording { NSWorkspace.shared.activateFileViewerSelecting([call.id]) }
         }
         .help(canWatch ? "Click to watch with the transcript and coaching" : "")
+        .sheet(item: $crmUpdate) { CRMUpdateSheet(update: $0, model: model) }
+        .alert("CRM update unavailable", isPresented: $unavailable) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Check that filing has finished and the call has a current work category.")
+        }
     }
 }
 

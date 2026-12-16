@@ -103,6 +103,12 @@ Personal calls (family, friends, doctors…) stay on this Mac and are never file
   A person's note gets a 1:1's summary, subjects and items, and, from a group call with them, its one line and their items. Who was on a call comes from the calendar invite or the Contacts card, never from what was said, so a call with neither adds to no one's note. You choose which items go in, the titles, where new blocks go and how each one looks (heading, parts, the words it uses): [docs/DETAILS.md](DETAILS.md#destinations-outside-notion). For Apple Notes, add the small shortcut **Set up with Claude** offers, so each call only adds to these notes rather than Notes rewriting them (it also makes the items real checklists, if you like).
 - Each note and webhook says who the call was for (`shared`, `private`, `local` or a database's name; after an `ask`, your answer), so a webhook can keep private calls out of what teammates see.
 
+### Save a CRM update
+
+On Home, open the **…** menu of a work call filed by this Mac and choose **Review CRM update…**. Enter a CRM record reference and write a note or use the call summary as a starting point. Check for sensitive details, especially when the original filing was private. Personal calls, calls kept locally and duplicates are excluded.
+
+The JSON preview shows the exact file contents. It includes `reference` and `note` as strings. You can also include `startedAt` (ISO 8601) and `callType`. Choose **Save JSON…** and a new file in a trusted local folder outside the recordings folder. A sync service or inbox watcher may forward the file immediately. Recall saves the file only. Check your importer's result before exporting again.
+
 ### Adding a category
 
 Call types are yours to define. Tell Claude in **Set up with Claude…** something like *"add a board-meeting category and file those in our Board database"*, or add two lines to the settings file:
