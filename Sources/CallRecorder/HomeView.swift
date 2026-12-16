@@ -46,6 +46,7 @@ struct HomeView: View {
             }
 
             if let next = model.nextCall { NextCallCard(model: model, next: next) }
+            if !model.calls.isEmpty { RecentSubjectsView(model: model) }
 
             HStack {
                 Text("Recent calls").font(.title3.bold())
