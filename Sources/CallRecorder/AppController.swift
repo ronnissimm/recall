@@ -1044,6 +1044,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     /// Quit, logout, `launchctl bootout` (SIGTERM) or another copy taking over: finish the
     /// recording's files first so the call is not lost.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Quit from the Dock icon's menu (Show in Dock): the owner quit, as with Quit in the menu bar
+        // (quit()). Only the Dock's own quit event: one with a reason is a logout or restart, and
+        // the LaunchAgent copy quitting another copy (terminate()) sends one too.
+        if let e = NSAppleEventManager.shared().currentAppleEvent,
+           e.eventClass == 0x61657674 /* kCoreEventClass 'aevt' */, e.eventID == 0x71756974 /* kAEQuitApplication 'quit' */,
+           e.attributeDescriptor(forKeyword: 0x77687921 /* kAEQuitReason 'why?' */) == nil,
+           let pid = e.attributeDescriptor(forKeyword: 0x73706964 /* keySenderPIDAttr 'spid' */)?.int32Value,
+           NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.dock",
+           !FileManager.default.fileExists(atPath: Self.quitMarker.path) {
+            FileManager.default.createFile(atPath: Self.quitMarker.path, contents: nil)
+            forgetStopped = true
+            saveStopped()
+        }
         guard case .recording = state else { return .terminateNow }
         Log.write("quitting while recording: saving the call first")
         // Timers in the common modes, not the main queue: they fire in the run loop terminate waits
