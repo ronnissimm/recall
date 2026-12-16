@@ -50,6 +50,7 @@ struct HomeView: View {
             HStack {
                 Text("Recent calls").font(.title3.bold())
                 Spacer()
+                LocalBriefsButton()
                 Button { model.actions.openFolder() } label: { Label("Recordings folder", systemImage: "folder") }
             }
             if model.calls.isEmpty {
