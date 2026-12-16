@@ -1094,18 +1094,35 @@ def notes_marker(d, old=False):
     return "Call Recorder: " + name if old else "Call Recorder: [" + name + "]"
 
 
+def _notes_transcript(d):
+    """Read the whole recording transcript only from a regular call file without links."""
+    path = os.path.join(d, "transcript.md")
+    try:
+        flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW_ANY", os.O_NOFOLLOW)
+        with os.fdopen(os.open(path, flags), encoding="utf-8") as f:
+            info = os.fstat(f.fileno())
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                return named_transcript(f.read(), speaker_names(d))
+    except (OSError, UnicodeError):
+        pass
+    return ""
+
+
 def to_apple_notes(c, d, name, v, before):
     import tempfile
     folder = notes_folder_of(v)
     account = v["account"].strip() if isinstance(v.get("account"), str) else ""
-    p = payload(c, d, includes(v))
+    parts = includes(v)
+    p = payload(c, d, [part for part in parts if part != "transcript"])
+    if "transcript" in parts:
+        p["transcript_md"] = mark_screens(_notes_transcript(d), p.get("screens", []))
     old = before.get("id") if isinstance(before, dict) else ""
     # Only an id this recorder got back from Notes: "x-coredata://…/ICNote/p123".
     old = old if isinstance(old, str) and NOTE_ID.match(old) else ""
     fd, path = tempfile.mkstemp(prefix="callrec-note-", suffix=".html")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(notes_html(p, screens(c, d, includes(v))) + f"<div><br></div>\n<div>{notes_marker(d)}</div>\n")
+            f.write(notes_html(p, screens(c, d, parts)) + f"<div><br></div>\n<div>{notes_marker(d)}</div>\n")
         try:
             r = subprocess.run(["/usr/bin/osascript", "-e", NOTES_SCRIPT, path, account, old, notes_marker(d),
                                 notes_marker(d, old=True), *folder],

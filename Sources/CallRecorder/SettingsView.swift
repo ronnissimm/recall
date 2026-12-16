@@ -617,6 +617,7 @@ struct AfterCallSettings: View {
             ConnectionsCard(model: model, list: model.integrations, section: .after,
                             title: "Where notes go, and follow-ups",
                             note: "The places each call's notes are filed, and the follow-up email drafted after a call.")
+            AppleNotesOptionsCard()
             Card {
                 SettingRow(title: "Remember earlier calls",
                            detail: model.switchNote["remember-earlier"]

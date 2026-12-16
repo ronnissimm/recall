@@ -977,6 +977,35 @@ def test_apple_notes_settings_check(tmp_path):
         assert cfg.check(conf(tmp_path, destinations={"n": {**ok, **bad}}, sharing={"internal": "n"})), bad
 
 
+def test_apple_notes_full_transcript_is_per_destination(tmp_path, call, write_config, notes):
+    import deliver
+    c = write_config(conf(tmp_path, sharing={"internal": ["full", "short"]}, destinations={
+        "full": {"type": "apple-notes", "folder": "Private", "include": ["summary", "transcript"]},
+        "short": {"type": "apple-notes", "folder": "Team"}}))
+    with open(os.path.join(call, "transcript.md"), "w") as f:
+        f.write("[00:01] Alex: hello\n" * 110_000 + "[59:59] Alex: end <img src=secret>\n")
+    assert deliver.deliver(c, call)
+    bodies = {note["folder"][0]: note["body"] for note in notes.notes.values()}
+    assert "Transcript" not in bodies["Team"] and "Alex: hello" not in bodies["Team"]
+    assert "Alex: end &lt;img src=secret&gt;" in bodies["Private"]
+    assert "<img" not in bodies["Private"] and "Call feedback" not in bodies["Private"]
+
+
+@pytest.mark.parametrize("link", [os.link, os.symlink])
+def test_apple_notes_omits_linked_transcripts(tmp_path, call, write_config, notes, link):
+    import deliver
+    c = write_config(conf(tmp_path, sharing={"internal": "n"}, destinations={
+        "n": {"type": "apple-notes", "include": ["summary", "transcript"]}}))
+    source = tmp_path / "unrelated.md"
+    source.write_text("Private material")
+    path = os.path.join(call, "transcript.md")
+    os.unlink(path)
+    link(source, path)
+    assert deliver.deliver(c, call)
+    note, = notes.notes.values()
+    assert "Rollout in March" in note["body"] and "Private material" not in note["body"]
+
+
 def test_apple_notes_note(tmp_path, call, write_config, notes):
     import deliver
     c = write_config(conf(tmp_path, notionCallsURL=TEAM, sharing={"internal": ["shared", "vault", "notes"]},
