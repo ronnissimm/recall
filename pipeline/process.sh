@@ -213,6 +213,9 @@ fi
 # What the earlier calls with these people say (earlier.md), for the summary and the coaching. Best effort.
 rm -f "$DIR/earlier.md"   # never one from an earlier attempt, made for other settings
 "$PY" "$HERE/history.py" "$DIR" 2>&1 | tail -1 || true
+# The brief shown before the call (prep.md), cut to what the notes' readers may see. Best effort.
+rm -f "$DIR/prep.md"
+"$PY" "$HERE/prep.py" "$DIR" 2>&1 | tail -1 || true
 
 PROMPT="$("$PY" "$HERE/build_prompt.py" "$HERE/prompt.md" "$DIR" $ROLE)"; prc=$?
 if [ $prc -eq 3 ]; then echo "nowhere to file calls set up yet (Notion or another destination); holding the call until there is"; exit "$EXIT_NEEDS_SETUP"; fi

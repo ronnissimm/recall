@@ -245,7 +245,7 @@ enum CardDemo {
 
         out.append(("brief", Sample(content: AppController.briefCard(
             title: "Dana Levi · Northwind",
-            text: "Dana Levi, Head of Procurement at Northwind; second call.\nLast time (2 Dec): asked for volume pricing above 500 seats.\nOpen, you: send the security questionnaire (2 Dec).\nOpen, them: share their rollout timeline (2 Dec).\nDeal: Northwind expansion, proposal stage, $84k.\nRaise: whether the EMEA pilot can start in January.",
+            text: "Dana Levi, Head of Procurement at Northwind; second call.\n## About\nCompany: Northwind sells logistics software to retailers; raised a $40M Series C (Oct 2026).\nMet: intro from Sam Ortiz (Sep 2026).\n## Where things stand\nWhy now: Dana asked to review pricing before their January budget freeze (email, 9 Dec).\nLast time (2 Dec): asked for volume pricing above 500 seats.\nOpen, you: send the security questionnaire (2 Dec).\nOpen, them: share their rollout timeline (2 Dec).\nDeal: Northwind expansion, proposal stage, $84k.\n## To raise\n- Whether the EMEA pilot can start in January.\n- What the new Series C means for their 2027 rollout.",
             sources: ["past calls", "calendar", "Notion", "email"]), countdown: 90)))
         out.append(("brief-working", Sample(content: AppController.briefCard(title: "Dana Levi · Northwind", text: "Preparing your brief…"),
                                             countdown: nil, working: true)))

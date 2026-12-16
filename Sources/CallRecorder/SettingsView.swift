@@ -624,6 +624,13 @@ struct AfterCallSettings: View {
                     Toggle("", isOn: Binding(get: { model.rememberEarlierCalls }, set: { model.setRememberEarlierCalls($0) }))
                         .toggleStyle(.switch).labelsHidden().controlSize(.small)
                 }
+                Divider()
+                SettingRow(title: "Brief in the notes",
+                           detail: model.switchNote["brief-in-notes"]
+                            ?? "The page gets a Before the call section from the brief you saw. All of it only when the notes stay yours; on a team page, only who they are and what their company does.") {
+                    Toggle("", isOn: Binding(get: { model.briefInNotes }, set: { model.setBriefInNotes($0) }))
+                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                }
             }
         }
     }

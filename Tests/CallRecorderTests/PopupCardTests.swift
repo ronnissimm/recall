@@ -57,6 +57,18 @@ import Foundation
         #expect(String(CardView.labelled("Raise: a\n\nOpen, you: b").characters) == "Raise: a\nOpen, you: b")
     }
 
+    @Test func briefSectionsAndPoints() {
+        #expect(CardView.heading(of: "## About") == "About")
+        #expect(CardView.heading(of: "### To raise **") == "To raise")
+        #expect(CardView.heading(of: "#hashtag") == nil)
+        #expect(CardView.heading(of: "##### Too deep") == nil)
+        #expect(CardView.bullet(of: "- the pilot") == "the pilot")
+        #expect(CardView.bullet(of: "-5% churn") == nil)
+        // A heading gets a small gap above it and is upper case; a point gets a bullet.
+        let text = String(CardView.labelled("Sam Lee, CTO.\n## To raise\n- the pilot").characters)
+        #expect(text == "Sam Lee, CTO.\n\nTO RAISE\n•  the pilot")
+    }
+
     @Test func longQuotesKeepTheirEnd() {
         let heard = String(repeating: "word ", count: 80) + "the end"
         let q = CardView.quoted(heard)

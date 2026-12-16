@@ -311,13 +311,27 @@ struct CardView: View {
         return "“…\(tail)”"
     }
 
-    /// "Label: text" lines with the label in bold (a label of up to 32 characters, without a full stop).
+    /// "Label: text" lines with the label in bold (a label of up to 32 characters, without a full stop),
+    /// "## Section" lines as a small heading with a little space above it (the brief's About, Where
+    /// things stand, To raise), and "- point" lines with a bullet.
     nonisolated static func labelled(_ text: String) -> AttributedString {
         var out = AttributedString()
         let lines = text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         for (i, line) in lines.enumerated() {
             if i > 0 { out += AttributedString("\n") }
-            if let (head, rest) = label(of: line) {
+            if let h = heading(of: line) {
+                if i > 0 {
+                    var gap = AttributedString("\n")
+                    gap.font = .system(size: 5)
+                    out += gap
+                }
+                var head = AttributedString(h.uppercased())
+                head.font = .system(size: 10.5, weight: .semibold)
+                head.foregroundColor = .secondary
+                out += head
+            } else if let point = bullet(of: line) {
+                out += AttributedString("•  " + point)
+            } else if let (head, rest) = label(of: line) {
                 var label = AttributedString(head)
                 label.font = .system(size: 12.5, weight: .semibold)
                 out += label
@@ -327,6 +341,26 @@ struct CardView: View {
             }
         }
         return out
+    }
+
+    /// "About" for "## About" (one to four #); nil when the line isn't a heading.
+    nonisolated static func heading(of line: String) -> String? {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard t.hasPrefix("#") else { return nil }
+        let h = t.drop(while: { $0 == "#" })
+        guard t.count - h.count <= 4, h.first == " " else { return nil }
+        let name = h.trimmingCharacters(in: CharacterSet(charactersIn: " #*_:"))
+        return name.isEmpty ? nil : name
+    }
+
+    /// "the pilot" for "- the pilot" (or "• ", "* "); nil when the line isn't a point.
+    nonisolated static func bullet(of line: String) -> String? {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        for mark in ["- ", "• ", "* "] where t.hasPrefix(mark) {
+            let rest = t.dropFirst(mark.count).trimmingCharacters(in: .whitespaces)
+            return rest.isEmpty ? nil : rest
+        }
+        return nil
     }
 
     /// ("Raise: ", "the pilot.") for "Raise: the pilot."; nil when the line has no short label first.

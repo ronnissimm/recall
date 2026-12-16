@@ -981,3 +981,47 @@ def test_lookup_names_on_the_card():
                                "mcp__claude_ai_Cal_com__list_contacts", "mcp__crm__search_people"]) == ["archive", "Cal com", "crm"]
     assert brief.lookup_names(["mcp__codex_apps_notes_app__get", "mcp__claude_ai_HubSpot__a", "mcp__hubspot__b"]) == ["HubSpot", "notes app"]
     assert brief.lookup_names([f"mcp__s{i}__get" for i in range(8)])[-1] == "+2 more"
+
+
+def test_sections_stay_only_with_a_line_under_them_and_points_are_checked_like_raise():
+    text = ("Dana Levi, VP Sales at Acme; first call.\n## About\nCompany: Acme makes billing software; raised $20M (Mar 2026).\n"
+            "Met: not found\n## Where things stand\nDeal: not found\nOpen, you: none\n### To raise **\n"
+            "- Ask about their role at the company.\n- How the EU launch in November went.\n- n/a\nSources: [x](https://a.example)")
+    assert brief.drop_filler(text, ["Dana Levi"]).splitlines() == [
+        "Dana Levi, VP Sales at Acme; first call.", "## About", "Company: Acme makes billing software; raised $20M (Mar 2026).",
+        "## To raise", "- How the EU launch in November went."]
+    # The old shape (labels only) is unchanged.
+    assert brief.drop_filler("Sam Lee, CTO.\nRaise: n/a\nLast time (2 Dec): pricing.") == "Sam Lee, CTO.\nLast time (2 Dec): pricing."
+
+
+def test_tool_report_names_counts_and_sizes_never_what_came_back():
+    lines = [
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "1", "name": "mcp__claude_ai_Notion__notion-search", "input": {"query": "Sam"}},
+            {"type": "tool_use", "id": "2", "name": "WebSearch", "input": {"query": "Sam Lee"}}]}},
+        {"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "1", "content": [{"type": "text", "text": "secret " * 300}]},
+            {"type": "tool_result", "tool_use_id": "2", "content": "Blocked: not allowed", "is_error": True}]}},
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "3", "name": "mcp__crm__find", "input": {}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "3", "content": ""}]}},
+        {"type": "result", "subtype": "success", "result": "ok", "is_error": False}]
+    out = "\n".join(json.dumps(x) for x in lines)
+    r = brief.tool_report(out)
+    assert "Notion/notion-search ×1 (2.1k chars)" in r and "WebSearch ×1 (1 failed or refused)" in r
+    assert "crm/find ×1 (nothing back)" in r and "secret" not in r
+    assert brief.tool_report("") == ""
+    assert json.loads(brief.last_result("noise\n" + out))["result"] == "ok"
+
+
+def test_companies_counts_each_company_once():
+    people = [{"name": "A B", "email": "a@acme.com", "company": "Acme"}, {"name": "C D", "email": "c@acme.com", "company": "acme"},
+              {"name": "E F", "email": "e@gmail.com"}, {"name": "G H", "email": "g@globex.example"}]
+    assert brief.companies(people) == 2
+    assert brief.companies([{"name": "E F", "email": "e@gmail.com"}]) == 0
+
+
+def test_the_brief_asks_for_sections_company_news_and_why_now():
+    c = {"briefEmail": True, "webLookup": True}
+    b = brief.build({"title": "Intro", "attendees": [{"name": "Sam Park", "email": "sam@theirs.com"}]}, c, "Dana", calls=[])
+    for words in ('"## About"', '"Why now: "', '"## To raise"', "funding", "why this meeting was set"):
+        assert words in b["system"] + b["research"]["system"] + b["web_system"], words

@@ -85,7 +85,7 @@ PROTECTED = (".*", ".*/**", ".claude/**", ".mcp.json", "CLAUDE*.md", "AGENTS*.md
              "*.m4a", "*.mp4", "*.wav", "*.mov", "review.html",
              ".was-waiting", ".claude_started", ".transcribed", ".audio", ".frames", ".recorded", ".skipped",
              ".asking", ".auth-error", ".needs-setup", ".lock/**", "meta.json", "transcript.json", "transcript.md",
-             "audio_analysis.md", "frames/**", "explains.md", "earlier.md", "pipeline.log", "claude_output.json",
+             "audio_analysis.md", "frames/**", "explains.md", "earlier.md", "prep.md", "pipeline.log", "claude_output.json",
              "claude_session_id", "claude_sessions.txt", "analysis/**", "analysis_output.json",
              "analysis_session_id", "usage.jsonl")
 # Files in the call folder the sessions must not read: .voices.json holds the voice prints of the
@@ -101,7 +101,8 @@ UNREADABLE = (".voices.json",)
 # The analysis session may read none of them (FILING_FILES).
 FILING_WRITES = ("call.json", "result.json", "waiting.json", "ask.json", "speakers.json", "summary.md", "feedback.md",
                  "notes.json", "moments.json", "followup.json", "keyframes.json")
-FILING_FILES = (*FILING_WRITES, "claude_output.json", "claude_session_id", "claude_sessions.txt", "pipeline.log*",
+FILING_FILES = (*FILING_WRITES, "prep.md",   # the owner's brief: from their mail and lookups, for the page only
+                "claude_output.json", "claude_session_id", "claude_sessions.txt", "pipeline.log*",
                 "review.html",   # built from the filing session's files
                 "keyframes/**",   # made as the filing session uploads: which ones exist would be a way to it
                 ".*", ".*/**")

@@ -490,7 +490,8 @@ final class LineBuffer: @unchecked Sendable {
 }
 
 extension AppController {
-    /// The brief's card: its lines ("Last time (12 Nov): …", "Raise: …") with the labels in bold, and
+    /// The brief's card: its first line, then its sections ("## About", "## To raise") as small
+    /// headings, its lines ("Last time (12 Nov): …") with the labels in bold, its points as bullets, and
     /// where else Claude could have looked in small print. `problem`: an error said in its place.
     nonisolated static func briefCard(title: String, text: String, sources: [String] = [], problem: Bool = false) -> CardContent {
         var c = CardContent(kind: problem ? .problem : .brief)
@@ -498,7 +499,7 @@ extension AppController {
         c.title = title
         c.body = text
         c.labelled = !problem
-        c.bodyLines = 16
+        c.bodyLines = 36   // sectioned, up to about 300 words: cut rather than too tall for a laptop screen
         c.footer = sources.isEmpty ? "" : "Checked: " + sources.joined(separator: ", ")
         return c
     }
