@@ -31,6 +31,36 @@ def config_path():
     return os.environ.get("CALLREC_CONFIG") or os.path.join(SUPPORT, "config.json")
 
 
+def openai_endpoint(value):
+    match = isinstance(value, str) and re.fullmatch(r"http://(?:127\.0\.0\.1|\[::1\]):([0-9]{1,5})/v1", value)
+    if not match or not 1 <= int(match[1]) <= 65535:
+        raise ValueError("openaiBaseUrl must be a loopback URL like http://127.0.0.1:1234/v1")
+    return value
+
+
+def external_access_approved(c=None):
+    if c is None:
+        c = load()
+    return isinstance(c, dict) and not c.get("llmBackend") and c.get("externalAccessApproved", True) is True
+
+
+def processing_backend(c):
+    """The direct API is a separate explicit choice from aiProvider=openai (Codex)."""
+    if not isinstance(c, dict) or not isinstance(c.get("ownerName"), str) or not c["ownerName"].strip():
+        raise ValueError("Call Recorder settings are missing or invalid")
+    chosen = c.get("llmBackend")
+    if chosen is None or chosen == "":
+        return "cli"
+    if chosen != "openai":
+        raise ValueError('llmBackend must be "openai" or empty')
+    openai_endpoint(c.get("openaiBaseUrl"))
+    if not isinstance(c.get("localModelID"), str) or not c["localModelID"].strip():
+        raise ValueError("localModelID is required for the direct API backend")
+    if c.get("directApiLocalOnly") is not True:
+        raise ValueError("directApiLocalOnly must be true: direct API results stay on this Mac and skip configured destinations")
+    return "api"
+
+
 def load():
     """config.json; if someone left it half-edited, the last copy the app could read."""
     override = os.environ.get("CALLREC_CONFIG")   # tests
@@ -304,10 +334,10 @@ def check(c):
     out = []
     if not isinstance(c, dict):
         return ["the file must be one JSON object"]
-    strs = ("ownerName", "recordingsDir", "notionCallsURL", "notionCallsDatabase", "privateNotionURL",
+    strs = ("ownerName", "recordingsDir", "calendarOwnerEmail", "localModelID", "notionCallsURL", "notionCallsDatabase", "privateNotionURL",
             "privateNotionDatabase", "aboutUs", "feedbackHeading", "explainModel", "claudePath",
             "callLanguage", "outputLanguage", "whisperModel", "codexPath", "openaiModel", "openaiFastModel",
-            "filingModel", "openaiFilingModel", "localModel", "localServer", "feedbackRepo")
+            "filingModel", "openaiFilingModel", "llmBackend", "openaiBaseUrl", "localModel", "localServer", "feedbackRepo")
     for k in strs:
         if k in c and not isinstance(c[k], str):
             out.append(f"{k} must be text")
@@ -322,6 +352,21 @@ def check(c):
         out.append("localModel runs through Codex: set aiProvider to \"openai\" (Codex) to use it")
     if "aiProvider" in c and c["aiProvider"] not in ("claude", "openai"):
         out.append('aiProvider must be "claude" (Claude Code) or "openai" (OpenAI\'s Codex)')
+    if "llmBackend" in c:
+        try:
+            processing_backend(c)
+        except ValueError as e:
+            out.append(str(e))
+    elif "openaiBaseUrl" in c:
+        try:
+            openai_endpoint(c["openaiBaseUrl"])
+        except ValueError as e:
+            out.append(str(e))
+    if "directApiLocalOnly" in c and not isinstance(c["directApiLocalOnly"], bool):
+        out.append("directApiLocalOnly must be true or false")
+    for key in ("externalAccessApproved", "structuredLocalCalls"):
+        if key in c and not isinstance(c[key], bool):
+            out.append(f"{key} must be true or false")
     for k in ("notionCallsURL", "privateNotionURL"):
         v = c.get(k)
         if isinstance(v, str) and v and not notion_ids.NOTION.match(v):
@@ -640,6 +685,13 @@ if __name__ == "__main__":
         print(defer_seconds(sys.argv[2] if len(sys.argv) > 2 else None))
     elif cmd == "filing-model":
         print(filing_model(load()))
+    elif cmd == "external-approved":
+        sys.exit(0 if external_access_approved() else 1)
+    elif cmd == "processing-backend":
+        try:
+            print(processing_backend(load()))
+        except ValueError as e:
+            sys.exit(str(e))
     elif cmd == "check":
         file = sys.argv[2] if len(sys.argv) > 2 else os.path.join(SUPPORT, "config.json")
         try:

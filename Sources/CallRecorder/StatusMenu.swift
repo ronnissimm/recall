@@ -225,9 +225,9 @@ extension AppController {
         // Problems that stop it working, each with the one click that fixes it.
         if !CGPreflightScreenCaptureAccess() { m.addItem(item("⚠︎ Allow Screen Recording…", #selector(openScreenPrefs))) }
         if AVCaptureDevice.authorizationStatus(for: .audio) != .authorized { m.addItem(item("⚠︎ Allow Microphone…", #selector(openMicPrefs))) }
-        if signedOutCalls().count > 0 {
+        if ExternalAccess.approved(), signedOutCalls().count > 0 {
             m.addItem(item("⚠︎ \(AI.cli) is signed out: Sign in…", #selector(signInClicked)))
-        } else if FileManager.default.fileExists(atPath: Config.supportDir.appendingPathComponent("claude-signin-warning.txt").path) {
+        } else if ExternalAccess.approved(), FileManager.default.fileExists(atPath: Config.supportDir.appendingPathComponent("claude-signin-warning.txt").path) {
             m.addItem(item("⚠︎ \(AI.cli) sign-in ends soon: Sign in again…", #selector(signInClicked)))
         }
         let asks = askingCalls()
@@ -246,7 +246,10 @@ extension AppController {
             }
         }
         if !Config.problem.isEmpty { m.addItem(item("⚠︎ " + Config.problem + "…", #selector(openConfig))) }
-        if routing.nowhere {
+        if ExternalAccess.localModelConfigured() {
+            m.addItem(withTitle: "Local model: \(AI.name)", action: nil, keyEquivalent: "")
+        }
+        if routing.nowhere && ExternalAccess.approved() {
             m.addItem(item("⚠︎ Nowhere to file calls yet: they wait. Set up with \(AI.name)…", #selector(setUpWithClaude)))
         } else if !config.autoProcess {
             m.addItem(item("⚠︎ Filing is off: calls wait. Edit settings…", #selector(openConfig)))
@@ -295,8 +298,10 @@ extension AppController {
         m.addItem(recentMenu())
         m.addItem(.separator())
         // Everything else (settings, shortcuts, updates, the log) is in the window.
-        m.addItem(item("Suggest a feature…", #selector(showSuggest)))
-        m.addItem(item("Report a bug…", #selector(showReportBug)))
+        if ExternalAccess.approved() {
+            m.addItem(item("Suggest a feature…", #selector(showSuggest)))
+            m.addItem(item("Report a bug…", #selector(showReportBug)))
+        }
         let open = item("Open Call Recorder…", #selector(showWelcome))
         open.keyEquivalent = ","
         m.addItem(open)
@@ -353,8 +358,14 @@ extension AppController {
             case .manual:
                 // Filing is off: nothing files it by itself.
                 let r = item("File this call now", #selector(retry(_:))); r.representedObject = d; calls.addItem(r)
-            case .signedOut:
+            case .signedOut where ExternalAccess.localModelConfigured():
+                let retryLocal = item("Retry locally", #selector(retry(_:)))
+                retryLocal.representedObject = d
+                calls.addItem(retryLocal)
+            case .signedOut where ExternalAccess.approved():
                 calls.addItem(item("Sign in…", #selector(signInClicked)))
+            case .signedOut:
+                calls.addItem(item("Processing settings…", #selector(showSettings)))
             case .waitingSetup:
                 calls.addItem(item("Choose where calls go…", #selector(showSettings)))
             default:
@@ -387,6 +398,7 @@ extension AppController {
     /// Why a call waits, as the first line of its submenu (as Home's badge says it); nil for the rest.
     nonisolated static func menuWhy(_ state: CallState) -> String? {
         switch state {
+        case .signedOut where !ExternalAccess.approved(): return "Previous processing attempt needs attention"
         case .signedOut: return "\(AI.cli) is signed out: filed by itself once you sign in"
         case .waitingSetup: return "Nowhere to file calls yet: filed by itself once there is"
         case .retrying: return "Filing failed; it tries again by itself"

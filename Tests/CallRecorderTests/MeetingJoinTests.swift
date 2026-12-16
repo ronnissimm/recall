@@ -671,4 +671,16 @@ import EventKit
         #expect(MeetingJoin.inviteText([String(repeating: "a", count: 3000)]).count == 1500)
         #expect(MeetingJoin.inviteText([]) == "")
     }
+
+    @Test func selectedOwnerExcludesAnotherAccountAndConnectorCache() {
+        let owner = "owner@example.org"
+        #expect(MeetingJoin.matchesCalendar(title: "Owner", source: "Owner@Example.org", ownerEmail: owner))
+        #expect(MeetingJoin.matchesCalendar(title: owner, source: "Google", ownerEmail: owner))
+        #expect(!MeetingJoin.matchesCalendar(title: "Other", source: "other@example.org", ownerEmail: owner))
+        #expect(ConnectorCalendar.accountMatches("OWNER@example.org", expected: owner))
+        #expect(!ConnectorCalendar.accountMatches("other@example.org", expected: owner))
+        #expect(!ConnectorCalendar.accountMatches("", expected: owner))
+        #expect(!MeetingJoin.matchesCalendar(title: "Other", source: "other@example.org", ownerEmail: ""))
+        #expect(!ConnectorCalendar.accountMatches("other@example.org", expected: ""))
+    }
 }

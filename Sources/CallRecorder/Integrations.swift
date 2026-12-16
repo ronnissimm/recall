@@ -267,7 +267,10 @@ struct ConnectionsCard: View {
     let note: String
 
     var body: some View {
-        let items = list.current(model.checks).filter { SettingsSection.of($0) == section }
+        let localBefore = section == .before && !ExternalAccess.approved()
+        let items = list.current(model.checks).filter {
+            SettingsSection.of($0) == section && (!localBefore || $0.id == "join-card")
+        }
         Card {
             HStack {
                 Text(title).font(.headline)
@@ -277,7 +280,11 @@ struct ConnectionsCard: View {
                     Button("Check again") { model.runCheck() }.controlSize(.small).disabled(model.checking || model.saving)
                 }
             }
-            if !note.isEmpty { Note(note) }
+            if localBefore {
+                Note(ExternalAccess.localModelConfigured()
+                     ? "Call notes and live explanations use \(AI.name) on this Mac. External guest research is paused."
+                     : "External guest research is paused. You can still use the join card.")
+            } else if !note.isEmpty { Note(note) }
             if items.isEmpty {
                 Text(list.loaded ? (list.items.isEmpty ? "Couldn't read the list: reinstall with scripts/install.sh" : "Nothing here yet.") : "Reading…")
                     .font(.callout).foregroundStyle(.secondary)
@@ -288,7 +295,7 @@ struct ConnectionsCard: View {
                 if groups.count > 1 { Text(g.id).font(.subheadline.bold()).foregroundStyle(.secondary).padding(.top, 4) }
                 ForEach(g.items) { i in IntegrationRow(model: model, list: list, item: i) }
             }
-            if section != .ai {
+            if section != .ai && ExternalAccess.approved() {
                 Divider()
                 Button("Connect something else…") { model.actions.setUpFor("other") }
                     .help("Tell \(AI.name) which tool: it says whether Call Recorder can use it, and sets it up.")
@@ -334,7 +341,9 @@ struct IntegrationRow: View {
             DisclosureGroup(model.calendarLinks.isEmpty ? "Calendar links" : "Calendar links (\(model.calendarLinks.count))") {
                 CalendarLinksView(model: model).padding(.top, 4)
                 // The conversation checks the Mac's Calendar and walks through adding a calendar's link.
-                Button("Set up with \(AI.name)…") { run() }.controlSize(.small)
+                if ExternalAccess.approved() {
+                    Button("Set up with \(AI.name)…") { run() }.controlSize(.small)
+                }
             }
             .font(.callout).padding(.leading, 24)
         }
@@ -389,6 +398,7 @@ struct IntegrationRow: View {
     ]
 
     private func run() {
+        guard ExternalAccess.approved() else { return }
         switch item.action {
         case "claude": model.actions.setUpFor(item.id)
         case "connectors":

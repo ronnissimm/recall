@@ -1,23 +1,22 @@
 import AppKit
 import SwiftUI
 
-/// The first time: one page. macOS's permissions (without them nothing is recorded), and the AI if
-/// it needs a choice. Everything else is optional and in Settings; Claude starts the setup by itself
-/// once it is signed in.
 struct FirstRunView: View {
     @ObservedObject var model: MainModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Welcome to Call Recorder").font(.largeTitle.bold())
-            Text("It works by itself. When a call starts it records, and the menu bar icon turns into a red ● with a timer. After the call, \(AI.name) writes the notes and coaching, files them by your rules, and a card in the corner opens the review.")
+            Text("With permission, Call Recorder can record calls automatically. The menu bar shows a red timer during recording. Choose how to process calls below.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if AIChoiceCard.worthShowing { AIChoiceCard(model: model) }
                     permissions
-                    // On by default and it sends names out, so it is said here.
-                    Note("To know who you're meeting, \(AI.name) also searches the web for guests' names and companies (only words from the invite). Turn it off, connect your tools and change the live keys in Settings, any time.")
+                    Card { LocalModelSettings(model: model) }
+                    if ExternalAccess.approved() && Config.peek().llmBackend != "openai" {
+                        if AIChoiceCard.worthShowing { AIChoiceCard(model: model) }
+                        Note("For meeting briefs, \(AI.name) can search the web for guests’ names and companies from the invite. You can change this under Settings → Before a call.")
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

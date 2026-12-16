@@ -30,6 +30,7 @@ from datetime import datetime, timedelta
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ai  # noqa: E402
+import cfg  # noqa: E402
 import session_settings as ss  # noqa: E402
 import util  # noqa: E402
 
@@ -228,6 +229,8 @@ def signed_out(stderr, stream):
 
 
 def ask(claude, now):
+    if not cfg.external_access_approved():
+        return None, "external calendar access is off"
     prompt = prompt_for(now, mac_zone())
     env = ai.env(claude, MAX_MCP_OUTPUT_TOKENS=str(MCP_OUTPUT_TOKENS))
     name, cli = ai.words(claude)

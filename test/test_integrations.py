@@ -13,6 +13,17 @@ def states(c, servers=None):
     return {r["id"]: (r["state"], r["detail"], r["action"], r["button"]) for r in integrations.rows(c, ctx)}
 
 
+def test_direct_model_omits_cli_connectors_and_keeps_join_card(monkeypatch):
+    import integrations
+    import pytest
+    import json
+    monkeypatch.setattr(integrations, "context", lambda _: pytest.fail("queried CLI connectors"))
+    rows = integrations.rows({"llmBackend": "openai", "aiProvider": "claude", "brief": True})
+    assert [row["id"] for row in rows] == ["join-card"]
+    assert not rows[0]["action"]
+    assert "claude" not in json.dumps(rows).lower()
+
+
 def test_every_item_is_complete():
     import integrations
     ids = [i["id"] for i in integrations.ITEMS]

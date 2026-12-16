@@ -55,7 +55,9 @@ def test_escaping(call, monkeypatch):
     ({".needs-setup": ""}, None, "", "no Notion database"),
     ({".failed-3": ""}, None, "", "Try filing again"),
 ])
-def test_says_why_there_is_no_notion_link(call, files, result, link, status):
+def test_says_why_there_is_no_notion_link(call, files, result, link, status, monkeypatch):
+    import cfg
+    monkeypatch.setattr(cfg, "load", lambda: {"externalAccessApproved": True, "aiProvider": "claude"})
     import review
     for n, body in files.items():
         (call / n).write_text(body)
@@ -70,6 +72,15 @@ def test_result_that_is_not_an_object_counts_as_none(call, monkeypatch, body):
     (call / "result.json").write_text(body)
     assert "<html" in render(call, monkeypatch).lower()
     assert review.notion_status(str(call), json.loads(body)) == review.notion_status(str(call), {})
+
+
+def test_local_review_never_recommends_cli_setup(call, monkeypatch):
+    import cfg
+    import review
+    monkeypatch.setattr(cfg, "load", lambda: {"llmBackend": "openai", "aiProvider": "claude"})
+    (call / ".needs-setup").touch()
+    _, status = review.notion_status(str(call), {})
+    assert "model settings" in status and "Claude" not in status
 
 
 def test_no_call_folder_prints_usage(tmp_path):

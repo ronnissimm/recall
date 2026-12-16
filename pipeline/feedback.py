@@ -412,6 +412,9 @@ def main(argv):
     if cmd == "repo":
         print(json.dumps(places(repo())))
     elif cmd == "write":
+        if not cfg.external_access_approved():
+            print(json.dumps({"error": "External processing is off."}))
+            return 1
         ai.stop_with_children()   # Stop in the app: the CLI goes with it
         print(json.dumps(write(sys.stdin.read(), kind="bug" if argv[2:3] == ["bug"] else "idea")))
     elif cmd == "link":

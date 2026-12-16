@@ -3,6 +3,20 @@ summary gets as presses double the lookback."""
 import explain
 
 
+def test_explain_cannot_switch_a_local_request_to_cli(tmp_path, monkeypatch, capsys):
+    import ai
+    import cfg
+    import json
+    import sys
+    monkeypatch.setattr(ai, "stop_with_children", lambda: None)
+    monkeypatch.setattr(cfg, "load", lambda: {"ownerName": "Alex", "aiProvider": "claude"})
+    monkeypatch.setattr(cfg, "external_access_approved", lambda: True)
+    monkeypatch.delenv("CALLREC_LOCAL_JOB", raising=False)
+    monkeypatch.setattr(sys, "argv", ["explain.py", str(tmp_path), "Alex", "", ""])
+    explain.main()
+    assert "off" in json.loads(capsys.readouterr().out)["answer"]
+
+
 def test_span_names_the_stretch():
     assert explain.span(30) == "30 seconds"
     assert explain.span(60) == "1 minute"
@@ -57,6 +71,11 @@ def test_the_answer_comes_from_the_json_result_and_its_tokens_are_counted_for_th
     import ai
     import explain
     import usage
+    import cfg
+    settings = tmp_path / "config.json"
+    settings.write_text(json.dumps({"externalAccessApproved": True, "ownerName": "Alex"}))
+    monkeypatch.setattr(cfg, "config_path", lambda: str(settings))
+    monkeypatch.setattr(cfg, "load", lambda: json.loads(settings.read_text()))
     monkeypatch.setattr(ai, "stop_with_children", lambda: None)
     monkeypatch.setattr(explain, "transcribe", lambda work, owner: ["Them: we use ICTO mesh"])
     seen = {}

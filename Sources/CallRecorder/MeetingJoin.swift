@@ -32,6 +32,7 @@ final class MeetingJoin {
         var reading = false
     }
     private var feeds: [String: Feed] = [:]
+    private var feedTasks: [UUID: URLSessionTask] = [:]
     /// For the Settings page: each link's label and how its last read went (main thread).
     static var feedStatus: [String: (ok: Bool?, detail: String)] = [:]
 
@@ -56,13 +57,19 @@ final class MeetingJoin {
 
     /// Called from the app's 2-second loop, on the main thread.
     func tick(_ config: Config, recordingURL: String, recording: Bool = false, show: @escaping (Upcoming) -> Void) {
+        if !ExternalAccess.approved() {
+            for task in feedTasks.values { task.cancel() }
+            feedTasks.removeAll()
+            feeds.removeAll()
+            Self.feedStatus.removeAll()
+        }
         let joinOn = config.joinPopup && config.joinPopupSeconds > 0
         // The brief (Brief.swift) reads the calendar too, when a call starts: access is asked for
         // here, while no call is recorded, never in the middle of one.
         guard joinOn || config.brief, !looking,
               Date().timeIntervalSince(lastLook) >= Self.every else { return }
         lastLook = Date()
-        if joinOn { readFeeds(config.calendarLinks) }
+        if joinOn && ExternalAccess.approved() { readFeeds(config.calendarLinks) }
         var useMac = false
         switch EKEventStore.authorizationStatus(for: .event) {
         case .fullAccess: useMac = joinOn
@@ -78,14 +85,14 @@ final class MeetingJoin {
         guard joinOn else {
             // Only the brief is on: access was all it needed here, and the count (for reading Google
             // Calendar through the connector when the Mac's Calendar has no meetings).
-            if config.brief, EKEventStore.authorizationStatus(for: .event) == .fullAccess { countOnly() } else { forgetCount() }
+            if config.brief, EKEventStore.authorizationStatus(for: .event) == .fullAccess { countOnly(ownerEmail: config.calendarOwnerEmail) } else { forgetCount() }
             return
         }
         let reset = useMac && !hadAccess
         hadAccess = useMac
         if !useMac || reset { forgetCount() }
-        let fromLinks = feeds.values.flatMap(\.occurrences)
-        let fromConnector = ConnectorCalendar.load()
+        let fromLinks = ExternalAccess.approved() ? feeds.values.flatMap(\.occurrences) : []
+        let fromConnector = ExternalAccess.approved() ? ConnectorCalendar.load(expectedAccount: config.calendarOwnerEmail) : []
         guard useMac || !fromLinks.isEmpty || !fromConnector.isEmpty else { return }
         looking = true
         let lead = TimeInterval(max(0, config.joinPopupMinutesBefore)) * 60
@@ -96,11 +103,11 @@ final class MeetingJoin {
             guard let self else { return }
             if reset { self.store.reset() }
             let now = Date()
-            let found = (useMac ? self.upcoming(now: now, lead: lead) : []) + Self.due(fromLinks, now: now, lead: lead)
+            let found = (useMac ? self.upcoming(now: now, lead: lead, ownerEmail: config.calendarOwnerEmail) : []) + Self.due(fromLinks, now: now, lead: lead)
                 + ConnectorCalendar.due(fromConnector, now: now, lead: lead)
             // Every 10 minutes: whether macOS Calendar has any meeting with a link at all.
-            let count: Int? = recount ? self.meetingsWithLink(now: now) : nil
-            let accounts = recount ? self.accountNames() : nil
+            let count: Int? = recount ? self.meetingsWithLink(now: now, ownerEmail: config.calendarOwnerEmail) : nil
+            let accounts = recount ? self.accountNames(ownerEmail: config.calendarOwnerEmail) : nil
             DispatchQueue.main.async {
                 self.looking = false
                 if let count, self.hadAccess {
@@ -112,6 +119,7 @@ final class MeetingJoin {
                     }
                 }
                 self.shown = self.shown.filter { now.timeIntervalSince($0.value) < 6 * 3600 }
+                guard ExternalAccess.approved() || (fromLinks.isEmpty && fromConnector.isEmpty) else { return }
                 for m in found where !m.keys.contains(where: { self.shown[$0] != nil }) {
                     for k in m.keys { self.shown[k] = m.start }
                     // Already in that meeting (its address is the call being recorded): no card.
@@ -158,9 +166,11 @@ final class MeetingJoin {
     }
 
     /// macOS Calendar's meetings with a link that start within `lead` from now, or started at most lateBy ago.
-    private func upcoming(now: Date, lead: TimeInterval) -> [Upcoming] {
+    private func upcoming(now: Date, lead: TimeInterval, ownerEmail: String) -> [Upcoming] {
+        let calendars = selectedCalendars(ownerEmail)
+        if calendars?.isEmpty == true { return [] }
         let pred = store.predicateForEvents(withStart: now.addingTimeInterval(-Self.lateBy - 3600),
-                                            end: now.addingTimeInterval(lead + 60), calendars: nil)
+                                            end: now.addingTimeInterval(lead + 60), calendars: calendars)
         return store.events(matching: pred).compactMap { e in
             guard !e.isAllDay, e.status != .canceled, let start = e.startDate,
                   Self.isDue(start: start, now: now, lead: lead),
@@ -173,16 +183,18 @@ final class MeetingJoin {
     }
 
     /// How many meetings in macOS Calendar from 7 days ago to 7 days ahead have a meeting link (on this queue).
-    private func meetingsWithLink(now: Date) -> Int {
+    private func meetingsWithLink(now: Date, ownerEmail: String) -> Int {
+        let calendars = selectedCalendars(ownerEmail)
+        if calendars?.isEmpty == true { return 0 }
         let pred = store.predicateForEvents(withStart: now.addingTimeInterval(-7 * 86400),
-                                            end: now.addingTimeInterval(7 * 86400), calendars: nil)
+                                            end: now.addingTimeInterval(7 * 86400), calendars: calendars)
         return store.events(matching: pred).filter { e in
             !e.isAllDay && e.status != .canceled && MeetingLink.find(in: [e.url?.absoluteString, e.location, e.notes]) != nil
         }.count
     }
 
     /// The brief alone: count the Mac's meetings with a link when due, nothing else.
-    private func countOnly() {
+    private func countOnly(ownerEmail: String) {
         let reset = !hadAccess
         hadAccess = true
         guard Self.shouldCount(last: Self.macMeetingsWithLink, since: Date().timeIntervalSince(countedAt)) else { return }
@@ -191,8 +203,8 @@ final class MeetingJoin {
             guard let self else { return }
             if reset { self.store.reset() }
             let now = Date()
-            let count = self.meetingsWithLink(now: now)
-            let accounts = self.accountNames()
+            let count = self.meetingsWithLink(now: now, ownerEmail: ownerEmail)
+            let accounts = self.accountNames(ownerEmail: ownerEmail)
             DispatchQueue.main.async {
                 self.looking = false
                 self.countedAt = now
@@ -211,12 +223,27 @@ final class MeetingJoin {
     /// The Mac's CalDAV calendar accounts and their calendars' names, lower case (on this queue). A
     /// Google account in Internet Accounts is CalDAV; an Exchange account (or On My Mac, birthdays, a
     /// subscribed calendar) titled with the same address isn't the same Google calendar.
-    private func accountNames() -> Set<String> {
-        Self.accountNames(store.calendars(for: .event).flatMap { c -> [String] in
+    private func accountNames(ownerEmail: String) -> Set<String> {
+        Self.accountNames((selectedCalendars(ownerEmail) ?? store.calendars(for: .event)).flatMap { c -> [String] in
             // A calendar can be without a source (its account was just removed).
             guard let source = c.source, source.sourceType == .calDAV else { return [] }
             return [source.title, c.title]
         })
+    }
+
+    private func selectedCalendars(_ ownerEmail: String) -> [EKCalendar]? {
+        let email = ownerEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // Without an owner filter, preserve existing CLI users’ calendar selection.
+        guard !email.isEmpty else { return ExternalAccess.approved() ? nil : [] }
+        return store.calendars(for: .event).filter {
+            Self.matchesCalendar(title: $0.title, source: $0.source?.title ?? "", ownerEmail: email)
+        }
+    }
+
+    static func matchesCalendar(title: String, source: String, ownerEmail: String) -> Bool {
+        let email = ownerEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !email.isEmpty else { return false }
+        return [title, source].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == email }
     }
 
     static func accountNames(_ names: [String]) -> Set<String> {
@@ -226,10 +253,12 @@ final class MeetingJoin {
     /// Start and meeting address of each meeting with a link in macOS Calendar from `start` to `end`,
     /// as ConnectorCalendar.covered compares them; nil without calendar access. Blocking (EventKit):
     /// off the main thread.
-    func macMeetingKeys(from start: Date, to end: Date) -> Set<String>? {
+    func macMeetingKeys(from start: Date, to end: Date, ownerEmail: String = "") -> Set<String>? {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return nil }
         return queue.sync { () -> Set<String> in
-            let pred = store.predicateForEvents(withStart: start, end: end, calendars: nil)
+            let calendars = selectedCalendars(ownerEmail)
+            if calendars?.isEmpty == true { return [] }
+            let pred = store.predicateForEvents(withStart: start, end: end, calendars: calendars)
             var keys = Set<String>()
             for e in store.events(matching: pred) {
                 guard !e.isAllDay, e.status != .canceled, let s = e.startDate else { continue }
@@ -329,9 +358,10 @@ final class MeetingJoin {
     /// Without it in macOS Calendar, the same from Google Calendar read through the connector (no history).
     /// An event with the call's link, or one on the call's service, from either calendar comes before
     /// an event with no link at all.
-    func eventNow(meetingURL: String, service: String, history wantHistory: Bool = true, at now: Date = Date()) -> EventNow? {
-        Self.pick(mac: macEventNow(meetingURL: meetingURL, service: service, history: wantHistory, at: now),
-                  connector: ConnectorCalendar.now(ConnectorCalendar.load(now: now), meetingURL: meetingURL, service: service, at: now))
+    func eventNow(meetingURL: String, service: String, history wantHistory: Bool = true,
+                  ownerEmail: String = "", at now: Date = Date()) -> EventNow? {
+        Self.pick(mac: macEventNow(meetingURL: meetingURL, service: service, history: wantHistory, ownerEmail: ownerEmail, at: now),
+                  connector: ExternalAccess.approved() ? ConnectorCalendar.now(ConnectorCalendar.load(now: now, expectedAccount: ownerEmail), meetingURL: meetingURL, service: service, at: now) : nil)
     }
 
     /// The Mac's Calendar first, unless its event has no meeting link and the connector's has.
@@ -341,13 +371,16 @@ final class MeetingJoin {
         return mac
     }
 
-    private func macEventNow(meetingURL: String, service: String, history wantHistory: Bool, at now: Date) -> EventNow? {
+    private func macEventNow(meetingURL: String, service: String, history wantHistory: Bool,
+                             ownerEmail: String, at now: Date) -> EventNow? {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return nil }
         let mates = Self.teammateEmails()
         return queue.sync { () -> EventNow? in
             store.reset()   // access may have been given after this store was made: it would read nothing
+            let calendars = selectedCalendars(ownerEmail)
+            if calendars?.isEmpty == true { return nil }
             let pred = store.predicateForEvents(withStart: now.addingTimeInterval(-12 * 3600),
-                                                end: now.addingTimeInterval(15 * 60), calendars: nil)
+                                                end: now.addingTimeInterval(15 * 60), calendars: calendars)
             let events = store.events(matching: pred).filter { e in
                 guard !e.isAllDay, e.status != .canceled, let s = e.startDate, let end = e.endDate else { return false }
                 return s.addingTimeInterval(-15 * 60) <= now && end > now
@@ -367,7 +400,7 @@ final class MeetingJoin {
             let people = Self.people(e)
             let texts = [e.url?.absoluteString, e.location, e.notes]
             return EventNow(key: Self.key(e), end: e.endDate ?? now, title: e.title ?? "", attendees: people,
-                            history: wantHistory ? history(with: people, before: e.startDate ?? now) : [],
+                            history: wantHistory ? history(with: people, before: e.startDate ?? now, ownerEmail: ownerEmail) : [],
                             linked: link(e) != nil, ids: Self.ids(start: e.startDate ?? now, texts: texts),
                             invite: Self.inviteText([e.notes]))
         }
@@ -439,12 +472,11 @@ final class MeetingJoin {
     /// doesn't have that calendar), without a meeting the Mac's Calendar has too.
     /// `done` holds the keys of the meetings that have a brief, and their `ids`: a meeting briefed from
     /// one calendar isn't briefed again from the other.
-    /// `history`: with the earlier calls with the same people in each one's input (for the brief);
-    /// the "Next call" card doesn't need them.
-    func soon(ahead: TimeInterval, skipping done: Set<String> = [], startedToo: Bool = true, at now: Date = Date(),
-              history wantHistory: Bool = true) -> [Soon] {
-        let mac = macSoon(ahead: ahead, skipping: done, startedToo: startedToo, at: now, history: wantHistory)
-        let more = ConnectorCalendar.soon(ConnectorCalendar.load(now: now), ahead: ahead, skipping: done, startedToo: startedToo, at: now)
+    /// `history` can be skipped for the Next call card.
+    func soon(ahead: TimeInterval, skipping done: Set<String> = [], startedToo: Bool = true,
+              ownerEmail: String = "", at now: Date = Date(), history wantHistory: Bool = true) -> [Soon] {
+        let mac = macSoon(ahead: ahead, skipping: done, startedToo: startedToo, ownerEmail: ownerEmail, at: now, history: wantHistory)
+        let more = ExternalAccess.approved() ? ConnectorCalendar.soon(ConnectorCalendar.load(now: now, expectedAccount: ownerEmail), ahead: ahead, skipping: done, startedToo: startedToo, at: now) : []
         return Self.merge(mac, more, skipping: done)
     }
 
@@ -455,14 +487,16 @@ final class MeetingJoin {
         return (mac + more.filter { $0.ids.isDisjoint(with: have) }).filter { $0.ids.isDisjoint(with: done) }.sorted { $0.end < $1.end }
     }
 
-    private func macSoon(ahead: TimeInterval, skipping done: Set<String>, startedToo: Bool, at now: Date,
-                         history wantHistory: Bool) -> [Soon] {
+    private func macSoon(ahead: TimeInterval, skipping done: Set<String>, startedToo: Bool,
+                         ownerEmail: String, at now: Date, history wantHistory: Bool) -> [Soon] {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return [] }
         let mates = Self.teammateEmails()
         return queue.sync { () -> [Soon] in
             if !soonReset { store.reset(); soonReset = true }   // made before access was given: it would read nothing
+            let calendars = selectedCalendars(ownerEmail)
+            if calendars?.isEmpty == true { return [] }
             let pred = store.predicateForEvents(withStart: now.addingTimeInterval(-10 * 60),
-                                                end: now.addingTimeInterval(ahead), calendars: nil)
+                                                end: now.addingTimeInterval(ahead), calendars: calendars)
             return store.events(matching: pred).compactMap { e -> Soon? in
                 guard !e.isAllDay, e.status != .canceled, let s = e.startDate, let end = e.endDate,
                       s <= now.addingTimeInterval(ahead), s >= now.addingTimeInterval(startedToo ? -10 * 60 : 0), end > now,
@@ -477,7 +511,7 @@ final class MeetingJoin {
                 return Soon(key: Self.key(e), end: end,
                             input: ["title": "", "meetingURL": link?.url.absoluteString ?? "", "callDir": "",
                                     "event": String((e.title ?? "").prefix(200)), "attendees": people,
-                                    "history": wantHistory ? history(with: people, before: s) : [], "invite": Self.inviteText([e.notes])],
+                                    "history": wantHistory ? history(with: people, before: s, ownerEmail: ownerEmail) : [], "invite": Self.inviteText([e.notes])],
                             ids: Self.ids(start: s, texts: [e.url?.absoluteString, e.location, e.notes]),
                             start: s, linked: link != nil)
             }.sorted { $0.end < $1.end }
@@ -564,10 +598,12 @@ final class MeetingJoin {
     }
 
     /// Earlier meetings (last 180 days) with any of these guests: title, date and which of them.
-    private func history(with people: [[String: Any]], before: Date) -> [[String: Any]] {
+    private func history(with people: [[String: Any]], before: Date, ownerEmail: String) -> [[String: Any]] {
         let guests = Set(people.filter { ($0["me"] as? Bool) != true }.compactMap { ($0["email"] as? String)?.lowercased() }.filter { !$0.isEmpty })
         guard !guests.isEmpty else { return [] }
-        let pred = store.predicateForEvents(withStart: before.addingTimeInterval(-180 * 86400), end: before.addingTimeInterval(-60), calendars: nil)
+        let calendars = selectedCalendars(ownerEmail)
+        if calendars?.isEmpty == true { return [] }
+        let pred = store.predicateForEvents(withStart: before.addingTimeInterval(-180 * 86400), end: before.addingTimeInterval(-60), calendars: calendars)
         let day = DateFormatter()
         day.dateFormat = "yyyy-MM-dd"
         day.locale = Locale(identifier: "en_US_POSIX")
@@ -661,7 +697,12 @@ final class MeetingJoin {
 
     /// GET the link (no cookies, https only, also when redirected) and work out the next day's meetings.
     private func fetch(_ url: URL, done: @escaping (Result<[ICS.Occurrence], FeedError>) -> Void) {
+        guard ExternalAccess.approved() else {
+            done(.failure(FeedError(text: "external calendar access is off")))
+            return
+        }
         let conf = URLSessionConfiguration.ephemeral
+        let id = UUID()
         conf.timeoutIntervalForRequest = 30
         conf.timeoutIntervalForResource = 60
         let loader = FeedLoader { data, response, error, tooBig in
@@ -681,12 +722,22 @@ final class MeetingJoin {
             } else {
                 result = .failure(FeedError(text: "that isn't a calendar: use the iCal (ICS) address"))
             }
-            DispatchQueue.main.async { done(result) }
+            DispatchQueue.main.async {
+                self.feedTasks[id] = nil
+                done(result)
+            }
         }
         let session = URLSession(configuration: conf, delegate: loader, delegateQueue: nil)
         var req = URLRequest(url: url)
         req.setValue("text/calendar", forHTTPHeaderField: "Accept")
-        session.dataTask(with: req).resume()
+        let task = session.dataTask(with: req)
+        guard ExternalAccess.approved() else {
+            session.invalidateAndCancel()
+            done(.failure(FeedError(text: "external calendar access is off")))
+            return
+        }
+        feedTasks[id] = task
+        task.resume()
     }
 
     /// Reads one answer: https only (also when redirected), and given up as soon as it is bigger
@@ -703,7 +754,7 @@ final class MeetingJoin {
 
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(request.url?.scheme?.lowercased() == "https" ? request : nil)
+            completionHandler(ExternalAccess.approved() && request.url?.scheme?.lowercased() == "https" ? request : nil)
         }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
@@ -938,12 +989,14 @@ extension AppController {
         // Seconds since the owner last touched the keyboard or pointer: nothing is read while they are away.
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         let join = meetingJoin
+        let ownerEmail = config.calendarOwnerEmail
         join.connector.refresh(config, macMeetings: MeetingJoin.macMeetingsWithLink, macAccounts: MeetingJoin.macAccounts,
                                claude: Self.claudePath(), mayStart: join.mayAsk,
                                away: ConnectorCalendar.away(idle: idle, recording: recording)) { events, now in
             // Whether the read's meetings are all in the Mac's Calendar: then it isn't read again for
             // a day. Without access to the Mac's Calendar it can't be told.
-            guard let keys = join.macMeetingKeys(from: now.addingTimeInterval(-3600), to: now.addingTimeInterval(13 * 3600)) else { return nil }
+            guard let keys = join.macMeetingKeys(from: now.addingTimeInterval(-3600),
+                                                  to: now.addingTimeInterval(13 * 3600), ownerEmail: ownerEmail) else { return nil }
             return ConnectorCalendar.covered(events, macKeys: keys, now: now)
         }
         prepareBriefs()

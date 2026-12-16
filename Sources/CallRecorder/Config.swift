@@ -191,6 +191,12 @@ struct Config: Codable {
     /// Language of summaries, feedback and live explanations: a language name such as "English" or
     /// "Hebrew", or "match" for the language the call was in.
     var outputLanguage = "English"
+    /// Direct API processing is a separate explicit choice from Codex. API results stay local.
+    var llmBackend = ""
+    var localModelID = ""
+    var structuredLocalCalls = false
+    var openaiBaseUrl = ""
+    var directApiLocalOnly = false
     /// Optional: another MLX Whisper model (Hugging Face name), e.g. one tuned for a language. "" = default.
     var whisperModel = ""
     /// Model for live "Explain that" and "Summarize" answers (speed matters; sonnet answers in ~4 s).
@@ -221,6 +227,11 @@ struct Config: Codable {
     /// it reads the whole calendar. Read every 10 minutes, only by this Mac; but kept in this file,
     /// which the Set up with Claude and Connect sessions read.
     var calendarLinks: [String] = []
+    /// Exact email address of the calendar account whose meetings belong to this app's owner.
+    /// When set, meetings from other macOS and connector accounts are excluded.
+    var calendarOwnerEmail = ""
+    /// Existing CLI configurations retain their current behaviour. Local setup turns this off.
+    var externalAccessApproved = true
     /// When the Mac's Calendar has no meetings with a link (or no access), the Join card and the brief
     /// read Google Calendar through the owner's claude.ai Google Calendar connector: about every
     /// 15 minutes near a meeting, every 90 otherwise, not while the owner is away (pipeline/gcal.py,
@@ -287,6 +298,9 @@ struct Config: Codable {
         return u
     }
     static var fileURL: URL { supportDir.appendingPathComponent("config.json") }
+
+    static func pipelineScript(_ name: String) -> URL { URL(fileURLWithPath: Pipeline.script(name)) }
+    static var setupScript: URL { supportDir.appendingPathComponent("scripts/setup-with-claude.sh") }
 
     /// The shortcut for "explain", "summarize" or "menu" (nil: turned off or not a shortcut).
     /// One of the Mac's own shortcuts (⌘C, ⌘Q, ⌘⇧4…) would take that key from every app: the
@@ -378,24 +392,29 @@ struct Config: Codable {
     /// be read this time: nothing is lost then.
     @discardableResult
     static func set(_ key: String, _ value: Any, in fileURL: URL = Config.fileURL) -> Bool {
+        setMany([key: value], in: fileURL)
+    }
+
+    @discardableResult
+    static func setMany(_ values: [String: Any], in fileURL: URL = Config.fileURL) -> Bool {
         return withLock(beside: fileURL) { () -> Bool in
             var user: [String: Any] = [:]
             if FileManager.default.fileExists(atPath: fileURL.path) {
                 guard let data = try? Data(contentsOf: fileURL) else {
-                    Log.write("settings: not changing \(key): config.json can't be read")
+                    Log.write("settings: not changing \(values.keys.sorted()): config.json can't be read")
                     return false
                 }
                 guard let u = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-                    Log.write("settings: not changing \(key): config.json is not valid JSON")
+                    Log.write("settings: not changing \(values.keys.sorted()): config.json is not valid JSON")
                     return false
                 }
                 user = u
             }
-            user[key] = value
+            for (key, value) in values { user[key] = value }
             guard let d = try? JSONSerialization.data(withJSONObject: user, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
                   PrivateFile.write(d, to: fileURL) else { return false }
             // The key only: a value can be a secret (calendarLinks).
-            Log.write("settings: \(key) changed")
+            Log.write("settings: \(values.keys.sorted()) changed")
             return true
         }
     }

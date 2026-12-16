@@ -167,6 +167,8 @@ struct CallRow: View {
         case .filing: return ("Filing…", .blue, "\(AI.name) is writing the notes")
         case .manual: return ("Not filed", .secondary, "Filing is off: File now transcribes and files this call")
         case .waitingSetup: return ("Waiting for setup", .orange, "Filed by itself once Settings has somewhere to put calls")
+        case .signedOut where !ExternalAccess.approved():
+            return ("Held", .orange, "The previous processing route required sign-in.")
         case .signedOut: return ("\(AI.name) signed out", .orange, "Filed by itself once \(AI.cli) is signed in again")
         case .waitingOther: return ("Other Mac filing", .blue, "A teammate's Mac is filing this call; this one checks again later")
         case .retrying: return ("Retrying", .orange, "Filing failed; it tries again by itself, or use Try filing again")
@@ -283,6 +285,10 @@ struct CallRow: View {
             case .asking:
                 Button("Team") { model.actions.decide(call.id, "shared"); model.refresh() }.controlSize(.small)
                 Button("Private") { model.actions.decide(call.id, "private"); model.refresh() }.controlSize(.small)
+            case .signedOut where ExternalAccess.localModelConfigured():
+                Button("Retry locally") { model.actions.retry(call.id); model.refresh() }.controlSize(.small)
+            case .signedOut where !ExternalAccess.approved():
+                Button("Settings") { model.openSettings(.ai) }.controlSize(.small)
             case .signedOut: Button("Sign in…") { model.actions.signIn() }.controlSize(.small)
             case .waitingSetup: Button("Settings") { model.openSettings(.after) }.controlSize(.small)
             default: EmptyView()

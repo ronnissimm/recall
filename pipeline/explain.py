@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live "Explain that" and "Summarize": transcribe the last stretch of a call and ask Claude
+"""Live "Explain that" and "Summarize": transcribe the last stretch of a call and ask the selected model
 what was meant, or for the gist.
 
 Usage: explain.py <work-dir> <owner> <claude-path> <model> [meeting title] [explain|summarize] [seconds] [call dir]
@@ -142,7 +142,17 @@ def main():
     work, owner, claude, model = sys.argv[1:5]
     from build_prompt import owner_name
     owner = owner_name(owner, "the owner")   # it stands in the instructions: the name only
-    ai_name = ai.words(claude)[0]
+    import cfg
+    try:
+        backend = cfg.processing_backend(cfg.load())
+    except ValueError as e:
+        print(json.dumps({"heard": "", "answer": f"AI settings need attention: {e}"}))
+        return
+    if backend == "api":
+        os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+    elif not claude or os.environ.get("CALLREC_LOCAL_JOB") == "1" or not cfg.external_access_approved():
+        print(json.dumps({"heard": "", "answer": "External processing is off."}))
+        return
     title = sys.argv[5] if len(sys.argv) > 5 else ""
     mode = sys.argv[6] if len(sys.argv) > 6 and sys.argv[6] in ("explain", "summarize") else "explain"
     try:
@@ -170,6 +180,18 @@ def main():
     else:
         bullets, words = summary_size(seconds)
         system = SUMMARY.format(owner=owner, about=about(), language=language_rule(), span=sp, bullets=bullets, words=words)
+    if backend == "api":
+        import openai_backend
+        try:
+            answer = openai_backend.chat(system, user)
+        except (OSError, ValueError) as e:
+            answer = f"Local model didn't answer: {e}"
+        print(json.dumps({"heard": heard, "answer": answer or "Local model returned no answer."}))
+        return
+    if not cfg.external_access_approved():
+        print(json.dumps({"heard": heard, "answer": "External processing is off."}))
+        return
+    ai_name = ai.words(claude)[0]
     try:
         r = subprocess.run(
             [claude, "-p", user, "--model", model, "--system-prompt", system,

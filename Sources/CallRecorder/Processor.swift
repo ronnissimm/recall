@@ -32,6 +32,10 @@ final class Processor {
     func enqueue(_ dir: URL) {
         // One form for every caller (a folder URL from a listing ends in "/", a built one doesn't).
         let dir = URL(fileURLWithPath: dir.standardizedFileURL.path, isDirectory: true)
+        let deliveryOnly = FileManager.default.fileExists(atPath: dir.appendingPathComponent(".filed").path)
+        guard ExternalAccess.processingAllowed(deliveryOnly: deliveryOnly) else {
+            Log.write("processing held: no approved route for this call"); return
+        }
         q.async {
             // Skip a call that is queued, running now, or already done (timers and Retry can overlap).
             if self.queued.contains(dir) || self.current == dir { return }
@@ -87,6 +91,7 @@ final class Processor {
     /// recorded calls wait for the owner (Recent calls → File this call now); a call that is
     /// filed already still goes to the destinations it missed.
     func resumePending(root: URL, autoProcess: Bool = true) {
+        guard ExternalAccess.processingAllowed() else { return }
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
         var waiting = 0
@@ -95,7 +100,7 @@ final class Processor {
             let marks = CallMarkers(d)
             let has = marks.has
             if has(".filed") {
-                if has(".deliver-pending") {
+                if has(".deliver-pending") && ExternalAccess.processingAllowed(deliveryOnly: true) {
                     // Each start of the app is a fresh round of tries (the owner may have fixed it).
                     for n in 1...Self.maxDeliveryAttempts { try? fm.removeItem(at: d.appendingPathComponent(".deliver-failed-\(n)")) }
                     Log.call(d, "sending the filed call to its destinations again")
@@ -167,6 +172,7 @@ final class Processor {
     /// nil: nothing to say about this folder (a part of a call filed with its first part, or a call
     /// waiting for its part being recorded now).
     private func run(_ dir: URL, deliveryOnly: Bool) -> Bool? {
+        guard ExternalAccess.processingAllowed(deliveryOnly: deliveryOnly) else { return nil }
         if Self.gone(dir) { Log.call(dir, "the call folder is gone; not filing it"); return false }
         if Self.away(dir) { lookAgainLater(dir); return false }
         Log.call(dir, "filing: running the pipeline (its own log: pipeline.log in the call folder)")
@@ -187,7 +193,9 @@ final class Processor {
         } else { Log.call(dir, line) }
         // Killed by a signal: no exit code (nil here).
         let end = r.exit
-        if end == .filed { return true }
+        if end == .filed {
+            return true
+        }
         if end == .merged {
             // A later part of a call the owner left and rejoined: the first part is filed again with it.
             if let head = Self.mergedHead(of: dir) {

@@ -26,9 +26,10 @@ def _ai_name():
     try:
         import ai
         import cfg
-        return ai.name(cfg.load())
+        settings = cfg.load()
+        return ai.name(settings) if cfg.external_access_approved(settings) else None
     except Exception:
-        return "Claude"
+        return None
 
 
 def notion_status(d, result):
@@ -60,7 +61,10 @@ def notion_status(d, result):
     if result:
         return "", "Not filed to Notion"
     if has(".needs-setup"):
-        return "", "Not in Notion: no Notion database is set up yet (Call Recorder menu → Set up with " + _ai_name() + ")"
+        provider = _ai_name()
+        if not provider:
+            return "", "Processing is waiting. Check your model settings in Call Recorder."
+        return "", "Not in Notion: no Notion database is set up yet (Call Recorder menu → Set up with " + provider + ")"
     if any(has(f".failed-{n}") for n in range(1, 10)):
         return "", "Not in Notion: filing failed. Recent calls → Try filing again"
     if has(".skipped"):

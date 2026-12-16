@@ -474,7 +474,9 @@ final class MainModel: ObservableObject {
         }
         process = p
         checking = true
-        checkNote = "Checking \(AI.cli), Notion and your databases (about a minute)…"
+        checkNote = ExternalAccess.approved() && Config.peek().llmBackend != "openai"
+            ? "Checking \(AI.cli), Notion and your databases (under a minute)…"
+            : "Checking local settings…"
         // One reader thread: every line is handed to the main queue before "finished", in order.
         let h = out.fileHandleForReading
         Thread.detachNewThread {
@@ -552,6 +554,7 @@ final class MainModel: ObservableObject {
 
     /// The button that fixes a check, by the name doctor.py gives it.
     func fixAction(_ fix: String, check: String = "") -> (title: String, run: () -> Void)? {
+        if ["setup", "signin", "connectors"].contains(fix), !ExternalAccess.approved() { return nil }
         switch fix {
         case "setup": return ("Set up with \(AI.name)…", actions.setUp)
         case "signin": return ("Sign in…", actions.signIn)

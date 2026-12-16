@@ -36,7 +36,7 @@ struct CheckRow: View {
                     Button(f.title) { f.run() }.controlSize(.small)
                 }
             }
-            if !check.suggest.isEmpty {
+            if ExternalAccess.approved(), !check.suggest.isEmpty {
                 // Claude's suggestions for where calls go: one click saves it and checks again.
                 ForEach(check.suggest, id: \.self) { s in
                     // A database's title (from Notion): shown as written, never read as Markdown.
@@ -296,7 +296,15 @@ struct HowFiledCard: View {
 
     var body: some View {
         let s = model.setup
-        if s.done {
+        if !ExternalAccess.approved() {
+            Card {
+                Text("Call notes").font(.headline)
+                Note(ExternalAccess.localModelConfigured()
+                     ? "Your local model writes notes in the call folder. You can change automatic processing in AI and updates."
+                     : "Choose a local model or allow external processing in AI and updates.")
+                Button("AI and updates") { model.openSettings(.ai) }
+            }
+        } else if s.done {
             // The "Call types" card lists the types and their coaching, so not here as well.
             let listed = model.callTypes != nil
             let lines = s.lines.filter { !listed || ($0.0 != "Call types" && $0.0 != "Coaching on") }
@@ -461,7 +469,7 @@ struct CallTypesCard: View {
                 Button("Change with \(AI.name)…") { model.actions.setUp() }.controlSize(.small)
                     .help("In plain words, for example “add a board-meeting category”")
             }
-            Note("\(AI.name) sorts each call into one of these and files it where you pick. Personal calls stay on this Mac unless you pick a place for them below.")
+            Note("\(AI.name) sorts each call into one of these and files it where you pick. Personal call notes are saved locally unless you choose a destination below. Review your destinations before enabling automatic filing.")
             // What the setup set besides the types themselves (listed below): where calls go, languages.
             let lines = model.setup.lines.filter { $0.0 != "Call types" && $0.0 != "Coaching on" }
             if !lines.isEmpty {
@@ -612,24 +620,26 @@ struct AfterCallSettings: View {
     @ObservedObject var model: MainModel
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if !model.setup.done || model.callTypes == nil { HowFiledCard(model: model) }
-            if let info = model.callTypes { CallTypesCard(model: model, info: info) }
-            ConnectionsCard(model: model, list: model.integrations, section: .after,
-                            title: "Where notes go, and follow-ups",
-                            note: "The places each call's notes are filed, and the follow-up email drafted after a call.")
-            Card {
-                SettingRow(title: "Remember earlier calls",
-                           detail: model.switchNote["remember-earlier"]
-                            ?? "Notes and coaching use what your earlier calls with the same people said: a Since last time line, open items and your progress. Only from calls filed where this one's notes can go.") {
-                    Toggle("", isOn: Binding(get: { model.rememberEarlierCalls }, set: { model.setRememberEarlierCalls($0) }))
-                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
-                }
-                Divider()
-                SettingRow(title: "Brief in the notes",
-                           detail: model.switchNote["brief-in-notes"]
-                            ?? "The page gets a Before the call section from the brief you saw. All of it only when the notes stay yours; on a team page, only who they are and what their company does.") {
-                    Toggle("", isOn: Binding(get: { model.briefInNotes }, set: { model.setBriefInNotes($0) }))
-                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+            if !ExternalAccess.approved() || !model.setup.done || model.callTypes == nil { HowFiledCard(model: model) }
+            if ExternalAccess.approved() {
+                if let info = model.callTypes { CallTypesCard(model: model, info: info) }
+                ConnectionsCard(model: model, list: model.integrations, section: .after,
+                                title: "Where notes go, and follow-ups",
+                                note: "The places each call's notes are filed, and the follow-up email drafted after a call.")
+                Card {
+                    SettingRow(title: "Remember earlier calls",
+                               detail: model.switchNote["remember-earlier"]
+                                ?? "Notes and coaching use what your earlier calls with the same people said: a Since last time line, open items and your progress. Only from calls filed where this one's notes can go.") {
+                        Toggle("", isOn: Binding(get: { model.rememberEarlierCalls }, set: { model.setRememberEarlierCalls($0) }))
+                            .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                    }
+                    Divider()
+                    SettingRow(title: "Brief in the notes",
+                               detail: model.switchNote["brief-in-notes"]
+                                ?? "The page gets a Before the call section from the brief you saw. All of it only when the notes stay yours; on a team page, only who they are and what their company does.") {
+                        Toggle("", isOn: Binding(get: { model.briefInNotes }, set: { model.setBriefInNotes($0) }))
+                            .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                    }
                 }
             }
         }
@@ -759,10 +769,13 @@ struct AISettings: View {
     @ObservedObject var model: MainModel
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if AIChoiceCard.worthShowing { AIChoiceCard(model: model) }
-            else { ConnectionsCard(model: model, list: model.integrations, section: .ai, title: "Your AI", note: "") }
-            if AI.codexInstalled { LocalModelCard(model: model) }
-            LearnedCard(model: model)
+            Card { LocalModelSettings(model: model) }
+            if ExternalAccess.approved() {
+                if AIChoiceCard.worthShowing { AIChoiceCard(model: model) }
+                else { ConnectionsCard(model: model, list: model.integrations, section: .ai, title: "Your AI", note: "") }
+                if AI.codexInstalled { LocalModelCard(model: model) }
+                LearnedCard(model: model)
+            }
             Card {
                 SettingRow(title: "Updates",
                            detail: (model.version.isEmpty ? "" : model.version + ". ")
@@ -787,10 +800,11 @@ struct AISettings: View {
                 }
                 Divider()
                 SettingRow(title: "Suggest a feature or report a bug",
-                           detail: "Ask for something new and vote on other people's ideas on GitHub, or report what went wrong. \(AI.name) can also build the idea, or find the bug in this Mac's logs and fix it, as a pull request.") {
+                           detail: !ExternalAccess.approved() ? "GitHub and AI-assisted feedback are unavailable while external access is off." : "Ask for something new and vote on other people's ideas on GitHub, or report what went wrong. \(AI.name) can also build the idea, or find the bug in this Mac's logs and fix it, as a pull request.") {
                     Button("Suggest…") { model.openSuggest(.idea) }
                     Button("Report a bug…") { model.openSuggest(.bug) }
                 }
+                .disabled(!ExternalAccess.approved())
                 Divider()
                 SettingRow(title: "Everything else",
                            detail: "The settings file (each setting is explained in docs/GUIDE.md on GitHub), and the log for when something goes wrong.") {

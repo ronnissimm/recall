@@ -45,6 +45,20 @@ import Foundation
         #expect(FileManager.default.fileExists(atPath: d.appendingPathComponent("config.lock").path))
     }
 
+    @Test func relatedModelSettingsAreSavedTogether() throws {
+        let d = try folder()
+        defer { try? FileManager.default.removeItem(at: d) }
+        let file = d.appendingPathComponent("config.json")
+        try Data(#"{"ownerName":"Alex","openaiModel":"codex-choice","externalAccessApproved":false}"#.utf8).write(to: file)
+        #expect(Config.setMany(["llmBackend": "openai", "openaiBaseUrl": "http://127.0.0.1:11434/v1",
+                               "localModelID": "example", "directApiLocalOnly": true, "autoProcess": false], in: file))
+        #expect(ExternalAccess.processingAllowed(in: file))
+        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
+        #expect(saved?["externalAccessApproved"] as? Bool == false)
+        #expect(saved?["openaiModel"] as? String == "codex-choice")
+        #expect(saved?["localModelID"] as? String == "example")
+    }
+
     private func load(_ json: String) throws -> Config {
         let d = try folder()
         defer { try? FileManager.default.removeItem(at: d) }

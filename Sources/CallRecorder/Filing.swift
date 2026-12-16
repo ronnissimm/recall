@@ -68,7 +68,7 @@ extension AppController {
             FileManager.default.createFile(atPath: told.path, contents: nil)
             notify("A call is waiting: \(Self.callName(dir))", "Nowhere to file calls yet. Choose a place in Settings, and it is filed by itself.",
                    action: "where", id: fid)
-        } else if !ok, FileManager.default.fileExists(atPath: dir.appendingPathComponent(".auth-error").path) {
+        } else if !ok, ExternalAccess.approved(), FileManager.default.fileExists(atPath: dir.appendingPathComponent(".auth-error").path) {
             notify("\(AI.cli) is signed out", "A Terminal window is open to sign in. Once you have, the waiting calls are filed by themselves.", action: "login", id: "login")
             if case .idle = state { openClaudeLogin(force: false) }
         } else if !ok {
@@ -240,6 +240,7 @@ extension AppController {
     /// Open the draft where the settings say (pipeline/followup.py, which checks every address and
     /// builds the link itself; the model's text is never opened as a link). Nothing is sent.
     func openFollowUp(_ dir: URL) {
+        guard ExternalAccess.approved() else { notify("Follow-up paused", "External processing is off."); return }
         guard !followUpsOpening.contains(dir.path) else { return }   // a second click while it opens
         followUpsOpening.insert(dir.path)
         // Making a Gmail draft takes a few seconds: say so if it isn't open by then.
@@ -423,6 +424,7 @@ extension AppController {
 
     /// The owner's answer (or the one-day default): run the filing again with it.
     func decide(_ dir: URL, _ choice: String) {
+        guard ExternalAccess.approved() else { return }
         let fm = FileManager.default
         guard ["shared", "private"].contains(choice), fm.fileExists(atPath: dir.appendingPathComponent(".asking").path) else { return }
         try? choice.write(to: dir.appendingPathComponent(".share-decision"), atomically: true, encoding: .utf8)
@@ -437,6 +439,7 @@ extension AppController {
     }
 
     func expireAsks() {
+        guard ExternalAccess.approved() else { return }
         guard Date().timeIntervalSince(lastAskSweep) > 60 else { return }
         lastAskSweep = Date()
         for d in askingCalls() {
@@ -450,6 +453,7 @@ extension AppController {
     /// pipeline/refile.py run: moves or trashes its Notion page, or files it again, so the call is
     /// where its new type goes. Never beside a filing of the same call (the folder lock, and here).
     func refile(_ dir: URL, _ type: String, _ choice: String?, done: @escaping (Bool, String) -> Void) {
+        guard ExternalAccess.approved() else { done(false, "External access is off in Call Recorder settings."); return }
         guard !processor.holds(dir) else { done(false, "It is being filed right now: try again when it is done."); return }
         guard !refilesRunning.contains(dir.path) else { done(false, "Its type is being changed right now."); return }
         refilesRunning.insert(dir.path)

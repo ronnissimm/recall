@@ -237,7 +237,7 @@ final class ConnectorCalendar {
     private static var cached: (modified: Date, size: Int, fetched: Date, account: String, events: [Event], withLink: Int)?
     private static var cachedBad: (modified: Date, size: Int)?
 
-    static func read() -> (fetched: Date, events: [Event])? {
+    static func read() -> (fetched: Date, account: String, events: [Event])? {
         let attrs = try? FileManager.default.attributesOfItem(atPath: file.path)
         cacheLock.lock()
         defer { cacheLock.unlock() }
@@ -247,22 +247,30 @@ final class ConnectorCalendar {
             return nil
         }
         let size = (attrs?[.size] as? NSNumber)?.intValue ?? -1
-        if let c = cached, c.modified == modified, c.size == size { return (c.fetched, c.events) }
+        if let c = cached, c.modified == modified, c.size == size { return (c.fetched, c.account, c.events) }
         if let b = cachedBad, b.modified == modified, b.size == size { return nil }
         guard let data = try? Data(contentsOf: file), let got = parse(data) else {
             cached = nil
             cachedBad = (modified, size)
             return nil
         }
-        cached = (modified, size, got.fetched, account(data), got.events, got.events.filter { MeetingLink.find(in: $0.texts) != nil }.count)
+        let owner = account(data)
+        cached = (modified, size, got.fetched, owner, got.events, got.events.filter { MeetingLink.find(in: $0.texts) != nil }.count)
         cachedBad = nil
-        return got
+        return (got.fetched, owner, got.events)
     }
 
     /// The last read's events, if it is recent enough to use (any thread).
-    static func load(now: Date = Date()) -> [Event] {
-        guard let got = read(), usable(fetched: got.fetched, now: now) else { return [] }
+    static func load(now: Date = Date(), expectedAccount: String = "") -> [Event] {
+        guard ExternalAccess.approved(), let got = read(), usable(fetched: got.fetched, now: now),
+              expectedAccount.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || accountMatches(got.account, expected: expectedAccount) else { return [] }
         return got.events
+    }
+
+    static func accountMatches(_ actual: String, expected: String) -> Bool {
+        let wanted = expected.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return !wanted.isEmpty && actual.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == wanted
     }
 
     /// A read is used for 3 hours, and never one dated in the future.
@@ -355,6 +363,7 @@ final class ConnectorCalendar {
     /// `compare`: after a read, whether its meetings are all in the Mac's Calendar (off the main thread).
     func refresh(_ config: Config, macMeetings: Int?, macAccounts: Set<String>? = nil, claude: String, mayStart: Bool = true,
                  away: Bool = false, compare: (([Event], Date) -> (all: Bool, meetings: Int)?)? = nil) {
+        guard ExternalAccess.approved() else { stop(); forget(); return }
         guard process == nil else { return }
         let now = Date()
         let macAccess = EKEventStore.authorizationStatus(for: .event) == .fullAccess
@@ -387,7 +396,8 @@ final class ConnectorCalendar {
         if lastTry == nil { lastTry = Self.fetchedAt() ?? .distantPast }
         // The shortest wait first: the events are looked through only when a read may be due.
         guard now.timeIntervalSince(lastTry ?? .distantPast) >= Self.every else { return }
-        guard now.timeIntervalSince(lastTry ?? .distantPast) >= Self.wait(failures: failures, events: Self.load(now: now), now: now) else { return }
+        guard now.timeIntervalSince(lastTry ?? .distantPast) >= Self.wait(failures: failures,
+            events: Self.load(now: now, expectedAccount: config.calendarOwnerEmail), now: now) else { return }
         lastTry = now
         // Only now (at most every 15 minutes): the setup check's file says the connector is missing.
         // (forget() also starts the 10 minutes again.)
@@ -421,6 +431,7 @@ final class ConnectorCalendar {
                 }
             }
         }
+        guard ExternalAccess.approved() else { return }
         do {
             try p.run()
             process = p
@@ -437,14 +448,11 @@ final class ConnectorCalendar {
     /// After a read: remember its account and whether its meetings are all in the Mac's Calendar.
     private func learn(compare: (([Event], Date) -> (all: Bool, meetings: Int)?)?) {
         guard let got = Self.read() else { return }
-        Self.cacheLock.lock()
-        let account = Self.cached?.account ?? ""
-        Self.cacheLock.unlock()
         let now = Date()
         DispatchQueue.global(qos: .utility).async {
             let compared = compare?(got.events, now)
             DispatchQueue.main.async {
-                let s = Self.learned(Self.loadSame(), account: account, compared: compared, now: now)
+                let s = Self.learned(Self.loadSame(), account: got.account, compared: compared, now: now)
                 Self.saveSame(s)
                 if compared?.all == true {
                     Log.write("calendar: every meeting the connector read is in the Mac's Calendar too: not reading it through \(AI.name) (checked again in \(s.coveredBy < 2 ? "6 hours" : "a day"))")

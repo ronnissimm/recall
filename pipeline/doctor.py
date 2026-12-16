@@ -154,6 +154,26 @@ def main():
             f"{len(keys)} setting{'s' if len(keys) != 1 else ''}: open Set up with Claude to see {'them' if len(keys) != 1 else 'it'} "
             "and say yes or no", "setup")
 
+    external_approved = cfg.external_access_approved(c)
+    if not external_approved:
+        say("external", "External connections", None,
+            "off: setup checks do not contact Claude, Codex, Notion or calendar connectors")
+
+    if c.get("llmBackend") == "openai" and problems:
+        return
+    try:
+        direct_api = cfg.processing_backend(c) == "api"
+    except ValueError:
+        direct_api = False
+    if direct_api:
+        import importlib.util
+        say("openai", "Local model API", None, "configured, server reachability unverified")
+        say("whisper", "Transcription (Whisper)", importlib.util.find_spec("mlx_whisper") is not None,
+            "installed" if importlib.util.find_spec("mlx_whisper") else "run scripts/install.sh")
+        return
+    if not external_approved:
+        return
+
     # 1b. Places outside Notion (deliver.py). Nothing is sent: a test post would file a fake call there.
     import deliver
     others = deliver.configured(c)

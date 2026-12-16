@@ -98,6 +98,12 @@ def codex_words(t):
 
 
 def ai_row(c, ctx):
+    if c.get("llmBackend") == "openai":
+        try:
+            cfg.processing_backend(c)
+        except ValueError:
+            return "problem", "local model settings are incomplete"
+        return "unknown", "local model selected; server not checked"
     have = ai.installed(c)
     p = ai.provider(c)
     other = {"claude": "openai", "openai": "claude"}[p]
@@ -303,8 +309,8 @@ GUESTS = "What Claude checks about guests"
 AROUND = "Before and after the call"
 
 ITEMS = [
-    {"id": "ai", "group": "Your AI", "name": "AI that writes the notes", "status": ai_row, "connect": "",
-     "what": "Claude Code or OpenAI's Codex: whichever you use writes the notes, coaching, briefs and follow-ups."},
+    {"id": "ai", "group": "Your AI", "name": "Call note processing", "status": ai_row, "connect": "",
+     "what": "The selected local model or CLI writes call notes. Cloud briefs and connector filing use the CLI."},
     {"id": "notion", "group": "Where calls go", "name": "Notion", "status": notion, "connect": "claude",
      "what": "Each call's notes and coaching, filed in your Notion databases by your rules.",
      "ask": "Help me connect Notion: check the Notion connector works, then choose (or create) the database(s) my calls are filed in, and which call types go where."},
@@ -391,6 +397,11 @@ def context(c=None):
 def rows(c=None, ctx=None, hidden=False):
     """hidden: also the rows the app leaves out until they are set up (for the setup conversation's guide)."""
     c = cfg.load() if c is None else c
+    if c.get("llmBackend") == "openai":
+        state, detail = join_card({**c, "calendarConnector": False}, {})
+        return [{"id": "join-card", "group": AROUND, "name": "Join card", "builtin": True,
+                 "state": state, "detail": detail, "action": "", "button": "", "app_check": "calendar",
+                 "what": "Show a join button for an upcoming meeting with a supported link."}]
     ctx = context(c) if ctx is None else ctx
     out = []
     for it in ITEMS:

@@ -11,7 +11,7 @@ enum Pipeline {
     /// the source tree this app was built from.
     static func script(_ name: String) -> String {
         let installed = Config.supportDir.appendingPathComponent("pipeline/\(name)")
-        if FileManager.default.fileExists(atPath: installed.path) { return installed.path }
+        if Bundle.main.bundleURL.pathExtension == "app" { return installed.path }
         return URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../pipeline/\(name)").standardized.path
     }
@@ -41,6 +41,10 @@ enum Pipeline {
         p.executableURL = URL(fileURLWithPath: interpreter(for: file))
         p.arguments = [file] + args
         p.environment = environment()
+        if ["process.sh", "explain.py"].contains(name), ExternalAccess.localModelConfigured() {
+            p.environment?["CALLREC_LOCAL_JOB"] = "1"
+            p.environment?["CALLREC_CONFIG"] = Config.fileURL.path
+        }
         p.standardInput = stdin ?? FileHandle.nullDevice
         return p
     }

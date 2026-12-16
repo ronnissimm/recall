@@ -83,7 +83,7 @@ def test_no_notion_setups_agree_with_the_pipeline(doctor, tmp_path):
 
 def says(doctor, monkeypatch, c, run=None, capsys=None):
     """doctor.main() over settings `c`, with no claude (it stops after the local checks) or a fake one."""
-    monkeypatch.setattr(doctor.cfg, "load", lambda: c)
+    monkeypatch.setattr(doctor.cfg, "load", lambda: {"externalAccessApproved": True, **c})
     monkeypatch.setattr(doctor, "TEXT", False)
     monkeypatch.setattr(doctor, "claude_path", lambda c: "/fake/claude" if run else "")
     # The scan of the connected tools starts the real Claude Code or Codex (found on PATH, signed in
@@ -93,6 +93,15 @@ def says(doctor, monkeypatch, c, run=None, capsys=None):
         monkeypatch.setattr(doctor, "run", run)
     doctor.main()
     return {r["id"]: r for r in map(json.loads, capsys.readouterr().out.splitlines())}
+
+
+def test_setup_check_stops_before_any_external_probe(doctor, monkeypatch, capsys):
+    monkeypatch.setattr(doctor.cfg, "load", lambda: {"ownerName": "Alex", "externalAccessApproved": False})
+    monkeypatch.setattr(doctor, "TEXT", False)
+    monkeypatch.setattr(doctor, "run", lambda *_: (_ for _ in ()).throw(AssertionError("external process started")))
+    doctor.main()
+    results = {row["id"]: row for row in map(json.loads, capsys.readouterr().out.splitlines())}
+    assert results["external"]["ok"] is None
 
 
 def test_destination_no_type_is_sent_to_is_a_failure(doctor, monkeypatch, tmp_path, capsys):

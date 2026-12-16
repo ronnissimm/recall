@@ -140,7 +140,8 @@ def proc(tmp_path, write_config):
     claude.chmod(0o755)
     out = tmp_path / "out"
     out.mkdir()
-    conf = {"ownerName": "Alex", "notionCallsURL": "https://www.notion.so/Calls-" + "1a" * 16, "claudePath": str(claude)}
+    conf = {"ownerName": "Alex", "notionCallsURL": "https://www.notion.so/Calls-" + "1a" * 16,
+            "claudePath": str(claude), "externalAccessApproved": True, "webLookup": True}
     write_config(conf)
     d = tmp_path / "2026-01-02_1030_meet"
     d.mkdir()
@@ -168,6 +169,12 @@ def proc(tmp_path, write_config):
 
 
 FILED = {"filed": True, "notion_url": "https://www.notion.so/Call-" + "6f" * 16}
+
+
+def test_external_access_off_stops_before_claude(proc):
+    proc.config(externalAccessApproved=False)
+    assert proc() == 18
+    assert list(proc.out.iterdir()) == []
 
 
 def alive(pidfile):

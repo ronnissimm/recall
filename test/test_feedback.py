@@ -8,6 +8,13 @@ import urllib.parse
 
 import feedback
 
+
+def test_feedback_write_needs_approval(monkeypatch, capsys):
+    monkeypatch.setattr(feedback.cfg, "external_access_approved", lambda: False)
+    assert feedback.main(["feedback.py", "write"]) == 1
+    assert "off" in json.loads(capsys.readouterr().out)["error"]
+
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 

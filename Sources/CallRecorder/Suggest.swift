@@ -51,6 +51,7 @@ final class SuggestModel: ObservableObject {
 
     /// The owner's AI turns the idea into a title and a clear request; the owner edits both after.
     func writeUp() {
+        guard ExternalAccess.approved() else { note = "External access is off."; return }
         let text = String(idea.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
         guard !text.isEmpty, !writing else { return }
         let kind = self.kind
@@ -79,6 +80,7 @@ final class SuggestModel: ObservableObject {
     /// GitHub's new-issue page, filled in (feedback.py link adds the version, takes personal bits
     /// out). The owner posts it there.
     func openOnGitHub() {
+        guard ExternalAccess.approved() else { note = "External access is off."; return }
         guard canSend, let data = payload() else { return }
         note = ""
         DispatchQueue.global(qos: .userInitiated).async {
@@ -107,6 +109,7 @@ final class SuggestModel: ObservableObject {
     /// Build it myself: Terminal runs scripts/build-feature.sh with the idea. The owner's own AI
     /// builds and reviews it there, and nothing is sent before they type yes.
     func buildIt() {
+        guard ExternalAccess.approved() else { note = "External access is off."; return }
         guard canSend, let data = payload() else { return }
         let support = Config.supportDir
         let dir = support.appendingPathComponent("ideas")

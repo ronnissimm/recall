@@ -112,9 +112,9 @@ extension AppController {
         var recording = false
         if case .recording = state { recording = true }
         nextCallReading = true
-        let join = meetingJoin
+        let join = meetingJoin, owner = config.calendarOwnerEmail
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let next = NextCall.first(join.soon(ahead: NextCall.lookAhead, startedToo: !recording, history: false))
+            let next = NextCall.first(join.soon(ahead: NextCall.lookAhead, startedToo: !recording, ownerEmail: owner, history: false))
             DispatchQueue.main.async {
                 self?.nextCallReading = false
                 self?.nextCallFound = next

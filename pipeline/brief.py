@@ -1482,6 +1482,8 @@ USAGE = []
 
 def ask_claude(claude, model, b, timeout=None):
     """(answer, ok)."""
+    if not cfg.external_access_approved():
+        return "External briefing is off.", False
     tools, web = b["tools"], b["web"]
     chrome = bool(web and b.get("chrome")) and AI_NAME == "Claude"   # Claude in Chrome: Claude Code only
     env = ai.env(claude)
@@ -1673,6 +1675,8 @@ def main():
     claude = args[1]
     use_ai_words(claude)
     c = cfg.load()
+    if not cfg.external_access_approved(c):
+        sys.exit("external briefing is off")
     owner = bp.owner_name(c.get("ownerName"), "the owner")   # it stands in the instructions: the name only
     if no_link_skip(inp, c, bool(ready)):
         trace("skipped: a meeting with no video link (briefNoLink is off)")

@@ -123,16 +123,16 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
         if whatsNew && !model.firstRun { model.page = .home }
         model.refresh()
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 580),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.title = "Call Recorder"
             w.isReleasedWhenClosed = false
             w.delegate = self
-            w.contentMinSize = NSSize(width: 680, height: 480)
+            w.contentMinSize = NSSize(width: 900, height: 550)
             let host = NSHostingController(rootView: MainView(model: model))
             host.sizingOptions = []
             w.contentViewController = host
-            w.setContentSize(NSSize(width: 780, height: 580))
+            w.setContentSize(NSSize(width: 1100, height: 700))
             w.center()
             window = w
         }
@@ -170,9 +170,9 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
     private func finishFirstRun() {
         try? Data().write(to: Self.shownMarker)
         model.firstRun = false
-        // Nowhere to file calls yet: Settings, where that is chosen; otherwise Home.
-        model.page = model.setup.done ? .home : .settings
-        if !model.setup.done { model.settingsSection = .after }
+        let ready = model.setup.done || ExternalAccess.localModelConfigured()
+        model.page = ready ? .home : .settings
+        if !ready { model.settingsSection = ExternalAccess.approved() ? .after : .ai }
         if model.page == .settings && model.checkIsStale && !model.checking { model.runCheck() }
         model.actions.askPermissions()   // skipped before the permissions step asked: it can't record without them
     }

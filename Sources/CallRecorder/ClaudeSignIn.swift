@@ -22,6 +22,7 @@ enum TypeSuggest {
 extension AppController {
     /// Claude Code prints when this Mac's sign-in will end; unattended filing stops after that.
     func checkSignInWarning() {
+        guard ExternalAccess.approved() else { return }
         let f = Config.supportDir.appendingPathComponent("claude-signin-warning.txt")
         guard let w = try? String(contentsOf: f, encoding: .utf8), !w.isEmpty else { return }
         let key = "lastSignInWarning", today = ISO8601DateFormatter().string(from: Date()).prefix(10)
@@ -35,15 +36,11 @@ extension AppController {
     /// `about`: an integration id from pipeline/integrations.py (its Connect button), or "other":
     /// the conversation starts on connecting that one thing.
     func openSetUp(connecting about: String?) {
+        guard ExternalAccess.approved() else { return }
         // The owner is setting up by hand: stop the background run (it changes nothing when stopped).
         if let p = AutoSetUp.process, p.isRunning { Log.write("auto setup stopped: the owner opened Set up with Claude"); p.terminate() }
         let support = Config.supportDir
-        // The installed copy (install.sh), then the updater's clone, then the checkout it was built from.
-        let installed = support.appendingPathComponent("scripts/setup-with-claude.sh")
-        let src = support.appendingPathComponent("src/scripts/setup-with-claude.sh")
-        let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../scripts/setup-with-claude.sh").standardized
-        let fm = FileManager.default
-        let script = fm.fileExists(atPath: installed.path) ? installed : (fm.fileExists(atPath: src.path) ? src : here)
+        let script = Config.setupScript
         func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         let f = support.appendingPathComponent("setup-with-claude.command")
         do {
@@ -61,6 +58,7 @@ extension AppController {
     /// an `auto-pending` marker then lets a run that couldn't finish (Claude Code not signed in yet,
     /// offline) be tried again at the next launch. Someone who updates is never set up unasked.
     func autoSetUpIfNew() {
+        guard ExternalAccess.approved() else { return }
         let c = Config.load()   // as the file is now (set up by hand since launch, say)
         guard c.aboutUs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               c.notionCallsURL.isEmpty, c.privateNotionURL.isEmpty, c.destinations.isEmpty, !AutoSetUp.running else { return }
@@ -80,8 +78,7 @@ extension AppController {
         // first, and choosing starts this (the marker above keeps it owed until then).
         guard !AI.choiceNeeded else { return }
         guard fm.isExecutableFile(atPath: Self.claudePath()) else { return }
-        let installed = support.appendingPathComponent("scripts/setup-with-claude.sh")
-        let src = fm.fileExists(atPath: installed.path) ? installed : support.appendingPathComponent("src/scripts/setup-with-claude.sh")
+        let src = Config.setupScript
         guard fm.fileExists(atPath: src.path) else { Log.write("auto setup: setup-with-claude.sh not found"); return }
         let logURL = work.appendingPathComponent("auto.log")
         fm.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
@@ -96,6 +93,7 @@ extension AppController {
             let status = proc.terminationStatus
             Task { @MainActor in self?.autoSetUpFinished(status, summary: work.appendingPathComponent("auto-summary.txt")) }
         }
+        guard ExternalAccess.approved() else { try? log.close(); return }
         do { try p.run() } catch { Log.write("auto setup could not start: \(error)"); return }
         AutoSetUp.running = true
         AutoSetUp.process = p
@@ -119,6 +117,7 @@ extension AppController {
     /// About once a week, while nothing records or files: Claude looks at the calls filed lately and
     /// may suggest a new call type. Only after setup has run; nothing changes until the owner clicks Add.
     func suggestTypesIfDue() {
+        guard ExternalAccess.approved() else { return }
         guard !TypeSuggest.running, !AutoSetUp.running, Date().timeIntervalSince(TypeSuggest.lastTry) > 6 * 3600 else { return }
         guard case .idle = state, processingName == nil, !busy else { return }
         TypeSuggest.lastTry = Date()
@@ -134,6 +133,7 @@ extension AppController {
             let status = proc.terminationStatus
             Task { @MainActor in self?.typeSuggestionsFinished(status) }
         }
+        guard ExternalAccess.approved() else { return }
         do { try p.run() } catch { Log.write("type suggestions could not start: \(error)"); return }
         TypeSuggest.running = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 300) { if p.isRunning { p.terminate() } }
@@ -170,7 +170,8 @@ extension AppController {
     /// When it succeeds the script drops a marker that tick() picks up to file the waiting calls.
     @objc func signInClicked() { openClaudeLogin(force: true) }
     func openClaudeLogin(force: Bool) {
-        // Opened by itself at most once every 6 hours; a click always opens it.
+        guard ExternalAccess.approved() else { return }
+        // Opened by itself at most once every 6 hours; a click skips the interval.
         if !force, let t = lastLoginOpened, Date().timeIntervalSince(t) < 6 * 3600 { return }
         lastLoginOpened = Date()
         let support = Config.supportDir
@@ -214,7 +215,7 @@ extension AppController {
         Log.write("AI: \(p.rawValue)")
         config = Config.load()
         try? FileManager.default.removeItem(at: Config.supportDir.appendingPathComponent("claude-signin-warning.txt"))
-        for d in signedOutCalls() {
+        for d in ExternalAccess.approved() ? signedOutCalls() : [] {
             try? FileManager.default.removeItem(at: d.appendingPathComponent(".auth-error"))
             for n in 1...Processor.maxAttempts { try? FileManager.default.removeItem(at: d.appendingPathComponent(".failed-\(n)")) }
             processor.enqueue(d)
@@ -225,6 +226,7 @@ extension AppController {
 
     /// After a successful sign-in: forget the warnings and file the calls that were waiting.
     func checkReloggedIn() {
+        guard ExternalAccess.approved() else { return }
         let fm = FileManager.default
         let marker = Config.supportDir.appendingPathComponent("claude-relogged-in")
         guard fm.fileExists(atPath: marker.path) else { return }

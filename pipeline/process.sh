@@ -2,8 +2,8 @@
 # Process one recorded call folder:
 #   1. transcribe locally (Whisper)            -> transcript.md, .transcribed
 #      (still frames from the video are taken at the same time)
-#   2. headless Claude Code on the owner's login     -> Notion page, summary.md, feedback.md, result.json, .filed
-#   3. deliver.py: the owner's other destinations     -> a note in a folder, a webhook (exit 21 when one failed)
+#   2. Claude Code or Codex CLI can file to Notion; a loopback model writes local notes only.
+#   3. CLI results may go to configured destinations via deliver.py (exit 21 when one failed).
 # Safe to re-run; finished steps are skipped.
 set -uo pipefail
 # Exit codes, read by the app (Sources/CallRecorder/PipelineExit.swift has the same names and numbers;
@@ -89,6 +89,31 @@ trap 'early=$?; rm -f "$LOCK/owner"; rmdir "$LOCK" 2>/dev/null; ended "$early"' 
 
 if [ ! -x "$PY" ]; then echo "missing whisper venv at $PY (run install.sh)"; exit "$EXIT_NO_VENV"; fi
 
+if [ -f "$DIR/.filed" ] && [ ! -f "$DIR/.deliver-pending" ]; then
+  echo "already filed"; exit "$EXIT_FILED"
+fi
+
+# Keep the selected route through transcription. A settings change must never turn a local
+# recording into a CLI job, even when this script was invoked directly.
+BACKEND="$("$PY" "$HERE/cfg.py" processing-backend 2>&1)" || { echo "invalid processing backend: $BACKEND"; exit "$EXIT_BROKEN_SETUP"; }
+require_external() {
+  if [ "$BACKEND" = api ] || [ "${CALLREC_LOCAL_JOB:-}" = 1 ] || ! "$PY" "$HERE/cfg.py" external-approved; then
+    echo "external processing is off; held"; exit "$EXIT_NEEDS_SETUP"
+  fi
+}
+if [ -f "$DIR/.deliver-pending" ]; then
+  require_external
+  if [ -f "$DIR/.filed" ]; then
+    "$PY" "$HERE/deliver.py" "$DIR" || { touch "$DIR/.deliver-pending"; exit "$EXIT_DELIVERY_FAILED"; }
+    echo "already filed"; exit "$EXIT_FILED"
+  fi
+fi
+if [ "$BACKEND" = api ]; then
+  export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+else
+  require_external
+fi
+
 # The owner left a meeting and came back to it: this recording is a later part of that call (its
 # meta.json "continues" the first part's folder), filed with it on one page (merge_parts.py).
 if [ -f "$DIR/.merged" ]; then
@@ -161,11 +186,15 @@ if [ ! -f "$DIR/.filed" ]; then
   fi
 fi
 
-if [ -f "$DIR/.filed" ]; then
-  # Filed before, but a destination (a folder, a webhook) didn't take it then: send it there only.
-  if [ -f "$DIR/.deliver-pending" ]; then step "other destinations"; "$PY" "$HERE/deliver.py" "$DIR" || { touch "$DIR/.deliver-pending"; exit "$EXIT_DELIVERY_FAILED"; }; fi
-  echo "already filed"; exit "$EXIT_FILED"
+if [ "$BACKEND" = api ]; then
+  "$PY" "$HERE/openai_backend.py" "$DIR" || { echo "local analysis failed"; exit "$EXIT_FAILED"; }
+  "$PY" "$HERE/openai_backend.py" --validate "$DIR" || { echo "local result is incomplete"; exit "$EXIT_FAILED"; }
+  touch "$DIR/.filed" || exit "$EXIT_FAILED"
+  rm -f "$DIR/.short"
+  echo "local analysis complete"
+  exit "$EXIT_FILED"
 fi
+require_external
 
 # Claude Code, or codex-claude (OpenAI's Codex with the same arguments and limits) when the owner
 # chose OpenAI (ai.py).
@@ -382,6 +411,7 @@ if [ -n "$(planted)" ]; then
   echo "could not remove Claude Code configuration from the call folder; not starting claude"; exit "$EXIT_BROKEN_SETUP"
 fi
 if [ -L "$DIR/analysis" ] || { [ -e "$DIR/analysis" ] && [ ! -d "$DIR/analysis" ]; }; then rm -f "$DIR/analysis"; fi
+require_external
 touch "$DIR/.claude_started"
 rm -f "$DIR/result.json" "$DIR/waiting.json" "$DIR/ask.json" "$DIR/.was-waiting" "$DIR/.other-mac.json"   # this attempt writes its own outcome
 rm -f "$DIR/call.json"   # the filing session writes it again (the guard reads it; the analysis session may not)
@@ -560,6 +590,7 @@ if [ -s "$DIR/result.json" ] && "$PY" "$HERE/session_settings.py" result "$DIR";
   # The owner's other destinations (deliver.py: a notes folder, a webhook), from the files just
   # written. The call is filed either way; one that fails is sent again later (exit 21: the app
   # runs this script again, which then only delivers).
+  require_external
   "$PY" "$HERE/deliver.py" "$DIR" || { touch "$DIR/.deliver-pending"; exit "$EXIT_DELIVERY_FAILED"; }   # marked even if it crashed
   exit "$EXIT_FILED"
 fi

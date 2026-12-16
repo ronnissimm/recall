@@ -15,7 +15,7 @@ extension AppController {
     /// Called once a recording has started. Also with the brief turned off: the calendar event the
     /// call matches is looked up either way, for its title and people in meta.json (noteEvent).
     func startBrief(dir: URL, rec: Recorder, call: DetectedCall?) {
-        let briefOn = config.brief && config.briefSeconds > 0
+        let briefOn = ExternalAccess.approved() && config.brief && config.briefSeconds > 0
         let title = call?.title ?? "", service = call?.service ?? ""
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.briefDelay) { [weak self] in
             guard let self, case .recording(_, let r, let d, let started) = self.state, r === rec, d == dir else { return }
@@ -154,6 +154,7 @@ extension AppController {
             }
         }
         do {
+            guard ExternalAccess.approved() else { try? fm.removeItem(at: inURL); return }
             try p.run()
             briefProcess?.terminate()
             briefProcess = p
@@ -293,7 +294,7 @@ extension AppController {
             }
         }
         let minutes = config.briefAheadMinutes
-        guard config.brief, config.briefSeconds > 0, minutes > 0, briefAheadProcess == nil,
+        guard ExternalAccess.approved(), config.brief, config.briefSeconds > 0, minutes > 0, briefAheadProcess == nil,
               EKEventStore.authorizationStatus(for: .event) == .fullAccess || ConnectorCalendar.hasCache else { return }
         // While a call is recorded, only the next meeting: the one going on now may be this call.
         var recording = false
@@ -314,7 +315,7 @@ extension AppController {
     /// good). Not while a call is being recorded, and once only: not when it was shown already (Join
     /// pressed, or the call's recording started first). Not kept (there is no call folder yet).
     func showUnrecorded(at now: Date = Date()) {
-        guard config.brief, config.briefSeconds > 0 else { return }
+        guard ExternalAccess.approved(), config.brief, config.briefSeconds > 0 else { return }
         if case .recording = state { return }
         if let panel = briefPanel, panel.isShown { return }
         // One with no link written before briefNoLink was turned off: not shown either.
@@ -338,7 +339,7 @@ extension AppController {
     /// links' addresses (MeetingJoin.Upcoming.keys, NextCall.ids). Not while a call is being recorded
     /// (that call's own brief may be on screen); not again once shown.
     func showBriefAtJoin(ids: Set<String>) {
-        guard config.brief, config.briefSeconds > 0, !ids.isEmpty else { return }
+        guard ExternalAccess.approved(), config.brief, config.briefSeconds > 0, !ids.isEmpty else { return }
         if case .recording = state { return }
         guard let hit = briefsAhead.first(where: { !$0.value.ids.isDisjoint(with: ids) }), hit.value.done, !hit.value.shown else { return }
         if let p = briefPanel, p.isShown { return }
@@ -403,6 +404,7 @@ extension AppController {
             }
         }
         do {
+            guard ExternalAccess.approved() else { try? fm.removeItem(at: inURL); return }
             try p.run()
             briefAheadProcess = p
             briefsAhead[key] = BriefAhead(key: key, file: out, end: m.end, ids: m.ids, start: m.start, linked: m.linked)

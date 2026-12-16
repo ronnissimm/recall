@@ -79,6 +79,9 @@ enum Routing {
     /// or couldn't be. Never waits: a read that is due starts in the background (and one that
     /// failed is tried again after 10 minutes).
     static func current() -> RoutingSummary? {
+        if ExternalAccess.localModelConfigured() {
+            return RoutingSummary(line: "Notes are processed locally with \(AI.name).", nowhere: false, notion: false)
+        }
         let stamp = configStamp()
         let (v, due) = lock.withLock { () -> (RoutingSummary?, Bool) in
             let same = stamp == stampRead

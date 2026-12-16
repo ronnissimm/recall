@@ -138,6 +138,8 @@ extension AppController {
     static func explain(system: [Float], mic: [Float], owner: String, model: String, title: String,
                         kind: LiveAsk = .explain, seconds: Double = 30, callDir: URL? = nil,
                         started: ((Process) -> Void)? = nil) -> (String, String) {
+        guard ExternalAccess.processingAllowed() else { return ("", "Call processing is paused in Settings.") }
+        let local = ExternalAccess.localModelConfigured()
         let fm = FileManager.default
         let work = Config.supportDir.appendingPathComponent("explain/\(UUID().uuidString)")
         defer { try? fm.removeItem(at: work) }
@@ -148,7 +150,7 @@ extension AppController {
             try AudioRing.writeWAV(mic, to: work.appendingPathComponent("mic.wav"))
             guard let r = Pipeline.run(script: "explain.py",
                                        // The call's folder: the tokens it uses are counted there (usage.py).
-                                       args: [work.path, owner, claudePath(), model, title, kind.rawValue, String(Int(seconds.rounded()))]
+                                       args: [work.path, owner, local ? "" : claudePath(), local ? "" : model, title, kind.rawValue, String(Int(seconds.rounded()))]
                                            + (callDir.map { [$0.path] } ?? []),
                                        started: started) else { return (heard, answer) }
             if let j = try? JSONSerialization.jsonObject(with: r.out) as? [String: Any] {

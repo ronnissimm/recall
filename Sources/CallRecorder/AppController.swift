@@ -266,7 +266,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         // installed later. With both and no choice yet, the Settings page asks (AI.choiceNeeded).
         // Only one that is installed: a stale Claude Code path keeps Claude unsaved, and the Settings page
         // offers the switch.
-        if AI.chosen == nil, !AI.choiceNeeded,
+        if ExternalAccess.approved(), AI.chosen == nil, !AI.choiceNeeded,
            (AI.provider == .claude && AI.claudeInstalled) || (AI.provider == .openai && AI.codexInstalled) {
             AI.choose(AI.provider)
         }

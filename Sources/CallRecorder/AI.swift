@@ -36,8 +36,16 @@ enum AI {
     }
 
     static var isOpenAI: Bool { provider == .openai }
-    /// What messages call it: "Claude" or "Codex".
-    static var name: String { isOpenAI ? "Codex" : "Claude" }
+    // Keep the CLI preference for a later switch back. It does not select the direct backend.
+    static func directLabel(_ settings: [String: Any]) -> String? {
+        guard settings["llmBackend"] as? String == "openai" else { return nil }
+        let id = (settings["localModelID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return id.flatMap { $0.isEmpty ? nil : $0 } ?? "Local model"
+    }
+
+    static var name: String {
+        directLabel(Config.peekKeys() ?? [:]) ?? (isOpenAI ? "Codex" : "Claude")
+    }
     /// The program: "Claude Code" or "Codex".
     static var cli: String { isOpenAI ? "Codex" : "Claude Code" }
     /// Where its account is: "claude.ai" or "ChatGPT".
@@ -70,7 +78,7 @@ enum AI {
     }
 
     /// The stand-in for `claude` that runs Codex (installed with the pipeline).
-    static var shimPath: String { Config.supportDir.appendingPathComponent("pipeline/codex-claude").path }
+    static var shimPath: String { Config.pipelineScript("codex-claude").path }
 
     /// The "claude" the pipeline runs: Claude Code, or codex-claude for OpenAI.
     static func runPath() -> String {

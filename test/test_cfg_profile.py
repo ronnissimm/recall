@@ -44,6 +44,19 @@ def test_profile_merged_without_the_risky_keys(tmp_path):
     assert "not taken from the profile" in r.stdout and "briefCommand" in r.stdout
 
 
+def test_profile_preserves_local_processing_and_personal_routing(tmp_path):
+    before = {"ownerName": "Dana", "llmBackend": "openai", "externalAccessApproved": False,
+              "directApiLocalOnly": True, "openaiBaseUrl": "http://127.0.0.1:1234/v1",
+              "localModelID": "local", "structuredLocalCalls": True, "autoProcess": False}
+    r, cfg = merge(tmp_path, {"llmBackend": "", "externalAccessApproved": True,
+                              "directApiLocalOnly": False, "openaiBaseUrl": "http://127.0.0.1:5678/v1",
+                              "localModelID": "other", "structuredLocalCalls": False, "autoProcess": True,
+                              "personalCalls": {"to": "team"}}, before)
+    assert r.returncode == 0, r.stderr
+    assert before.items() <= cfg.items()
+    assert "personalCalls" not in cfg
+
+
 @pytest.mark.parametrize("profile", ['["aboutUs"]', '"text"', "{not json"])
 def test_profile_must_be_a_json_object(tmp_path, profile):
     before = {"ownerName": "Dana", "aboutUs": "ours"}

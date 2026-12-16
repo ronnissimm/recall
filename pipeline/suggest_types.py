@@ -106,6 +106,8 @@ def clean(got, calls, types, dismissed):
 
 def suggest(c=None, claude=None, env=None, now=None):
     c = c if c is not None else cfg.load()
+    if not cfg.external_access_approved(c):
+        return None
     types = bp.call_types(c)
     dismissed = util.read_json(DISMISSED, [])
     calls = recent_calls(c, now)
