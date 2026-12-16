@@ -410,11 +410,11 @@ def assemble(head):
     if room:
         out["inRoom"] = True
     util.atomic_write_json(os.path.join(head, "transcript.json"), out, indent=1, ensure_ascii=False)
-    util.atomic_write_bytes(os.path.join(head, "transcript.md"), md.encode(), mode=0o600)
     try:
-        os.remove(os.path.join(head, util.LABELS_MD))   # the whole call's transcript, labelled, is transcript.md now
+        os.remove(os.path.join(head, util.LABELS_MD))   # the whole call's transcript, labelled, is transcript.md from here (removed first: never stale)
     except OSError:
         pass
+    util.atomic_write_bytes(os.path.join(head, "transcript.md"), md.encode(), mode=0o600)
     print(f"transcript of {len(parts) + 1} parts written")
     return 0
 
