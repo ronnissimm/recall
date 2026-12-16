@@ -161,3 +161,12 @@ def test_company_words_only_for_the_brief(call, monkeypatch):
     assert code == 0 and '"allow"' in out
     code, _, _ = run_py("search_guard.py", stdin=json.dumps(q("Acme Corp news")), env={"CALLREC_CALL_DIR": str(call)})
     assert code == 2
+
+
+def test_the_brief_gets_a_few_more_searches(call, tmp_path):
+    import search_guard
+    n = tmp_path / "n"
+    for i in range(search_guard.MAX_QUERIES):
+        assert search_guard.check(q("Dana Cohen"), str(call), str(n)) is None
+    assert "already used" in search_guard.check(q("Dana Cohen"), str(call), str(n))
+    assert search_guard.check(q("Dana Cohen"), str(call), str(n), topics=search_guard.COMPANY_TOPICS) is None

@@ -215,9 +215,11 @@ rm -f "$DIR/earlier.md"   # never one from an earlier attempt, made for other se
 "$PY" "$HERE/history.py" "$DIR" 2>&1 | tail -1 || true
 # The brief shown before the call (prep.md), cut to what the notes' readers may see. Best effort.
 # Only when the filing session runs beside the analysis session: a session that also writes the
-# follow-up draft (one session, or a later attempt) never gets it.
-rm -f "$DIR/prep.md"
+# follow-up draft (one session for both) never gets it, and when the filing session had to draft it
+# (the analysis session didn't finish), that draft is dropped below (PREP_WRITTEN).
+rm -f "$DIR/prep.md"; PREP_WRITTEN=0
 if [ "$ROLE" = filing ]; then "$PY" "$HERE/prep.py" "$DIR" 2>&1 | tail -1 || true; fi
+[ -f "$DIR/prep.md" ] && PREP_WRITTEN=1
 
 PROMPT="$("$PY" "$HERE/build_prompt.py" "$HERE/prompt.md" "$DIR" $ROLE)"; prc=$?
 if [ $prc -eq 3 ]; then echo "nowhere to file calls set up yet (Notion or another destination); holding the call until there is"; exit "$EXIT_NEEDS_SETUP"; fi
@@ -233,6 +235,7 @@ fi
 if [ $RUN_ANALYSIS = 1 ]; then
   APROMPT="$("$PY" "$HERE/build_prompt.py" "$HERE/prompt.md" "$DIR" analysis)"
   if [ -z "$APROMPT" ]; then echo "could not build the analysis prompt; one session does it all"; ROLE=""; RUN_ANALYSIS=0
+    rm -f "$DIR/prep.md"; PREP_WRITTEN=0   # that session drafts the follow-up: no brief for it
     PROMPT="$("$PY" "$HERE/build_prompt.py" "$HERE/prompt.md" "$DIR")"; fi
 fi
 
@@ -462,7 +465,8 @@ if [ -f "$DIR/analysis/done.json" ] && [ ! -L "$DIR/analysis" ]; then
       cp "$s" "$t.copying" && mv -f "$t.copying" "$t" && echo "copied analysis/$f"
     fi
   done
-elif [ "$arc" = 0 ] && { [ -e "$DIR/followup.json" ] || [ -L "$DIR/followup.json" ]; }; then
+elif { [ "$arc" = 0 ] || [ "$PREP_WRITTEN" = 1 ]; } && { [ -e "$DIR/followup.json" ] || [ -L "$DIR/followup.json" ]; }; then
+  # PREP_WRITTEN: the filing session had the owner's brief (prep.md), which never goes into a draft to the guests.
   rm -f "$DIR/followup.json"; echo "the analysis session stopped without finishing: no follow-up draft"
 fi
 

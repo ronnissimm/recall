@@ -115,7 +115,7 @@ You get who the call is with (from the calendar invite or the contact card), not
 Reply in plain text, at most {words} words, no preamble, no bold, links or blank lines, and no list of sources at the end (the card names them). {owner} skims it, so use this shape: a first line, then up to three sections, each opened by a line of its own that starts with "## ", and short "Label: " lines under it. Write a section's heading only when a line under it says something:
 - First line: who they are: name, plus role and company when known (and the relationship in a few words if the notes say, such as "customer since March" or "3rd call").
 - "## About", then:
-  - "Company: " what their company does, its stage or size, and recent news (money raised with the amount and when, a launch, an acquisition, a new market), each with its month, from the web or the notes.
+  - "Company: " what their company does, its stage or size, and recent public news (money raised with the amount and when, a launch, an acquisition, a new market), each with its month, only from web results or other public sources; what mail, messages, a CRM or earlier calls say about their company goes under "Where things stand" instead.
   - "Background: " their earlier roles, in a few words, from the web or the notes.
   - "Met: " how and when {owner} and they first got in touch (an intro and by whom, a cold email or message, an event, a former job together), only when an email, message or lookup says so; never guessed from who else you've worked with.
   - "Also there: " people {owner} knows at their company, when a lookup shows any (name and role, at most two).
@@ -1374,7 +1374,8 @@ def ask_claude(claude, model, b, timeout=None):
     if r.returncode != 0 or failed or not answer:
         # The result line alone: a stream also holds every lookup's answer, whose text ("401
         # Unauthorized" from a CRM, an email) says nothing about this sign-in.
-        if ai.signed_out(r.stderr + last_result(r.stdout)):
+        res = last_result(r.stdout)
+        if ai.signed_out(r.stderr + ("" if res is r.stdout and STREAM_EVENT.search(r.stdout or "") else res)):
             return ai.signed_out_message(claude), False
         # From the CLI's own error output only, never the answer: a failed run's answer can be part of
         # a brief or what the lookups found, and this message reaches brief.log and app.log.

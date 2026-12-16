@@ -36,7 +36,8 @@ import sys
 
 WORD = re.compile(r"\w+", re.UNICODE)
 ALWAYS = {"linkedin", "site", "com", "www", "in", "profile", "or", "and"}
-MAX_QUERIES = 16   # a call has a few guests: a few searches each, and two about each company (the brief)
+MAX_QUERIES = 12   # a call has a few guests; one or two searches each
+MAX_BRIEF_QUERIES = 16   # the brief: a few searches a guest, and two about each company
 MAX_WORDS = 12
 MODE = re.compile(r"[a-z]{1,20}")
 COMPANY_WORDS = 4   # of a company name call.json gives for an invitee
@@ -163,8 +164,9 @@ def check(ev, d, count_file=None, topics=frozenset()):
                 n = int(f.read().strip() or 0)
             except ValueError:
                 n = MAX_QUERIES
-            if n >= MAX_QUERIES:
-                return f"Blocked: this call already used its {MAX_QUERIES} searches."
+            most = MAX_BRIEF_QUERIES if topics else MAX_QUERIES
+            if n >= most:
+                return f"Blocked: this call already used its {most} searches."
             f.seek(0); f.truncate(); f.write(str(n + 1))
     return None
 

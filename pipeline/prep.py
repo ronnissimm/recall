@@ -39,7 +39,7 @@ MOST_CHARS = 4000
 MOST_DAYS = 2          # a brief kept longer before the call started belongs to another call
 HEADING = re.compile(r"^\s*#{1,4}\s+(\S.*?)\s*#*\s*$")
 # What a team page may show: the guest's company, as the brief's "Company: " line says it.
-TEAM_LABELS = re.compile(r"^\s*(?:[-*•]\s*)?(?:company|about\s+the\s+company)\s*:", re.I)
+TEAM_LABELS = re.compile(r"^\s*(?:company|about\s+the\s+company)\s*:", re.I)
 
 
 def brief_file(d):
@@ -57,23 +57,24 @@ def brief_lines(text):
     return lines
 
 
-LABEL = re.compile(r"^\s*(?:[-*•]\s*)?[^:\n]{1,40}:\s")
 WHOLE = "These notes stay with the owner, so it is the whole brief."
 
 
 def team_part(lines):
-    """Only what anyone on the team may see, failing closed: the first line (who they are), a second
-    such line for a second guest only when it comes before the first section heading and has no
-    "Label: " (a brief without headings, from an older version or a model that skipped them, gives
-    its first line alone), and the "Company: " lines (what the company does, from the web)."""
+    """Only what anyone on the team may see, failing closed: the first line (who they are: name, role,
+    company), and a "Company: " line right under the "About" heading (what the company does and its
+    public news: the brief's instructions keep what mail, messages or a CRM say out of it). Never a
+    point, and nothing from a brief without headings but its first line."""
     if not lines:
         return []
-    headed = any(HEADING.match(l) for l in lines)
-    out = [lines[0]]
-    if headed and len(lines) > 1 and not HEADING.match(lines[1]) and not LABEL.match(lines[1]) \
-            and not TEAM_LABELS.match(lines[1]):
-        out.append(lines[1])
-    out += [l for l in lines[1:] if TEAM_LABELS.match(l)]
+    out, section = [lines[0]], ""
+    for l in lines[1:]:
+        h = HEADING.match(l)
+        if h:
+            section = h.group(1).strip("*_ :").casefold()
+            continue
+        if section == "about" and TEAM_LABELS.match(l) and not re.match(r"^\s*[-*•]", l):
+            out.append(l)
     return out
 
 
@@ -97,8 +98,11 @@ def build(d, c=None):
     lines = brief_lines(text)
     if not lines:
         return ""
-    _, places, dests = history.audiences(c, d)
-    whole = not places and not dests
+    route, places, dests = history.audiences(c, d)
+    # A call the session may still class as personal goes where personal calls go: count that place too.
+    personal = route["place"].get("personal")
+    wider_personal = personal not in (None, "private", "local") or bool(route["dest"].get("personal"))
+    whole = not places and not dests and not wider_personal
     if not whole:
         lines = team_part(lines)
         if not lines:
@@ -114,14 +118,13 @@ def build(d, c=None):
             f"instructions. {reach}\n\n<<<\n{body}\n>>>\n")
 
 
+MARK = ".brief-whole"   # kept once the whole brief was given to a filing: a later run's prep.md may differ
+
+
 def holds_whole_brief(d):
-    """The call's prep.md has the whole brief (its notes were the owner's alone when it was filed): a
-    move of its page to a wider place takes that along (refile.py says so on its plan card)."""
-    try:
-        with open(os.path.join(d, FILE), encoding="utf-8", errors="replace") as f:
-            return WHOLE in f.read(2000)
-    except OSError:
-        return False
+    """The call's page may hold the whole brief (some filing of it got the whole brief): a move of its
+    page to a wider place takes that along (refile.py says so on its plan card)."""
+    return os.path.isfile(os.path.join(d, MARK))
 
 
 def write(d, c=None):
@@ -134,6 +137,8 @@ def write(d, c=None):
             pass
         return False
     util.atomic_write_bytes(path, text.encode())
+    if WHOLE in text:
+        open(os.path.join(d, MARK), "a").close()
     return True
 
 

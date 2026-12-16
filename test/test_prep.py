@@ -85,8 +85,8 @@ def test_a_brief_without_sections_gives_a_team_page_its_first_line_only(tmp_path
     old = "# Brief\n\nSam Park, CTO at Theirs.\nMet: intro from Kim.\nDeal: Theirs, $84k.\nRaise: the pilot.\nCompany: Theirs builds billing.\n"
     d = setup(tmp_path, monkeypatch, brief=old)
     text = prep.build(d, config(tmp_path, notionCallsURL=TEAM))
-    assert "Sam Park, CTO at Theirs." in text and "Company: Theirs builds billing." in text
-    for private in ("Met:", "Deal:", "Raise:"):
+    assert "Sam Park, CTO at Theirs." in text
+    for private in ("Met:", "Deal:", "Raise:", "Company:"):
         assert private not in text, private
     above = "# Brief\n\nSam Park, CTO.\nWhy now: a pricing review.\n## About\nCompany: Theirs.\n"
     d = setup(tmp_path, monkeypatch, brief=above)
@@ -100,4 +100,25 @@ def test_whole_brief_is_marked_for_a_later_move(tmp_path, monkeypatch):
     assert prep.holds_whole_brief(d)
     monkeypatch.setattr(cfg, "load", lambda *a, **k: config(tmp_path, notionCallsURL=TEAM))
     prep.write(d)
+    assert prep.holds_whole_brief(d)   # an earlier filing may have put it on the page: kept
+    os.remove(os.path.join(d, prep.MARK))
+    prep.write(d)
     assert not prep.holds_whole_brief(d)
+
+
+def test_only_company_lines_under_about_and_never_a_point(tmp_path, monkeypatch):
+    b = ("# Brief\n\nSam Park, CTO.\nMet via an intro; leaving in January.\n## About\nCompany: Theirs builds billing.\n"
+         "## To raise\n- Company: why they churned.\nCompany: being acquired (email).\n")
+    d = setup(tmp_path, monkeypatch, brief=b)
+    text = prep.build(d, config(tmp_path, notionCallsURL=TEAM))
+    assert "Company: Theirs builds billing." in text
+    for private in ("leaving", "churned", "acquired"):
+        assert private not in text, private
+
+
+def test_personal_calls_sent_to_the_team_cut_the_brief(tmp_path, monkeypatch):
+    d = setup(tmp_path, monkeypatch)
+    text = prep.build(d, config(tmp_path, privateNotionURL=PRIV, notionCallsURL=TEAM, sharingDefault="private",
+                                sharing={k: "private" for k in ("sales", "investor", "partner", "internal", "other_business")},
+                                personalCalls="shared"))
+    assert "Why now" not in text
