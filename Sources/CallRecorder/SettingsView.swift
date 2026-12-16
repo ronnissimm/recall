@@ -759,6 +759,7 @@ struct AISettings: View {
     @ObservedObject var model: MainModel
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            Card { AskCodexButton() }
             if AIChoiceCard.worthShowing { AIChoiceCard(model: model) }
             else { ConnectionsCard(model: model, list: model.integrations, section: .ai, title: "Your AI", note: "") }
             if AI.codexInstalled { LocalModelCard(model: model) }
