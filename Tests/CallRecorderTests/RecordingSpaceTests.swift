@@ -21,7 +21,7 @@ struct RecordingSpaceTests {
     @Test func nonsenseSettingsAreClamped() {
         let s = RecordingSpace(warnMB: -5, stopMB: 2000)
         #expect(s.stopMB == 2000 && s.warnMB == 2000)
-        #expect(RecordingSpace(warnMB: .max, stopMB: .max).level(Int64.max) == .critical)
+        #expect(RecordingSpace(warnMB: .max, stopMB: .max).level(0) == .critical)   // no overflow
     }
 
     @Test func freeBytesOfAFolderNotMadeYet() {

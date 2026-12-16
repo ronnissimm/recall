@@ -45,8 +45,12 @@ enum CallState: Equatable {
         if has(".recorded") {
             if failures > 0 { return .retrying }
             if marks.waits > 0 { return .waitingOther }
-            // Stopped for want of space (.space-hold): waits for File now, like with filing off.
-            return (!autoProcess || has(".space-hold")) && !filing(marks.dir) ? .manual : .filing
+            // Stopped for want of space (.space-hold, on it or on the later part it waits for):
+            // waits for File now, like with filing off.
+            let held = has(".space-hold") || (has(".continued") && CallParts.waitingFor(marks.dir).map {
+                FileManager.default.fileExists(atPath: marks.dir.deletingLastPathComponent().appendingPathComponent($0).appendingPathComponent(".space-hold").path)
+            } == true)
+            return (!autoProcess || held) && !filing(marks.dir) ? .manual : .filing
         }
         return live.map { $0.standardizedFileURL.path == marks.dir.standardizedFileURL.path } == true ? .recording : .interrupted
     }

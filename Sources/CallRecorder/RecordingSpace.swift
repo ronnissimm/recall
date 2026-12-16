@@ -25,11 +25,14 @@ struct RecordingSpace {
     }
 
     /// The drive's free bytes for `folder` (the nearest folder that exists: the recordings folder
-    /// may not be made yet). What is free now, not the "available for important use" estimate that
-    /// counts on macOS purging other files first.
+    /// may not be made yet): what macOS makes room for when an app writes (purgeable files, like
+    /// local snapshots and iCloud copies, count as free), else what is free right now.
     static func freeBytes(at folder: URL) -> Int64? {
         var u = folder
         while !FileManager.default.fileExists(atPath: u.path) && u.pathComponents.count > 1 { u = u.deletingLastPathComponent() }
+        if let v = (try? u.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage, v > 0 {
+            return v
+        }
         return ((try? FileManager.default.attributesOfFileSystem(forPath: u.path))?[.systemFreeSize] as? NSNumber)?.int64Value
     }
 }

@@ -90,7 +90,7 @@ final class Processor {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
         var waiting = 0
-        defer { if waiting > 0 { Log.write("filing is off (autoProcess): \(waiting) recorded call(s) wait to be filed by hand") } }
+        defer { if waiting > 0 { Log.write("\(waiting) recorded call(s) wait to be filed by hand (File now: filing is off, or the drive was nearly full)") } }
         for d in items.sorted(by: { $0.path < $1.path }) {
             let marks = CallMarkers(d)
             let has = marks.has
@@ -170,6 +170,8 @@ final class Processor {
     private func run(_ dir: URL, deliveryOnly: Bool) -> Bool? {
         if Self.gone(dir) { Log.call(dir, "the call folder is gone; not filing it"); return false }
         if Self.away(dir) { lookAgainLater(dir); return false }
+        // Filed now by any way (File now, Change type, a part joining it): the low-space hold is over.
+        if !deliveryOnly { try? FileManager.default.removeItem(at: dir.appendingPathComponent(".space-hold")) }
         Log.call(dir, "filing: running the pipeline (its own log: pipeline.log in the call folder)")
         // process.sh writes its own log into the call folder; what it says before that (a folder
         // that is gone) comes back here.

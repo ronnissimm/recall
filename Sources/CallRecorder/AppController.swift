@@ -1076,6 +1076,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                 if lowSpace { FileManager.default.createFile(atPath: dir.appendingPathComponent(".space-hold").path, contents: nil) }
                 FileManager.default.createFile(atPath: dir.appendingPathComponent(".recorded").path, contents: nil)
                 if lowSpace {
+                    // The call goes on: not recorded again until it ends (a new part would stop at once too).
+                    if let k = call?.key { self.holdOffFailed(k) }
                     self.notify("Recording stopped: the drive is nearly full", "The call so far (\(Int(dur / 60)) min) is saved. Free up space, then choose File now on Home to file it.",
                                 id: Self.noteID("filing", dir))
                     self.refreshIcon()
