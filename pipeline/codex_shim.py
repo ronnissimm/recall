@@ -1153,7 +1153,8 @@ def build(o, codex, env, interactive, work):
     names_path = os.path.join(work, "names.json")
     loc = local(c)
     # ChatGPT apps need a ChatGPT sign-in: not with a local model.
-    need = set() if interactive or strict or loc else wanted_apps(o, servers)
+    # Not for a task sent to OpenAI either: with a local model set, apps_allowed() says none everywhere.
+    need = set() if interactive or strict or local_requested(c) else wanted_apps(o, servers)
     # An app is turned on whole: only the guards hold back its other tools, so apps are used only on a
     # Codex whose hooks are known to run on app calls. On an older one the session runs without them.
     apps = apps_index(codex, env, need) if need and apps_ok(codex, env) else {}

@@ -242,7 +242,7 @@ struct LocalModelCard: View {
             }
             DisclosureGroup("Models by task") {
                 Note("Enter model IDs from the same server. Blank fields use the default model above. When one session analyses and files a call, it uses the filing model.")
-                Note("OpenAI sends that task to OpenAI's models instead, signed in to Codex: the call's text for that task leaves this Mac. The other tasks stay local.")
+                Note("OpenAI sends that task to OpenAI's models instead, signed in to Codex: the call's text for that task leaves this Mac. The other tasks stay local. A call analysed and filed by one session counts as filing.")
                 ForEach(Self.tasks, id: \.0) { task, label in
                     HStack {
                         Text(label)

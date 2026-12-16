@@ -51,7 +51,11 @@ def enabled(c=None):
     try:
         import ai
         import codex_shim
-        if ai.openai(c) and codex_shim.local_requested(c) and c.get("localVision") is not True:
+        # Unless the sessions that read the frames (analysis, or one session doing both: filing) run
+        # on OpenAI (localCloudTasks).
+        cloud = set(codex_shim.cloud_tasks(c))
+        if ai.openai(c) and codex_shim.local_requested(c) and c.get("localVision") is not True \
+                and not {"analysis", "filing"} <= cloud:
             return False
     except Exception:
         pass
