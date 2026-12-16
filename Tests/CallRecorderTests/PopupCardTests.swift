@@ -69,6 +69,36 @@ import Foundation
         #expect(text == "Sam Lee, CTO.\n\nTO RAISE\n•  the pilot")
     }
 
+    @Test func automaticBriefHidesDetailsUntilRevealed() throws {
+        let pending = AppController.automaticBriefCard(title: "Guest", hideDetails: true)
+        #expect(pending.title.isEmpty)
+        #expect(pending.body == "Preparing your brief…")
+        #expect(pending.reveal == nil)
+        for problem in [false, true] {
+            let cover = AppController.automaticBriefCard(title: "Guest", text: "Private text", sources: ["Source"],
+                                                         problem: problem, hideDetails: true)
+            #expect(cover.title == (problem ? "Couldn’t prepare your brief" : "Your brief is ready"))
+            #expect(cover.body.isEmpty && cover.footer.isEmpty && cover.subtitle.isEmpty)
+            let reveal = try #require(cover.reveal)
+            let details = reveal()
+            #expect(details.title == "Guest")
+            #expect(details.body == "Private text")
+            #expect(details.footer == "Checked: Source")
+            #expect(details.scrolls == !problem)
+            #expect(details.reveal == nil)
+        }
+    }
+
+    @Test func automaticBriefShowsDetailsByDefault() {
+        let hide = Config().hideBriefDetails
+        #expect(!hide)
+        let pending = AppController.automaticBriefCard(title: "Guest", hideDetails: hide)
+        #expect(pending.title == "Guest")
+        let ready = AppController.automaticBriefCard(title: "Guest", text: "Text", hideDetails: hide)
+        #expect(ready.title == "Guest" && ready.body == "Text")
+        #expect(ready.reveal == nil)
+    }
+
     @Test func briefRowsAreAllShown() {
         let long = String(repeating: "x", count: 400)
         let text = "Sam Lee, CTO.\n\n## To raise\n- the pilot\n- " + long + "\n" + Array(repeating: "Met: line", count: 60).joined(separator: "\n")

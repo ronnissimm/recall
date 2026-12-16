@@ -175,7 +175,7 @@ extension AppController {
         nextBriefPanel?.dismiss(); nextBriefPanel = nil
         if j["preparing"] as? Bool == true {
             briefPanel?.dismiss()
-            let panel = PopupPanel.show(Self.briefCard(title: title, text: "Preparing your brief…"), countdown: nil)
+            let panel = PopupPanel.show(Self.automaticBriefCard(title: title, hideDetails: config.hideBriefDetails), countdown: nil)
             panel.hideFromScreenSharing()
             panel.process = briefProcess   // Close while it is working stops the helper too
             briefPanel = panel
@@ -186,14 +186,18 @@ extension AppController {
         briefPanel?.process = nil
         // An error ("Claude took too long…") is shown briefly and not kept.
         guard j["ok"] as? Bool != false else {
-            if let panel = briefPanel, panel.isShown { panel.update(Self.briefCard(title: title, text: answer, problem: true), countdown: 15) }
+            if let panel = briefPanel, panel.isShown {
+                let card = Self.automaticBriefCard(title: title, text: answer, problem: true, hideDetails: config.hideBriefDetails)
+                panel.update(card, countdown: 15)
+            }
             Log.warn("brief: not written: \(answer)")
             return
         }
         let sources = (j["sources"] as? [String]) ?? []
         let text = answer + (sources.isEmpty ? "" : "\nChecked: " + sources.joined(separator: ", "))
         if let panel = briefPanel, panel.isShown {
-            panel.update(Self.briefCard(title: title, text: answer, sources: sources), countdown: config.briefSeconds)
+            let card = Self.automaticBriefCard(title: title, text: answer, sources: sources, hideDetails: config.hideBriefDetails)
+            panel.update(card, countdown: config.briefSeconds)
         }
         Self.keepBrief(text, title: title, for: dir)
     }
@@ -366,7 +370,8 @@ extension AppController {
         briefPanel?.dismiss()
         let key = a.key
         briefsAhead[key]?.unseen = false
-        let panel = PopupPanel.show(Self.briefCard(title: t.title, text: t.answer, sources: t.sources), countdown: config.briefSeconds,
+        let card = Self.automaticBriefCard(title: t.title, text: t.answer, sources: t.sources, hideDetails: config.hideBriefDetails)
+        let panel = PopupPanel.show(card, countdown: config.briefSeconds,
                                     onUnseen: { [weak self] in self?.briefsAhead[key]?.unseen = true })
         panel.hideFromScreenSharing()
         briefPanel = panel
@@ -495,6 +500,19 @@ final class LineBuffer: @unchecked Sendable {
 }
 
 extension AppController {
+    nonisolated static func automaticBriefCard(title: String, text: String? = nil, sources: [String] = [],
+                                               problem: Bool = false, hideDetails: Bool) -> CardContent {
+        guard let text else {
+            return briefCard(title: hideDetails ? "" : title, text: "Preparing your brief…")
+        }
+        guard hideDetails else { return briefCard(title: title, text: text, sources: sources, problem: problem) }
+        var cover = CardContent(kind: problem ? .problem : .brief)
+        cover.eyebrow = "Brief"
+        cover.title = problem ? "Couldn’t prepare your brief" : "Your brief is ready"
+        cover.reveal = { briefCard(title: title, text: text, sources: sources, problem: problem) }
+        return cover
+    }
+
     /// The brief's card: its first line, then its sections ("## About", "## To raise") as small
     /// headings, its lines ("Last time (12 Nov): …") with the labels in bold, its points as bullets, and
     /// where else Claude could have looked in small print. `problem`: an error said in its place.

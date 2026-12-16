@@ -549,7 +549,7 @@ def check(c):
         if not (u and u.scheme.lower() in ("https", "webcal") and u.hostname and not u.username and not u.password
                 and port is None and not re.search(r"\s", v.strip())):
             out.append(f"calendarLinks item {i} is not an https:// or webcal:// calendar address (the secret iCal or ICS link)")
-    for k in ("recordScreen", "recordOnlyCallApp", "autoProcess", "shareVoicePrint", "liveTranscription", "recordingBadge", "parallelFiling", "webLookup", "joinPopup", "calendarConnector", "brief", "briefNotion", "briefEmail", "briefLinkedIn", "briefNoLink", "followUpLearnStyle", "rememberEarlierCalls", "briefInNotes", "followUpGmailDraft", "transcriptionHints", "recordAskedCallsFromStart", "keyFrames", "localVision", "autoUpdate"):
+    for k in ("recordScreen", "recordOnlyCallApp", "autoProcess", "shareVoicePrint", "liveTranscription", "recordingBadge", "parallelFiling", "webLookup", "joinPopup", "calendarConnector", "brief", "briefNotion", "briefEmail", "briefLinkedIn", "briefNoLink", "hideBriefDetails", "followUpLearnStyle", "rememberEarlierCalls", "briefInNotes", "followUpGmailDraft", "transcriptionHints", "recordAskedCallsFromStart", "keyFrames", "localVision", "autoUpdate"):
         if k in c and not isinstance(c[k], bool):
             out.append(f"{k} must be true or false")
     return out
