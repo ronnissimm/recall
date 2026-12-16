@@ -676,6 +676,8 @@ struct RecordingSettings: View {
                     Button("Open") { model.actions.openFolder() }
                 }
                 Divider()
+                RecordingStorageDetail(folder: model.folder)
+                Divider()
                 SettingRow(title: "REC badge",
                            detail: model.switchNote["recording-badge"]
                             ?? "While a call records, a small red REC timer in the top-right corner. It hides while you share your screen. The menu bar timer stays either way.") {

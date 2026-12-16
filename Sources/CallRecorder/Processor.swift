@@ -90,7 +90,7 @@ final class Processor {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
         var waiting = 0
-        defer { if waiting > 0 { Log.write("filing is off (autoProcess): \(waiting) recorded call(s) wait to be filed by hand") } }
+        defer { if waiting > 0 { Log.write("manual processing: \(waiting) recorded call(s) wait to be filed by hand") } }
         for d in items.sorted(by: { $0.path < $1.path }) {
             let marks = CallMarkers(d)
             let has = marks.has
@@ -106,7 +106,7 @@ final class Processor {
             // A later part of a call joined its first part (.merged): filed with that one.
             // A short call kept only for a rejoin (.short): filed only with the part that joins it.
             guard has(".recorded"), !has(".skipped"), !has(".asking"), !has(".merged"), !has(".short") else { continue }
-            guard autoProcess else { waiting += 1; continue }
+            guard !marks.requiresManualStart(autoProcess: autoProcess) else { waiting += 1; continue }
             if marks.failures >= Self.maxAttempts { continue }
             Log.call(d, "resuming an unfinished call")
             enqueue(d)

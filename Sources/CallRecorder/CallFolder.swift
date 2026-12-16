@@ -198,7 +198,7 @@ extension AppController {
             // A later part of a rejoined call (.merged) is filed with its first part: by that one's .filed.
             let filedBy = fm.fileExists(atPath: d.appendingPathComponent(".merged").path) ? (Processor.mergedHead(of: d) ?? d) : d
             guard let filed = (try? fm.attributesOfItem(atPath: filedBy.appendingPathComponent(".filed").path))?[.modificationDate] as? Date,
-                  filed < limit, !skip(d) else { continue }
+                  filed < limit, !skip(d), !MediaPolicy.exempt(d), !MediaPolicy.sealed(d) else { continue }
             var removed = false
             for name in ((try? fm.contentsOfDirectory(atPath: d.path)) ?? []) where isScreenVideo(name) {
                 if (try? fm.removeItem(at: d.appendingPathComponent(name))) != nil { removed = true }

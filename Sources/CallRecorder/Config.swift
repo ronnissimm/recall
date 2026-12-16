@@ -10,6 +10,8 @@ struct Config: Codable {
     var ownerName = NSFullUserName().split(separator: " ").first.map(String.init) ?? NSUserName()
     /// Where call folders go.
     var recordingsDir = "~/CallRecordings"
+    var recordingWarningMB = 5000
+    var recordingReserveMB = 1000
 
     // --- Filing and coaching (read by the pipeline; see docs/GUIDE.md → Settings reference) ---
     /// The shared Notion database calls are filed into (its page URL; install.sh asks for it).

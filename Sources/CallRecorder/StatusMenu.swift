@@ -96,7 +96,7 @@ extension AppController {
     /// settings turn the badge off); otherwise neither. Called every second by main.swift's timer.
     func showRecordingTime() {
         // Stopped and saving the files (busy): the call is no longer recorded, so the badge goes.
-        guard case .recording(_, _, _, let started) = state, !busy else {
+        guard case .recording(_, _, let dir, let started) = state, !busy else {
             statusItem.button?.title = ""
             badgeHiddenFor = nil
             badgeShareGoneAt = nil
@@ -141,7 +141,7 @@ extension AppController {
             if shared {
                 RecordingBadge.conceal()   // kept, so it comes back where it was dragged
             } else {
-                RecordingBadge.show(text, onClick: { [weak self] in self?.showMenuAtPointer() })
+                RecordingBadge.show(text, dir: dir, onClick: { [weak self] in self?.showMenuAtPointer() })
             }
         }
     }
@@ -256,7 +256,7 @@ extension AppController {
         if let next = nextCallMenu() { m.addItem(next) }
         if case .recording = state, busy {
             // Stopped, the files are being finished: nothing to explain, stop or start meanwhile.
-        } else if case .recording = state {
+        } else if case .recording(_, _, let dir, _) = state {
             if currentPart > 1 {
                 // Said in words: this recording is the rest of a call recorded before, not a new one.
                 let l = NSMenuItem(title: "You rejoined: part \(currentPart) of the same call, filed with it as one", action: nil, keyEquivalent: "")
@@ -271,6 +271,15 @@ extension AppController {
             let su = item("Summarize the last minute (again: 2, 4… min)", #selector(summarizeClicked))
             config.shortcut("summarize")?.apply(to: su)
             m.addItem(su)
+            let lock = MediaLockState(dir)
+            if lock != .disabled {
+                let control = item(lock.action, #selector(toggleMediaLock(_:)))
+                control.image = NSImage(systemSymbolName: lock.symbol, accessibilityDescription: lock.action)
+                control.toolTip = lock.help
+                control.representedObject = (dir, lock)
+                if lock == .sealed { control.action = nil }
+                m.addItem(control)
+            }
             m.addItem(item("Stop recording", #selector(manualStop)))
         } else {
             if let a = askingCall {
@@ -340,7 +349,7 @@ extension AppController {
             if state.isFiled && config.followUpOpenIn != "off" && has("followup.json") {
                 let f = item("Open follow-up email draft", #selector(openFollowUpClicked(_:))); f.representedObject = d; calls.addItem(f)
             }
-            if has("transcript.json") || has("screen.mp4") {
+            if has("transcript.json") || has("screen.mp4") || MediaPolicy.sealed(d) {
                 let w = item("Watch with transcript", #selector(watchCall(_:))); w.representedObject = d; calls.addItem(w)
             }
             let f = item("Open folder", #selector(openCallFolder(_:))); f.representedObject = d; calls.addItem(f)
@@ -414,6 +423,12 @@ extension AppController {
         // Recording an ask call by hand overrides an earlier Skip (or timeout) for it.
         if let k = manualAskKey { suppressedKeys.remove(k); skippedAsk.remove(k) }
         startRecording(nil)
+    }
+    @MainActor @objc func toggleMediaLock(_ sender: NSMenuItem) {
+        guard !busy, case .recording(_, _, let dir, _) = state,
+              let (selected, lock) = sender.representedObject as? (URL, MediaLockState),
+              selected == dir else { return }
+        lock.toggle(dir)
     }
     @objc func manualStop() {
         guard !busy else { return }
@@ -521,6 +536,7 @@ extension AppController {
                 if let r, !r.ok { Log.write("review page failed: \(String(r.errText.suffix(2000)))") }
                 guard show else { return }
                 NSWorkspace.shared.open(r?.ok == true ? d.appendingPathComponent("review.html") : d)
+                if MediaPolicy.sealed(d) { MediaPlayback.open(d) }
             }
         }
     }
@@ -528,6 +544,10 @@ extension AppController {
         if let d = s.representedObject as? URL { retry(dir: d) }
     }
     func retry(dir d: URL) {
+        guard CallMarkers(d).releaseSpaceHold() else {
+            notify("Could not start filing", "Check permissions on the recordings folder and try again.", action: "settings")
+            return
+        }
         for n in 1...Processor.maxAttempts { try? FileManager.default.removeItem(at: d.appendingPathComponent(".failed-\(n)")) }
         for n in 1...Processor.maxWaits { try? FileManager.default.removeItem(at: d.appendingPathComponent(".waiting-\(n)")) }
         processor.enqueue(d)

@@ -130,6 +130,8 @@ struct RefileSheet: View {
 }
 
 struct CallRow: View {
+    @State private var archiving = false
+    @ObservedObject var mediaUpdates = MediaLockUpdates.shared
     let call: CallItem
     @ObservedObject var model: MainModel
 
@@ -165,7 +167,7 @@ struct CallRow: View {
         case .waitingPart: return ("Rejoined", .red, "You rejoined this meeting: the rest is being recorded now, and filed with this call as one when it ends")
         case .interrupted: return ("Interrupted", .secondary, "The recording stopped before the call ended (the app quit or the Mac restarted)")
         case .filing: return ("Filing…", .blue, "\(AI.name) is writing the notes")
-        case .manual: return ("Not filed", .secondary, "Filing is off: File now transcribes and files this call")
+        case .manual: return ("Not filed", .secondary, "Choose File now to process this recording when there is enough free space.")
         case .waitingSetup: return ("Waiting for setup", .orange, "Filed by itself once Settings has somewhere to put calls")
         case .signedOut: return ("\(AI.name) signed out", .orange, "Filed by itself once \(AI.cli) is signed in again")
         case .waitingOther: return ("Other Mac filing", .blue, "A teammate's Mac is filing this call; this one checks again later")
@@ -184,7 +186,10 @@ struct CallRow: View {
         }
     }
 
-    private var canWatch: Bool { call.hasReview && call.state != .recording }
+    private var canWatch: Bool { call.state != .recording && (call.hasReview || MediaPolicy.sealed(call.id)) }
+    private var canArchive: Bool {
+        call.state.isFiled && !changing && !MediaPolicy.enabled && !MediaPolicy.sealed(call.id) && !MediaPolicy.exempt(call.id)
+    }
     private var showFollowUp: Bool {
         call.hasFollowUp && model.followUpOpenIn != "off" && !changing && [CallState.filed, .duplicate, .kept].contains(call.state)
     }
@@ -293,6 +298,7 @@ struct CallRow: View {
                     .controlSize(.small)
                     .help("Open the follow-up email draft for this call. It is never sent by itself.")
             }
+            MediaLockButton(dir: call.id)
             // Everything else about the call, in one menu.
             Menu {
                 if canWatch { Button("Watch with transcript and coaching") { model.actions.openReview(call.id) } }
@@ -302,6 +308,9 @@ struct CallRow: View {
                     Button("Open follow-up email draft") { model.actions.openFollowUp(call.id) }
                 }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([call.id]) }
+                if canArchive {
+                    Button("Encrypted archive…") { if canArchive { archiving = true } }
+                }
                 if canChangeType {
                     Divider()
                     Button("Change type…") { model.pickType(call) }
@@ -318,6 +327,10 @@ struct CallRow: View {
             .help("More for this call")
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
+        .sheet(isPresented: $archiving) { ArchiveSheet(model: model, source: call.id) }
+        .onReceive(mediaUpdates.objectWillChange) { _ in
+            if archiving && !canArchive { archiving = false }
+        }
         // The row itself opens the call: the review, or its folder while there is none yet.
         .contentShape(Rectangle())
         .onTapGesture {

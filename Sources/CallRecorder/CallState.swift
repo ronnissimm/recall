@@ -45,7 +45,7 @@ enum CallState: Equatable {
         if has(".recorded") {
             if failures > 0 { return .retrying }
             if marks.waits > 0 { return .waitingOther }
-            return !autoProcess && !filing(marks.dir) ? .manual : .filing
+            return marks.requiresManualStart(autoProcess: autoProcess) && !filing(marks.dir) ? .manual : .filing
         }
         return live.map { $0.standardizedFileURL.path == marks.dir.standardizedFileURL.path } == true ? .recording : .interrupted
     }
@@ -63,6 +63,15 @@ struct CallMarkers {
     }
 
     func has(_ name: String) -> Bool { names.contains(name) }
+
+    func requiresManualStart(autoProcess: Bool) -> Bool {
+        !autoProcess || has(".space-hold")
+    }
+
+    func releaseSpaceHold() -> Bool {
+        guard has(".space-hold") else { return true }
+        return unlink(dir.appendingPathComponent(".space-hold").path) == 0 || errno == ENOENT
+    }
 
     /// Failed tries at filing it so far (.failed-1 to .failed-3).
     var failures: Int { (1...Processor.maxAttempts).filter { has(".failed-\($0)") }.count }

@@ -71,6 +71,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     var askMissed = 0
     /// A check of the call being recorded is running off the main thread.
     var checking = false
+    private var spaceMonitor = RecordingSpace.Monitor()
+    private var checkingSpace = false
     var processingName: String?
     var busy = false
     /// The app sharing the screen while the REC badge is hidden for it (ScreenShare), or nil.
@@ -356,7 +358,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         writeState()
         suggestTypesIfDue()
         checkUpcomingMeetings()
-        deleteOldVideosIfDue()
+        if MediaPolicy.enabled {
+            if case .idle = state, !busy, processingName == nil {
+                MediaPolicy.sweep(config.recordingsURL) { [weak self] in
+                    self?.notify("Recording encryption needs attention", "Check Keychain access, disk space and unfinished processing. Keep the recording folder intact.", action: "settings")
+                }
+            }
+        } else {
+            deleteOldVideosIfDue()
+        }
         sweepShortIfDue()
         if !suppressedKeys.isEmpty, Date().timeIntervalSince(stoppedSavedAt) >= 60 { saveStopped() }
         notePermissions()
@@ -376,8 +386,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                 let found = CallDetector.calls(config: cfg, suppressed: suppressed)
                 DispatchQueue.main.async { self.detecting = false; self.handleIdle(found) }
             }
-        case .recording(let call, let rec, _, let started):
+        case .recording(let call, let rec, let dir, let started):
             if rec.failure != nil { streamFailed(); return }
+            checkRecordingSpace(dir: dir, rec: rec)
             guard !checking else { return }
             checking = true
             let cfg = config
@@ -826,6 +837,42 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         return "\(f.string(from: date))_\(safe)"
     }
 
+    private func spaceIsCritical(_ bytes: Int64?, recording: Bool) -> Bool {
+        let limits = RecordingSpace(warningMB: config.recordingWarningMB, reserveMB: config.recordingReserveMB)
+        guard let notice = spaceMonitor.notice(for: limits.level(availableBytes: bytes)) else { return false }
+        switch notice {
+        case .critical:
+            Log.error("recordings volume at or below the \(limits.reserveMB) MB reserve")
+            notify(recording ? "Recording stopped early" : "Recording could not start",
+                   "Recording needs more than \(limits.reserveMB) MB free on the recordings drive.", action: "settings")
+            return true
+        case .warning:
+            Log.write("recordings volume low on space")
+            notify("Low space for recordings",
+                   "The recordings drive has \(limits.warningMB) MB or less free. Recording stops at \(limits.reserveMB) MB.", action: "settings")
+        case .unknown:
+            Log.write("recordings volume free space unavailable")
+            notify("Cannot check recording space", "Check that the recordings drive has enough free space.", action: "settings")
+        case .normal: break
+        }
+        return false
+    }
+
+    /// A slow browser status check must not hold up the disk check, or vice versa.
+    private func checkRecordingSpace(dir: URL, rec: Recorder) {
+        guard !checkingSpace else { return }
+        checkingSpace = true
+        Task { @MainActor in
+            let bytes = await Task.detached { RecordingSpace.availableBytes(at: dir) }.value
+            guard !busy, case .recording(let call, let current, _, _) = state, current === rec else { return }
+            checkingSpace = false
+            guard spaceIsCritical(bytes, recording: true) else { return }
+            if let key = call?.key { holdOffFailed(key) }
+            let cut = interruptSince.map { Self.interruptTrim(ProcessInfo.processInfo.systemUptime - $0) } ?? 0
+            stopRecording(endNow: true, trimLast: cut, lowSpace: true)
+        }
+    }
+
     /// `held`: the call's sound from before Record (answerAsk): the recording starts when it was
     /// first heard, and it goes at the front of the tracks.
     func startRecording(_ call: DetectedCall?, held: HeldCapture? = nil) {
@@ -833,6 +880,34 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         // Sound still held for a call that turned out to need no question (the one handed in here,
         // if any, was taken out by answerAsk): thrown away now, not kept through the recording.
         discardHeld()
+        busy = true
+        let root = config.recordingsURL
+        Task { @MainActor in
+            let bytes = await Task.detached {
+                try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                return RecordingSpace.availableBytes(at: root)
+            }.value
+            busy = false
+            pendingCandidate = nil
+            candidateSeen = 0
+            spaceMonitor = RecordingSpace.Monitor()
+            checkingSpace = false
+            guard root.path == config.recordingsURL.path, call == nil || !paused else {
+                if let held { _ = held.discard() }
+                refreshIcon()
+                return
+            }
+            if spaceIsCritical(bytes, recording: false) {
+                if let held { _ = held.discard() }
+                if let key = call?.key { holdOffFailed(key) }
+                refreshIcon()
+                return
+            }
+            beginRecording(call, held: held)
+        }
+    }
+
+    private func beginRecording(_ call: DetectedCall?, held: HeldCapture?) {
         let now = held?.since ?? Date()
         var dir = config.recordingsURL.appendingPathComponent(Self.folderName(call?.service ?? "Manual", now))
         var i = 2
@@ -961,7 +1036,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         }
     }
 
-    func stopRecording(manual: Bool = false, endNow: Bool = false, trimLast: Double = 0, then done: (() -> Void)? = nil) {
+    func stopRecording(manual: Bool = false, endNow: Bool = false, trimLast: Double = 0, lowSpace: Bool = false, then done: (() -> Void)? = nil) {
         guard !busy, case .recording(let call, let rec, let dir, let started) = state else { done?(); return }
         busy = true
         refreshIcon()   // the REC badge, red icon and timer go now, not once the files are saved
@@ -999,11 +1074,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
             // A short call whose meeting is known (not one recorded only after asking): kept a while
             // (.short), not filed, so a rejoin soon after adds to it; else deleted (CallParts.sweepShort).
             let keepShort = call.map { !$0.ask && self.canBeToldAgain($0) } == true && !silent
-            if dur < self.config.minimumCallSeconds && call != nil && head.isEmpty && keepShort {
+            let short = !lowSpace && dur < self.config.minimumCallSeconds && call != nil && head.isEmpty
+            if short && keepShort {
                 Log.call(dir, "call too short (\(Int(dur)) s) to file by itself; kept a while in case it is rejoined")
                 FileManager.default.createFile(atPath: dir.appendingPathComponent(".recorded").path, contents: nil)
                 FileManager.default.createFile(atPath: dir.appendingPathComponent(".short").path, contents: nil)
-            } else if dur < self.config.minimumCallSeconds && call != nil && head.isEmpty {
+            } else if short {
                 Log.call(dir, "call too short (\(Int(dur)) s); discarding it")
                 try? FileManager.default.removeItem(at: dir)
             } else if silent {
@@ -1014,17 +1090,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                 self.notify("Call recorded without audio", "Check the Microphone permission for Call Recorder.", id: Self.noteID("filing", dir))
             } else {
                 FileManager.default.createFile(atPath: dir.appendingPathComponent(".recorded").path, contents: nil)
-                if self.config.autoProcess { self.processor.enqueue(dir) }
+                // Keep the call available for manual filing after space is recovered.
+                if lowSpace {
+                    FileManager.default.createFile(atPath: dir.appendingPathComponent(".space-hold").path, contents: nil)
+                }
+                let autoProcess = self.config.autoProcess && !lowSpace
+                if autoProcess { self.processor.enqueue(dir) }
                 // Filed by itself: the Ready card says so when it is done (the menu bar shows "Filing…"
                 // meanwhile). A notification only when the call will wait, saying why.
                 let routing = Routing.now(self.config)
-                if !self.config.autoProcess || routing.nowhere {
+                if !autoProcess || routing.nowhere {
                     // Said here already: the "A call is waiting" notice after it doesn't say it again.
                     // Only when this notice says "nowhere to file": with filing off it says "File now
                     // files it", so a File now that then finds nowhere to file must still say so.
-                    if self.config.autoProcess && routing.nowhere { FileManager.default.createFile(atPath: dir.appendingPathComponent(".needs-setup-told").path, contents: nil) }
+                    if autoProcess && routing.nowhere { FileManager.default.createFile(atPath: dir.appendingPathComponent(".needs-setup-told").path, contents: nil) }
                     self.notify("Call saved (\(Int(dur / 60)) min)",
-                                RoutingSummary.savedNote(autoProcess: self.config.autoProcess, routing: routing),
+                                lowSpace ? "Free up space, then choose File now on Home." : RoutingSummary.savedNote(autoProcess: autoProcess, routing: routing),
                                 id: Self.noteID("filing", dir))
                 }
             }

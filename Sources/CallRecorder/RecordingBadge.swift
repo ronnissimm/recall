@@ -22,6 +22,9 @@ final class RecordingBadge: NSPanel {
 
     private let dot = NSView()
     private let label = NSTextField(labelWithString: "")
+    private let lockButton = BadgeLockButton()
+    private var dir: URL?
+    private var lockState = MediaLockState.disabled
     private var onClick: (() -> Void)?
     /// Dragged somewhere else by hand: kept there (not moved back to the corner) for this call.
     private var moved = false
@@ -30,12 +33,13 @@ final class RecordingBadge: NSPanel {
     private var dragging: Bool { (contentView as? ClickView)?.isDragging ?? false }
 
     /// Shows the badge (or updates the one showing) with `text`, such as "REC 12:34".
-    static func show(_ text: String, onClick: @escaping () -> Void) {
+    static func show(_ text: String, dir: URL, onClick: @escaping () -> Void) {
         let new = current == nil
         let b = current ?? RecordingBadge()
         current = b
         b.onClick = onClick
-        b.setText(text)
+        b.dir = dir
+        b.update(text)
         if new {
             place(on: NSScreen.main ?? NSScreen.screens.first)
             b.pulse()
@@ -60,6 +64,7 @@ final class RecordingBadge: NSPanel {
     static func hide() {
         guard let b = current else { return }
         current = nil
+        b.dir = nil
         b.dot.layer?.removeAllAnimations()
         b.orderOut(nil)
         PopupPanel.layout()
@@ -119,7 +124,20 @@ final class RecordingBadge: NSPanel {
         label.translatesAutoresizingMaskIntoConstraints = false
         bg.addSubview(dot)
         bg.addSubview(label)
+        lockButton.isBordered = false
+        lockButton.imagePosition = .imageOnly
+        lockButton.contentTintColor = .white
+        lockButton.target = self
+        lockButton.action = #selector(toggleLock)
+        lockButton.isHidden = true
+        lockButton.translatesAutoresizingMaskIntoConstraints = false
+        bg.addSubview(lockButton)
+        NotificationCenter.default.addObserver(self, selector: #selector(lockChanged(_:)), name: .mediaPolicyChanged, object: nil)
         NSLayoutConstraint.activate([
+            lockButton.widthAnchor.constraint(equalToConstant: Self.height),
+            lockButton.heightAnchor.constraint(equalToConstant: Self.height),
+            lockButton.trailingAnchor.constraint(equalTo: bg.trailingAnchor, constant: -4),
+            lockButton.centerYAnchor.constraint(equalTo: bg.centerYAnchor),
             dot.widthAnchor.constraint(equalToConstant: 8),
             dot.heightAnchor.constraint(equalToConstant: 8),
             dot.leadingAnchor.constraint(equalTo: bg.leadingAnchor, constant: 10),
@@ -132,10 +150,29 @@ final class RecordingBadge: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    private func setText(_ text: String) {
-        guard label.stringValue != text else { return }
+    @objc private func toggleLock() {
+        guard let dir, Self.current === self else { return }
+        lockState.toggle(dir)
+    }
+
+    @objc private func lockChanged(_ notification: Notification) {
+        update(label.stringValue)
+    }
+
+    private func update(_ text: String) {
+        guard let dir else { return }
+        let state = MediaLockState(dir)
+        guard label.stringValue != text || state != lockState else { return }
+        if state != lockState {
+            lockState = state
+            lockButton.isHidden = state == .disabled
+            lockButton.isEnabled = state != .sealed
+            lockButton.image = state == .disabled ? nil : NSImage(systemSymbolName: state.symbol, accessibilityDescription: state.action)
+            lockButton.setAccessibilityLabel(state.action)
+            lockButton.toolTip = state.help
+        }
         label.stringValue = text
-        let w = ceil(label.intrinsicContentSize.width) + 10 + 8 + 6 + 12
+        let w = ceil(label.intrinsicContentSize.width) + 10 + 8 + 6 + 12 + (lockButton.isHidden ? 0 : Self.height)
         guard abs(frame.width - w) > 0.5 else { return }
         // Grown from the right edge, so it stays put (12:59 -> 13:00, 59:59 -> 60:00).
         let right = frame.maxX
@@ -154,6 +191,10 @@ final class RecordingBadge: NSPanel {
         a.repeatCount = .infinity
         layer.add(a, forKey: "pulse")
     }
+}
+
+private final class BadgeLockButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// A click opens the menu; a drag (more than a few points) moves the badge instead.
