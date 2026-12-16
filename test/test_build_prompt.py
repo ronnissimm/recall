@@ -508,3 +508,15 @@ def test_personal_place_leaves_work_calls_earlier_context_alone(call, write_conf
                                       "destination_ids": sorted(build_prompt.notion_ids.ids(TEAM))}}
     assert history.may_use(write_config(base), call)(earlier)
     assert history.may_use(write_config({**base, "personalCalls": "family"}), call)(earlier)
+
+
+def test_owner_speaker_names_are_given_to_the_sessions(call, write_config):
+    """Fix speaker names: filing again (Change type, a rejoin) uses the owner's names, quoted as data."""
+    import build_prompt
+    write_config({"ownerName": "Alex", "notionCallsURL": TEAM})
+    out = build_prompt.build(tpl(), call)
+    assert "{{OWNER_NAMES}}" not in out and "named some of these voices" not in out
+    with open(os.path.join(call, ".speaker-names.json"), "w") as f:
+        json.dump({"Other side": "Dana «x» Cohen", "Speaker 2": "Speaker 2"}, f)
+    out = build_prompt.build(tpl(), call)
+    assert "«Other side» is «Dana \"x\" Cohen»; «Speaker 2» stays unnamed. Use those exactly as given" in out

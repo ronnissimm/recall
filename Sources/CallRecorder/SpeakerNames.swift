@@ -62,7 +62,8 @@ struct SpeakerNames {
 
     /// One line of plain text, at most 80 characters (as the pipeline reads it).
     static func clean(_ s: String) -> String {
-        let flat = s.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || "*`[]<>|".unicodeScalars.contains($0) ? " " : String($0) }.joined()
+        // Control characters only (as the pipeline: never ZWNJ or a direction mark, which names in some scripts need).
+        let flat = s.unicodeScalars.map { $0.properties.generalCategory == .control || "*`[]<>|".unicodeScalars.contains($0) ? " " : String($0) }.joined()
         return String(flat.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(80))
     }
 
@@ -76,6 +77,8 @@ struct SpeakerNames {
     /// Saves the fixes, then writes them into transcript.md (deliver.py name-transcript) and rebuilds
     /// the review page when there is one. Off the main thread; true when all of it went through.
     static func save(_ voices: [Voice], in dir: URL) -> Bool {
+        // Being filed meanwhile (a rejoined part joining it): a session may be reading transcript.md.
+        guard !FileManager.default.fileExists(atPath: dir.appendingPathComponent(".lock").path) else { return false }   // process.sh's
         let file = dir.appendingPathComponent(fileName)
         let fixes = fixes(voices)
         if fixes.isEmpty {
@@ -103,7 +106,7 @@ struct SpeakerNamesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Fix speaker names").font(.title2.bold())
-            Note("Type who each voice is. Leave a field empty to keep the voice's label. The transcript and review page change now; a note or Notion page already made keeps its names until the call is filed again.")
+            Note("Type who each voice is. Leave a field empty to keep the voice's label. The transcript and review page change now, and filing the call again uses them. A note or Notion page already made keeps its names until then.")
             if let voices {
                 if voices.isEmpty {
                     Text("This call's transcript has no voices.").foregroundStyle(.secondary)
@@ -133,7 +136,7 @@ struct SpeakerNamesSheet: View {
             } else {
                 Text("This call has no transcript to name yet.").foregroundStyle(.secondary)
             }
-            if failed { Text("Couldn't save every change. Check the call's folder and try again.").foregroundStyle(.red) }
+            if failed { Text("Couldn't save every change (the call may be being filed now). Try again in a minute.").foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -155,6 +158,9 @@ struct SpeakerNamesSheet: View {
             }
         }
         .padding(20).frame(width: 600, height: 480)
-        .onAppear { voices = SpeakerNames.load(dir) }
+        .task {
+            let d = dir
+            voices = await Task.detached { SpeakerNames.load(d) }.value
+        }
     }
 }

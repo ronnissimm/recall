@@ -848,6 +848,10 @@ def _learn_call(d):
     except Exception:
         named = {}
     named = named if isinstance(named, dict) else {}
+    # The owner's own names (Fix speaker names) over the session's: a wrong name they put right is
+    # never learned, and theirs is.
+    import util
+    named = util.with_fixes({k: v for k, v in named.items() if isinstance(k, str) and isinstance(v, str)}, d)
     c = cfg.load()
     owner = c.get("ownerName") or ""
     call = os.path.basename(d)

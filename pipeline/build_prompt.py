@@ -757,7 +757,16 @@ def build(tpl, d, role=None):
             voice += ("   - **Teammates' voice prints.** When this call goes to the team database, also fetch (notion-fetch) the "
                       f"newest page from each other Mac (a Mac number other than #{cfg.mac_number()}) filed there in the last 60 days, "
                       "up to 5 pages. The recorder reads their voice prints itself; you don't need to copy anything.\n")
+    # The owner's own names for voices (Fix speaker names, util.SPEAKER_FIXES): given, not guessed.
+    fixes = util.speaker_fixes(d) if d else {}
+    owner_names = ""
+    if fixes:
+        given = "; ".join(f"«{as_data(k, 80)}» is «{as_data(v, 80)}»" if v != k else f"«{as_data(k, 80)}» stays unnamed"
+                          for k, v in sorted(fixes.items()))
+        owner_names = (f" {owner} named some of these voices in the recorder: {given}. Use those exactly as given "
+                       "(in `speakers.json` too; an unnamed one is left out of it) and name only the other voices yourself.")
     vals = {
+        "OWNER_NAMES": owner_names,
         "VOICE": voice,
         "DIR": d, "FOLDER": os.path.basename(d), "OWNER": owner, "MAC_NO": str(cfg.mac_number()),
         # meta.json's title and address come from the call window: keep them inside the code block.
