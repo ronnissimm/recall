@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
 """Rolling notes: what one call adds to notes that outlive it, whatever the destination.
 
-Two kinds, each optional, set on a folder or apple-notes destination (deliver.py writes them):
+Set on a folder or apple-notes destination, under "rollingNotes" (deliver.py writes them):
 
-  "actionItemsNote": "Action items"   one note that collects action items from every call
-      "actionItems": "mine" (default)  the owner's own items, and those nobody owns ("(no owner)")
-                     "all"             every item, each with whose it is
-  "peopleNotes": "1:1" (or true)      a note per person the owner has 1:1s with: a call with exactly
-                                       one other person starts or adds to theirs; a group call adds
-                                       only to notes that already exist
-                 "everyone"           every call adds to the note of everyone invited, starting one
-                                       when needed (on calls with at most EVERYONE_MAX others; a bigger
-                                       call only adds to notes that already exist)
-      "groupItems": "theirs" (default) a group call adds the items whose owner is that person
-                    "all"              a group call adds every item of the call, with whose it is
-      "peopleNoteTitle": "1:1 · {name}" the title of a new person's note ({name} is theirs; default
-                                       "1:1 · {name}" with "1:1", "{name}" with "everyone")
-  "newest": "bottom" (default) or "top": where each call's block goes in these notes (top: a folder only)
-
-How a block looks (all optional, the same in every destination):
-  "blockHeading": "{date} {time} · {title}"   the heading over each call's block. Fields: {date}
-                  (2026-01-02), {time} (10:30), {weekday} (Fri), {day} (2), {month} (Jan), {year},
-                  {title}, {type} (the call type), {guest}
-  "blockParts": ["summary", "subjects", "actions"]   what a block holds, in this order ("summary" is
-                  the call's one line; a 1:1 has subjects, a group call never does)
-  "labels": {"actionItems": "Action items", "noOwner": "no owner", "groupCall": "From a group call",
-             "due": "due"}   the words the blocks use (in another language, say)
+  "rollingNotes": {
+    "actionItems": {"title": "Action items",   one note that collects action items from every call
+                    "items": "mine"}            "mine" (default): yours, those nobody owns ("(no owner)")
+                                                and those whose owner matches no one on the call;
+                                                "all": every item, each with whose it is
+    "people": {"who": "1:1",                    a note per person you have 1:1s with: a call with exactly
+                                                one other person starts or adds to theirs; a group call
+                                                adds only to notes that already exist. "everyone": every
+                                                call adds to the note of everyone invited, starting one
+                                                when needed (calls with at most EVERYONE_MAX others)
+               "groupItems": "theirs",          a group call adds the items whose owner is that person;
+                                                "all": every item of the call, with whose it is
+               "title": "1:1 · {name}"},        a new note's title (default "{name}" with "everyone")
+    "newest": "bottom",                         or "top" (a folder only): where each call's block goes
+    "heading": "{date} {time} · {title}",       over each block. Fields: {date} (2026-01-02), {time}
+                                                (10:30), {weekday} (Fri), {day} (2), {month} (Jan),
+                                                {year}, {title}, {type} (the call type), {guest}
+    "parts": ["summary", "subjects", "actions"],  what a block holds, in this order ("summary": the
+                                                call's one line; only a 1:1 has subjects)
+    "labels": {"actionItems": "Action items", "noOwner": "no owner", "groupCall": "From a group call",
+               "due": "due"},                   the words the blocks use (in another language, say)
+    "checklists": false                         Apple Notes: items as real checklists (notes_shortcut.py)
+  }
 
 A 1:1's block holds its one line, subjects and every action item; a group call's block its one line
 and the items above. Each block ends with a marker naming the call folder, so a re-run never adds it
@@ -48,8 +48,6 @@ ACTION_ITEMS = ("mine", "all")
 PEOPLE = ("1:1", "everyone")
 GROUP_ITEMS = ("theirs", "all")
 NEWEST = ("bottom", "top")
-KEYS = ("actionItemsNote", "actionItems", "peopleNotes", "groupItems", "peopleNoteTitle", "newest",
-        "blockHeading", "blockParts", "labels")
 PARTS = ("summary", "subjects", "actions")
 LABELS = {"actionItems": "Action items", "noOwner": "no owner", "groupCall": "From a group call", "due": "due"}
 FIELDS = ("date", "time", "weekday", "day", "month", "year", "title", "type", "guest")
@@ -62,34 +60,66 @@ def _title_ok(t):
     return isinstance(t, str) and t.strip() and len(t) <= 100 and not CONTROL.search(t)
 
 
+CALL_NOTE = re.compile(r"^\d{4}-\d{2}-\d{2}[ _]")   # how a call's own note's file name starts (deliver.file_name)
+NOTE_KEYS = ("actionItems", "people", "newest", "heading", "parts", "labels", "checklists")
+
+
+def settings(v):
+    """A destination's "rollingNotes" object ({} when there is none)."""
+    r = v.get("rollingNotes") if isinstance(v, dict) else None
+    return r if isinstance(r, dict) else {}
+
+
 def problem(name, v):
-    """What is wrong with a destination's rolling-notes settings, in plain words (None when fine)."""
-    t = v.get("actionItemsNote")
-    if t is not None and not _title_ok(t):
-        return f"destinations.{name}.actionItemsNote must be the title of the note that collects action items (like \"Action items\"), or left out"
-    if v.get("actionItems") is not None and v.get("actionItems") not in ACTION_ITEMS:
-        return f"destinations.{name}.actionItems must be \"mine\" or \"all\""
-    pn = v.get("peopleNotes")
-    if pn is not None and not isinstance(pn, bool) and pn not in PEOPLE:
-        return f"destinations.{name}.peopleNotes must be \"1:1\", \"everyone\" or false"
-    if v.get("groupItems") is not None and v.get("groupItems") not in GROUP_ITEMS:
-        return f"destinations.{name}.groupItems must be \"theirs\" or \"all\""
-    pt = v.get("peopleNoteTitle")
-    if pt is not None and not (_title_ok(pt) and pt.count("{name}") == 1 and not re.search(r"\{(?!name\})|(?<!\{name)\}", pt)):
-        return f"destinations.{name}.peopleNoteTitle must be a note title holding {{name}} once (like \"1:1 · {{name}}\")"
-    if v.get("newest") is not None and v.get("newest") not in NEWEST:
-        return f"destinations.{name}.newest must be \"bottom\" or \"top\""
-    h = v.get("blockHeading")
+    """What is wrong with a destination's "rollingNotes", in plain words (None when fine)."""
+    if "rollingNotes" not in v:
+        return None
+    w = f"destinations.{name}.rollingNotes"
+    r = v["rollingNotes"]
+    if not isinstance(r, dict):
+        return f"{w} must be an object (like {{\"actionItems\": {{\"title\": \"Action items\"}}}})"
+    extra = [k for k in r if k not in NOTE_KEYS]
+    if extra:
+        return f"{w} has {', '.join(map(repr, extra))}: it can hold {', '.join(NOTE_KEYS)}"
+    a = r.get("actionItems")
+    if a is not None:
+        if not isinstance(a, dict) or any(k not in ("title", "items") for k in a):
+            return f"{w}.actionItems must be an object with \"title\" and, if you like, \"items\""
+        if not _title_ok(a.get("title")) or CALL_NOTE.match(a["title"].strip()):
+            return f"{w}.actionItems.title must be the note's title (like \"Action items\"), not starting with a date"
+        if a.get("items") is not None and a.get("items") not in ACTION_ITEMS:
+            return f"{w}.actionItems.items must be \"mine\" or \"all\""
+    pp = r.get("people")
+    if pp is not None:
+        if not isinstance(pp, dict) or any(k not in ("who", "groupItems", "title") for k in pp):
+            return f"{w}.people must be an object with \"who\" and, if you like, \"groupItems\" and \"title\""
+        if pp.get("who") not in PEOPLE:
+            return f"{w}.people.who must be \"1:1\" or \"everyone\""
+        if pp.get("groupItems") is not None and pp.get("groupItems") not in GROUP_ITEMS:
+            return f"{w}.people.groupItems must be \"theirs\" or \"all\""
+        pt = pp.get("title")
+        if pt is not None and not (_title_ok(pt) and pt.count("{name}") == 1 and not re.search(r"\{(?!name\})|(?<!\{name)\}", pt)):
+            return f"{w}.people.title must be a note title holding {{name}} once (like \"1:1 · {{name}}\")"
+    if r.get("newest") is not None and r.get("newest") not in NEWEST:
+        return f"{w}.newest must be \"bottom\" or \"top\""
+    h = r.get("heading")
     if h is not None and not (_title_ok(h) and _fields_ok(h)):
-        return (f"destinations.{name}.blockHeading must be one line of up to 100 characters; its {{fields}} can be "
+        return (f"{w}.heading must be one line of up to 100 characters; its {{fields}} can be "
                 + ", ".join("{" + f + "}" for f in FIELDS))
-    bp = v.get("blockParts")
+    bp = r.get("parts")
     if bp is not None and not (isinstance(bp, list) and bp and all(x in PARTS for x in bp) and len(set(bp)) == len(bp)):
-        return f"destinations.{name}.blockParts must be a list of {', '.join(PARTS)} (each once)"
-    lb = v.get("labels")
+        return f"{w}.parts must be a list of {', '.join(PARTS)} (each once)"
+    lb = r.get("labels")
     if lb is not None and not (isinstance(lb, dict) and all(k in LABELS and isinstance(x, str) and len(x) <= 60
                                                             and not CONTROL.search(x) for k, x in lb.items())):
-        return f"destinations.{name}.labels must map {', '.join(LABELS)} to short words"
+        return f"{w}.labels must map {', '.join(LABELS)} to short words"
+    if r.get("checklists") is not None and not isinstance(r.get("checklists"), bool):
+        return f"{w}.checklists must be true or false"
+    if v.get("type") != "apple-notes" and r.get("checklists") is not None:
+        return f"{w}.checklists is for Apple Notes (a folder's action items are always - [ ] checkboxes)"
+    if v.get("type") == "apple-notes" and r.get("newest") == "top":
+        # Notes only adds at the end of a note (Append to Note); anything else rewrites it whole.
+        return f"{w}.newest: in Notes each call's block can only go at the bottom (leave it out)"
     return None
 
 
@@ -101,22 +131,23 @@ def _fields_ok(t):
 
 def options(v):
     """A destination's rolling-notes settings, with defaults (None for a kind that is off)."""
-    pn = v.get("peopleNotes")
-    people = "1:1" if pn is True else pn if pn in PEOPLE else None
-    t = v.get("actionItemsNote")
+    r = settings(v)
+    a = r.get("actionItems") if isinstance(r.get("actionItems"), dict) else {}
+    pp = r.get("people") if isinstance(r.get("people"), dict) else {}
+    people = pp.get("who") if pp.get("who") in PEOPLE else None
+    lb = r.get("labels") if isinstance(r.get("labels"), dict) else {}
     return {
-        "actions_title": t.strip() if _title_ok(t) else None,
-        "action_items": v.get("actionItems") if v.get("actionItems") in ACTION_ITEMS else "mine",
+        "actions_title": a["title"].strip() if _title_ok(a.get("title")) else None,
+        "action_items": a.get("items") if a.get("items") in ACTION_ITEMS else "mine",
         "people": people,
-        "group_items": v.get("groupItems") if v.get("groupItems") in GROUP_ITEMS else "theirs",
-        "person_title": v["peopleNoteTitle"].strip() if isinstance(v.get("peopleNoteTitle"), str) and v["peopleNoteTitle"].strip()
+        "group_items": pp.get("groupItems") if pp.get("groupItems") in GROUP_ITEMS else "theirs",
+        "person_title": pp["title"].strip() if _title_ok(pp.get("title")) and "{name}" in pp["title"]
                         else ("{name}" if people == "everyone" else "1:1 · {name}"),
-        "newest": v.get("newest") if v.get("newest") in NEWEST else "bottom",
-        "heading": v["blockHeading"].strip() if isinstance(v.get("blockHeading"), str) and v["blockHeading"].strip()
-                   and _fields_ok(v["blockHeading"]) else DEFAULT_HEADING,
-        "parts": [x for x in v["blockParts"] if x in PARTS] if isinstance(v.get("blockParts"), list) else list(PARTS),
-        "labels": {**LABELS, **{k: x for k, x in (v.get("labels") or {}).items() if k in LABELS and isinstance(x, str)}}
-                  if isinstance(v.get("labels"), dict) else dict(LABELS),
+        "newest": r.get("newest") if r.get("newest") in NEWEST else "bottom",
+        "heading": r["heading"].strip() if _title_ok(r.get("heading")) and _fields_ok(r["heading"]) else DEFAULT_HEADING,
+        "parts": [x for x in r["parts"] if x in PARTS] if isinstance(r.get("parts"), list) else list(PARTS),
+        "labels": {**LABELS, **{k: x for k, x in lb.items() if k in LABELS and isinstance(x, str)}},
+        "checklists": r.get("checklists") is True,
     }
 
 
@@ -263,7 +294,9 @@ def targets(c, d, v, p, scope=""):
     _s = deliver._s
     o = options(v)
     actions = [x for x in p["actions"] if _s(x.get("text"))]
-    people = call_people(c, d) if o["people"] else []
+    # Who was on the call, also for the action-items note alone: an item clearly someone else's
+    # (an invited person's) stays out of "mine".
+    people = call_people(c, d) if o["people"] or o["actions_title"] else []
     names = dict(people)
     me = p["owner"] or build_prompt.owner_name(c.get("ownerName"))   # meta.json's, else the settings'
     owned = [(x, whose(x.get("owner"), me, people)) for x in actions]
@@ -284,7 +317,10 @@ def targets(c, d, v, p, scope=""):
         if o["action_items"] == "all":
             rows = [item(x, by(x, k)) for x, k in owned]
         else:
-            rows = [item(x, "" if k == "me" else no_owner) for x, k in owned if k in ("me", "none")]
+            # Yours, nobody's, and those whose owner matches no one on the call ("Ron and Dana", "the
+            # team", a first name two people have): never dropped for want of a clean name.
+            rows = [item(x, "" if k == "me" else no_owner if k == "none" else by(x, k))
+                    for x, k in owned if k in ("me", "none", None)]
         if rows:
             out.append({"mark": actions_marker(scope), "make": True, "title": o["actions_title"], "kind": "actions",
                         "head": head, "rows": rows})

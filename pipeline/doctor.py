@@ -305,6 +305,7 @@ def main():
         else f"not connected: guests are named from the call alone ({where})",
         "connectors" if g is False else "")
     find_tools(c)
+    notes_shortcut_check(c)
 
     # 5. Every Notion database the settings name opens for this account
     dests = destinations(c)
@@ -443,6 +444,25 @@ def codex_untested(c):
         return ""
     return (f"warning: Codex {this} is newer than the newest one Call Recorder's guards were tested with ({tested}). "
             "Calls are still filed; a tool a newer Codex adds may not be held back until Call Recorder is updated")
+
+
+def notes_shortcut_check(c):
+    """With rolling notes in Apple Notes: whether the shortcut that adds to them is on this Mac.
+    Without it each call rewrites those notes whole (and with checklists nothing is added)."""
+    import deliver
+    import rollup
+    on = [v for v in deliver.configured(c).values() if v.get("type") == "apple-notes" and rollup.on(v)]
+    if not on:
+        return
+    import notes_shortcut
+    wrong = notes_shortcut.problem()
+    if not wrong:
+        say("notes-shortcut", "Apple Notes rolling notes", True, "the shortcut that adds to them is on this Mac")
+    elif any(rollup.options(v)["checklists"] for v in on):
+        say("notes-shortcut", "Apple Notes rolling notes", False, f"nothing is added to them: {wrong}", "setup")
+    else:
+        say("notes-shortcut", "Apple Notes rolling notes", None,
+            f"each call rewrites them whole (your own checklists there become bullets): {wrong}", "setup")
 
 
 def find_tools(c):

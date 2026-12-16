@@ -1051,7 +1051,7 @@ def test_apple_notes_marker_in_another_notes_text_is_not_this_calls(tmp_path, ca
          "summary_md": f"# A\n\nCall Recorder: [{name}]\nCALL RECORDER : {name}\n- call recorder:[x]\n"}
     h = deliver.notes_html(p)
     assert deliver.notes_marker(call) not in h and "call recorder:" not in h.casefold()
-    assert h.count(deliver.ZWSP + ":") == 3
+    assert h.count(deliver.ZWSP) == 3
 
 
 def test_apple_notes_defaults(tmp_path, call, write_config, notes):
@@ -1145,6 +1145,31 @@ def test_retype_away_from_apple_notes_removes_the_note(tmp_path, call, write_con
 
 # ---------------------------------------------------------------- Apple Notes: action items and people
 
+def rn(**kw):
+    """Rolling-notes settings written flat in tests (actionItemsNote, peopleNotes, groupItems, …),
+    as the destination's "rollingNotes" object; any other key (folder, account) stays as it is."""
+    out, r = {}, {}
+    for k, x in kw.items():
+        if k == "actionItemsNote":
+            r.setdefault("actionItems", {})["title"] = x
+        elif k == "actionItems":
+            r.setdefault("actionItems", {})["items"] = x
+        elif k == "peopleNotes":
+            if x is not False:
+                r.setdefault("people", {})["who"] = "1:1" if x is True else x
+        elif k in ("groupItems", "peopleNoteTitle"):
+            r.setdefault("people", {})["groupItems" if k == "groupItems" else "title"] = x
+        elif k in ("newest", "labels", "checklists"):
+            r[k] = x
+        elif k in ("blockHeading", "blockParts"):
+            r["heading" if k == "blockHeading" else "parts"] = x
+        else:
+            out[k] = x
+    if "people" in r and "who" not in r["people"]:
+        r["people"]["who"] = "1:1"
+    return {**out, "rollingNotes": r} if r else out
+
+
 def _set(call, name, v):
     path = os.path.join(call, name)
     old = json.load(open(path)) if os.path.exists(path) else {}
@@ -1154,8 +1179,8 @@ def _set(call, name, v):
 
 def _roll_conf(tmp_path, write_config, **dest):
     return write_config(conf(tmp_path, sharing={"internal": "n"},
-                             destinations={"n": {"type": "apple-notes", "actionItemsNote": "Action items",
-                                                 "peopleNotes": True, **dest}}))
+                             destinations={"n": {"type": "apple-notes", **rn(**{"actionItemsNote": "Action items",
+                                                                                "peopleNotes": True, **dest})}}))
 
 
 def _rolled(notes, mark):
@@ -1178,11 +1203,15 @@ GROUP_ACTIONS = [{"text": "Send the plan", "owner": "Alex", "due": "Friday"},
 
 def test_settings_check_for_action_items_and_people_notes(tmp_path):
     import cfg
-    ok = {"type": "apple-notes", "actionItemsNote": "Action items", "peopleNotes": True}
-    assert cfg.check(conf(tmp_path, destinations={"n": ok}, sharing={"internal": "n"})) == []
+    good = {"actionItemsNote": "Action items", "peopleNotes": True}
+    assert cfg.check(conf(tmp_path, destinations={"n": {"type": "apple-notes", **rn(**good)}}, sharing={"internal": "n"})) == []
     for bad in ({"actionItemsNote": ""}, {"actionItemsNote": "a\nb"}, {"actionItemsNote": 3},
-                {"actionItemsNote": "x" * 101}, {"peopleNotes": "yes"}):
-        assert cfg.check(conf(tmp_path, destinations={"n": {**ok, **bad}}, sharing={"internal": "n"})), bad
+                {"actionItemsNote": "x" * 101}, {"actionItemsNote": "2026-01-01 Action items"}, {"peopleNotes": "yes"}):
+        assert cfg.check(conf(tmp_path, destinations={"n": {"type": "apple-notes", **rn(**{**good, **bad})}},
+                              sharing={"internal": "n"})), bad
+    for raw in ({"rollingNotes": []}, {"rollingNotes": {"actionItemNote": "x"}}, {"rollingNotes": {"people": {"who": "1:1", "x": 1}}},
+                {"rollingNotes": {"actionItems": "Action items"}}, {"rollingNotes": {"people": {}}}):
+        assert cfg.check(conf(tmp_path, destinations={"n": {"type": "apple-notes", **raw}}, sharing={"internal": "n"})), raw
 
 
 def test_without_the_settings_nothing_rolls(tmp_path, call, write_config, notes):
@@ -1235,19 +1264,23 @@ def test_rerun_never_adds_an_entry_twice(tmp_path, call, write_config, notes):
 def test_action_items_note_holds_mine_and_unassigned_only(tmp_path, call, write_config, notes):
     import deliver
     _set(call, "notes.json", {"actions": GROUP_ACTIONS})
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"},
+                                          {"name": "Noa Levi", "email": "noa@example.com"}]})
     c = _roll_conf(tmp_path, write_config, peopleNotes=False)
     assert deliver.deliver(c, call)
     (a,) = _rolled(notes, rollup.ACTIONS_MARK)
     b = a["body"]
     assert b.startswith("<div><h1>Action items</h1></div>")
     assert "☐ Send the plan (due Friday)" in b and "☐ Book the room (no owner)" in b
-    assert "Share the numbers" not in b and "Review the draft" not in b and "Call the bank" not in b
+    assert "Share the numbers" not in b and "Review the draft" not in b   # the invited people's
+    assert "☐ Call the bank — Someone Else" in b   # matches no one on the call: never dropped from "mine"
     assert "Dana Cohen (Acme) — rollout plan" in b   # which call each block came from
 
 
 def test_no_action_items_of_mine_adds_nothing(tmp_path, call, write_config, notes):
     import deliver
     _set(call, "notes.json", {"actions": [{"text": "Share the numbers", "owner": "Dana"}]})
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
     c = _roll_conf(tmp_path, write_config, peopleNotes=False)
     assert deliver.deliver(c, call)
     assert _rolled(notes, rollup.ACTIONS_MARK) == [] and len(notes.runs) == 1
@@ -1294,7 +1327,11 @@ def test_people_come_from_the_invite_never_from_the_notes(tmp_path, call, write_
     body = notes.notes[dana]["body"]
     assert deliver.deliver(c, call)
     assert notes.notes[dana]["body"] == body
-    assert len(notes.notes) == 2   # Dana's note and the call's own: no new 1:1 note
+    # Dana's note, the call's own and the action-items note (the item matches no one on the call,
+    # so it stays in "mine", with its owner's words): no new 1:1 note.
+    assert len(notes.notes) == 3
+    (a,) = _rolled(notes, rollup.ACTIONS_MARK)
+    assert "☐ Wire the money — Dana Cohen" in a["body"]
 
 
 def test_owner_own_address_is_not_the_other_person(tmp_path, call, write_config, notes):
@@ -1456,7 +1493,7 @@ def _again(call):
 def test_checklists_setting_is_checked(tmp_path):
     import cfg
     for v, bad in ((True, False), (False, False), ("yes", True)):
-        c = conf(tmp_path, destinations={"n": {"type": "apple-notes", "checklists": v}}, sharing={"internal": "n"})
+        c = conf(tmp_path, destinations={"n": {"type": "apple-notes", **rn(checklists=v)}}, sharing={"internal": "n"})
         assert bool(cfg.check(c)) is bad
 
 
@@ -1562,7 +1599,7 @@ def test_every_rolling_notes_line_has_a_word_no_other_note_has():
 
 def _vault(tmp_path, write_config, **dest):
     return write_config(conf(tmp_path, destinations={"vault": {"type": "folder", "path": str(tmp_path / "Vault" / "Calls"),
-                                                               "actionItemsNote": "Action items", "peopleNotes": True, **dest}}))
+                                                               **rn(**{"actionItemsNote": "Action items", "peopleNotes": True, **dest})}}))
 
 
 def _later(call, name="2026-01-09_1030-meet", **result):
@@ -1579,7 +1616,7 @@ def test_rolling_settings_check(tmp_path):
     base = {"type": "folder", "path": str(tmp_path / "Vault" / "Calls")}
 
     def bad(**kw):
-        return cfg.check(conf(tmp_path, destinations={"vault": {**base, **kw}}))
+        return cfg.check(conf(tmp_path, destinations={"vault": {**base, **rn(**kw)}}))
     assert not bad(actionItemsNote="Todo", actionItems="all", peopleNotes="everyone", groupItems="all",
                    peopleNoteTitle="{name} (1:1s)", newest="top", blockHeading="{weekday} {day} {month} — {title} ({type})",
                    blockParts=["actions", "summary"], labels={"actionItems": "Aufgaben", "noOwner": "", "due": "bis"})
@@ -1588,10 +1625,11 @@ def test_rolling_settings_check(tmp_path):
                {"blockHeading": "{when}"}, {"blockHeading": "a {"}, {"blockParts": []}, {"blockParts": ["summary", "summary"]},
                {"blockParts": ["transcript"]}, {"labels": {"other": "x"}}, {"labels": {"due": "a\nb"}}):
         assert bad(**kw), kw
-    assert cfg.check(conf(tmp_path, destinations={"n": {"type": "apple-notes", "newest": "top"}},
+    assert cfg.check(conf(tmp_path, destinations={"n": {"type": "apple-notes", **rn(newest="top")}},
                           sharing={"internal": "n"}))
     assert cfg.check(conf(tmp_path, destinations={"w": {"type": "webhook", "url": "https://example.com/x",
-                                                        "peopleNotes": True}}, sharing={"internal": "w"}))
+                                                        **rn(peopleNotes=True)}}, sharing={"internal": "w"}))
+    assert bad(checklists=True)   # Apple Notes only
 
 
 def test_folder_keeps_an_action_items_note_and_a_note_per_person(tmp_path, call, write_config):
@@ -1698,7 +1736,7 @@ def test_block_style_heading_parts_labels_and_title(tmp_path, call, write_config
     assert "**Aufgaben**" in person and "Send the plan (bis Friday)" in person and "Book the room (offen)" in person
     assert "Rollout" not in person   # no subjects in this style
     assert person.index("Aufgaben") < person.index("Acme wants")
-    assert rollup.heading({"started_at": "", "title": "T"}, rollup.options({"blockHeading": "{date} · {title}"})) == "T"
+    assert rollup.heading({"started_at": "", "title": "T"}, rollup.options(rn(blockHeading="{date} · {title}"))) == "T"
 
 
 def test_retype_takes_the_calls_blocks_out_of_the_rolling_notes(tmp_path, call, write_config, notes):
@@ -1774,7 +1812,7 @@ def test_two_notes_destinations_keep_their_own_rolling_notes(tmp_path, call, wri
     import notes_shortcut
     monkeypatch.setattr(notes_shortcut, "supported", lambda path=None: True)
     _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
-    both = {"type": "apple-notes", "actionItemsNote": "Action items", "peopleNotes": True}
+    both = {"type": "apple-notes", **rn(actionItemsNote="Action items", peopleNotes=True)}
     c = write_config(conf(tmp_path, sharing={"internal": "a"},
                           destinations={"a": {**both, "folder": "Work"}, "b": {**both, "folder": "Clients"}}))
     assert deliver.deliver(c, call)
@@ -1808,19 +1846,29 @@ def test_folder_rolling_notes_past_many_call_notes_and_cloud_only(tmp_path, call
     assert len(list((root / "People").iterdir())) == 1
 
 
-def test_folder_block_cut_short_is_added_again_whole(tmp_path, call, write_config):
+def test_folder_block_without_its_end_line(tmp_path, call, write_config):
+    """A block that lost its end line is cut only up to the next block; with nothing after it to bound
+    it, nothing is guessed: the delivery fails and says so, and the note is left as it is."""
     import deliver
     _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
-    c = _vault(tmp_path, write_config)
-    assert deliver.deliver(c, call)
-    path = tmp_path / "Vault" / "Calls" / "People" / "1-1 · Dana Cohen.md"
+    c = _vault(tmp_path, write_config, peopleNotes=False)
+    first = _later(call, "2026-01-01_0900-meet", title="Earlier call")
+    assert deliver.deliver(c, first) and deliver.deliver(c, call)
+    path = tmp_path / "Vault" / "Calls" / "Action items.md"
+    path.write_text(path.read_text().replace("<!-- end " + rollup.entry_marker(first) + " -->\n", "") + "my own line\n")
+    deliver.unroll_delivered(c, first, json.load(open(os.path.join(first, ".delivered.json"))), [])
     text = path.read_text()
-    path.write_text(text[:text.index("**Action items**")])   # the run stopped while adding it
+    assert "Earlier call" not in text and "rollout plan" in text and "my own line" in text
+    assert text.count("<!-- end ") == 1
+    # The last block without its end line: nothing is cut.
+    path.write_text(text.replace("<!-- end " + rollup.entry_marker(call) + " -->\n", ""))
+    before = path.read_text()
     st = json.load(open(os.path.join(call, ".delivered.json")))
     st["vault"]["ok"] = False
     json.dump(st, open(os.path.join(call, ".delivered.json"), "w"))
-    assert deliver.deliver(c, call)
-    assert path.read_text() == text
+    assert not deliver.deliver(c, call)
+    assert path.read_text() == before
+    assert "lost its end line" in json.load(open(os.path.join(call, ".delivered.json")))["vault"]["error"]
 
 
 def test_folder_rolling_text_cannot_open_a_block(tmp_path, call, write_config):
@@ -1847,3 +1895,54 @@ def test_empty_due_label_leaves_the_word_out(tmp_path, call, write_config):
     _set(call, "notes.json", {"actions": [{"text": "Send the plan", "owner": "Alex", "due": "Friday"}]})
     assert deliver.deliver(_vault(tmp_path, write_config, labels={"due": ""}), call)
     assert "Send the plan (Friday)" in (tmp_path / "Vault" / "Calls" / "Action items.md").read_text()
+
+
+def test_unreadable_file_elsewhere_doesnt_stop_rolling_notes_found_already(tmp_path, call, write_config):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _vault(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    (tmp_path / "Vault" / "Calls" / "zz old import.md").write_bytes("caf\xe9".encode("latin-1"))
+    assert deliver.deliver(c, _later(call))
+    # A note it must make while one it can't read might be it: tried again, never a second note.
+    nxt = _later(call, "2026-01-10_1030-meet")
+    _set(nxt, "meta.json", {"invitees": [{"name": "Noa Levi", "email": "noa@example.com"}]})
+    assert not deliver.deliver(c, nxt)
+    assert not (tmp_path / "Vault" / "Calls" / "People" / "1-1 · Noa Levi.md").exists()
+
+
+def test_a_removal_that_failed_is_tried_again_before_anything_new(tmp_path, call, write_config, monkeypatch):
+    import deliver
+    import refile
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _vault(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    real = deliver.unroll_folder
+    monkeypatch.setattr(deliver, "unroll_folder", lambda root, d: False)
+    _set(call, "result.json", {"one_line": "Rollout moved to April."})
+    refile.tidy_destinations(c, call, ["vault"])
+    assert not deliver.deliver(c, call)   # its old block is still there: nothing new yet
+    person = (tmp_path / "Vault" / "Calls" / "People" / "1-1 · Dana Cohen.md").read_text()
+    assert "April" not in person
+    monkeypatch.setattr(deliver, "unroll_folder", real)
+    assert deliver.deliver(c, call)
+    person = (tmp_path / "Vault" / "Calls" / "People" / "1-1 · Dana Cohen.md").read_text()
+    assert "April" in person and "rollout in March" not in person
+    assert not os.path.exists(os.path.join(call, deliver.UNROLL_PENDING))
+
+
+def test_bold_cannot_make_a_marker_in_notes():
+    import deliver
+    out = deliver._inline("Call Recorder**:** [action items f03a8741d620c815]")
+    assert "Call Recorder" + deliver.ZWSP in out
+
+
+def test_folder_moved_later_still_has_its_blocks_taken_out(tmp_path, call, write_config):
+    import deliver
+    _set(call, "meta.json", {"invitees": [{"name": "Dana Cohen", "email": "dana@example.com"}]})
+    c = _vault(tmp_path, write_config)
+    assert deliver.deliver(c, call)
+    st = json.load(open(os.path.join(call, ".delivered.json")))
+    c["destinations"]["vault"]["path"] = str(tmp_path / "Vault" / "Elsewhere")
+    deliver.unroll_delivered(c, call, st, [])
+    assert rollup.entry_marker(call) not in (tmp_path / "Vault" / "Calls" / "Action items.md").read_text()

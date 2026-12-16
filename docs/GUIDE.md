@@ -93,6 +93,14 @@ Personal calls (family, friends, doctors…) stay on this Mac and are never file
 - A list holds at most one Notion place plus any destinations. A type that goes only to destinations skips Notion, so you can use the recorder with no Notion at all.
 - The recorder sends these itself, after Claude has written the notes. Claude gets no tool for them, so nothing said or shown on a call can send the notes anywhere else.
 - If a destination fails (the folder's drive isn't mounted, the webhook is down), the call is still filed, and only that destination is tried again: after 20 minutes, then 40, 60 and 80, and each time the app starts. A webhook that refuses the call (a 4xx answer other than 408 or 429) isn't tried again until its settings change.
+- **Rolling notes** (a `folder` or `apple-notes` destination): besides one note per call, one note that collects your action items from every call, and a note per person (for your 1:1s, or everyone you meet), each call adding a block. In a folder they are `Action items.md` and `People/1-1 · Dana Cohen.md`, with `- [ ]` checkboxes you tick as you go:
+
+  ```json
+  "vault": { "type": "folder", "path": "~/Documents/Obsidian/Work/Calls",
+             "rollingNotes": { "actionItems": { "title": "Action items" }, "people": { "who": "1:1" } } }
+  ```
+
+  A person's note gets a 1:1's summary, subjects and items, and, from a group call with them, its one line and their items. Who was on a call comes from the calendar invite or the Contacts card, never from what was said, so a call with neither adds to no one's note. You choose which items go in, the titles, where new blocks go and how each one looks (heading, parts, the words it uses): [docs/DETAILS.md](DETAILS.md#destinations-outside-notion). For Apple Notes, add the small shortcut **Set up with Claude** offers, so each call only adds to these notes rather than Notes rewriting them (it also makes the items real checklists, if you like).
 - Each note and webhook says who the call was for (`shared`, `private`, `local` or a database's name; after an `ask`, your answer), so a webhook can keep private calls out of what teammates see.
 
 ### Adding a category

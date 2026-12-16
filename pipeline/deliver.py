@@ -29,11 +29,9 @@ Destination types:
            Notes' default account). A re-run rewrites the same note. macOS asks once to let Call Recorder
            control Notes. The note is plain formatted text: no links or anything that loads; the key
            screenshots, if any, are inside the note itself (data: pictures, never an address).
-           "checklists": true makes the action items in the rolling notes below real checklists
-           (notes_shortcut.py).
 
-A folder or apple-notes destination can also keep rolling notes (rollup.py): one note collecting
-action items ("actionItemsNote") and one per person ("peopleNotes"), each call adding a block. In a
+A folder or apple-notes destination can also keep rolling notes ("rollingNotes", rollup.py): one note
+collecting action items and one per person, each call adding a block. In a
 folder they are "<title>.md" and "People/<title>.md"; in Notes, notes in the same Notes folder.
 
 include: what goes besides the participants, subjects, action items and follow-ups: "summary"
@@ -123,17 +121,10 @@ def problem(name, v):
             return f"destinations.{name}.folder must be a Notes folder's name (like \"Calls\", or \"Work/Calls\" for one inside another)"
         if a is not None and not (isinstance(a, str) and a.strip() and len(a) <= 100 and not CONTROL.search(a)):
             return f"destinations.{name}.account must be the name of an account in Notes (like \"iCloud\"), or left out for the default"
-        if v.get("checklists") is not None and not isinstance(v.get("checklists"), bool):
-            return f"destinations.{name}.checklists must be true or false"
-        if v.get("newest") == "top":
-            # Notes only adds at the end of a note (Append to Note); anything else rewrites it whole.
-            return f"destinations.{name}: in Notes each call's block can only go at the bottom (leave out \"newest\")"
-    if t == "folder" and v.get("checklists") is not None:
-        return f"destinations.{name}.checklists is for Apple Notes (a folder's action items are always - [ ] checkboxes)"
     if t in ("folder", "apple-notes"):
         return rollup.problem(name, v)
-    if any(k in v for k in rollup.KEYS):
-        return f"destinations.{name}: action-items and people notes are for a folder or Apple Notes, not a {t}"
+    if "rollingNotes" in v:
+        return f"destinations.{name}.rollingNotes is for a folder or Apple Notes, not a {t}"
     return None
 
 
@@ -898,7 +889,7 @@ BOLD = re.compile(r"\*\*(?=\S)((?:[^*]|\*(?!\*))+?)(?<=\S)\*\*")
 LIST = re.compile(r"^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$")
 TASK = re.compile(r"^\[( |x|X)\]\s+")
 NOTES_TIMEOUT = 90
-MARKER_WORDS = re.compile(r"(call\s*recorder)\s*:", re.I)
+MARKER_WORDS = re.compile(r"(call\s*recorder)([\s*_]*:)", re.I)   # also "Call Recorder**:**", made bold later
 NOTE_ID = re.compile(r"^x-coredata://[\w./-]{1,280}$")
 
 
@@ -906,6 +897,8 @@ def _inline(s):
     import html
     s = MD_LINK.sub(_link_words, s)
     s = html.escape(s, quote=True)
+    # Broken before "**" becomes <b>: "Call Recorder**:**" would else read as a marker line in Notes.
+    s = MARKER_WORDS.sub(lambda m: m.group(1) + ZWSP + m.group(2), s)
     return BOLD.sub(r"<b>\1</b>", s)
 
 
@@ -985,7 +978,7 @@ def notes_html(p, pictures=()):
         out.pop()
     # Only the marker line to_apple_notes adds may tell Notes which call a note is: one in the
     # notes (a guest's "Call Recorder: [<tomorrow's call>]") is broken, in any letter case.
-    return MARKER_WORDS.sub(lambda m: m.group(1) + ZWSP + ":", "\n".join(out)) + "\n"
+    return MARKER_WORDS.sub(lambda m: m.group(1) + ZWSP + m.group(2), "\n".join(out)) + "\n"
 
 
 # Run by /usr/bin/osascript with the values as arguments, never pasted into the script: a folder's
@@ -1205,7 +1198,7 @@ def _esc(s):
 
 def _broken(s):
     """The model's "Call Recorder:" broken, as in notes_html: no text can pass for a marker."""
-    return MARKER_WORDS.sub(lambda m: m.group(1) + ZWSP + ":", s)
+    return MARKER_WORDS.sub(lambda m: m.group(1) + ZWSP + m.group(2), s)
 
 
 def _entry(d, head, rows):
@@ -1265,7 +1258,7 @@ def _new_note(title, mark):
 def roll_targets(c, d, v, p, shortcut=False):
     """What this call adds to a Notes destination's rolling notes: [(marker, make it when missing,
     new note's body, block)]. The block is Markdown for the shortcut (`shortcut`), else HTML."""
-    ticks = v.get("checklists") is True
+    ticks = rollup.options(v)["checklists"]
 
     def entry(head, rows):
         return _entry_md(d, head, rows, ticks) if shortcut else _entry(d, head, rows)
@@ -1376,7 +1369,7 @@ def roll(c, d, v, p, account, folder):
     if not rollup.targets(c, d, v, p, notes_scope(v)):
         return 0
     wrong = notes_shortcut.problem()
-    if wrong and v.get("checklists") is True:
+    if wrong and rollup.options(v)["checklists"]:
         # Never the AppleScript way instead: it would turn the note's checklists into plain bullets.
         raise RuntimeError(wrong)
     ticks = not wrong   # the shortcut adds the blocks
@@ -1557,6 +1550,7 @@ def _md_line(text):
     s = " ".join(safe_markdown(_broken(text)).split())
     # Nothing that opens a block for the lines after it either: a code fence, an Obsidian comment
     # (%%), a math block ($$), a front matter or a table.
+    s = s.replace("%%", "%\\%").replace("$$", "$\\$")   # an Obsidian comment or math block anywhere in the line
     return re.sub(r"^([#>+*`~%$=|-]|\d{1,9}[.)])", r"\\\1", s)
 
 
@@ -1582,14 +1576,12 @@ ROLL_MAX_BYTES = 5_000_000
 
 
 class Unsure(Exception):
-    """A rolling note can't be looked at as a whole (only in the cloud, too big, not UTF-8, too many
-    files): rather than make a second one or cut it short, the delivery fails and is tried again."""
+    """A rolling note can't be looked at as a whole (only in the cloud, too big, not UTF-8)."""
 
 
 def _rolling_files(root):
     """The Markdown files a folder destination's rolling notes can be: People's, then the folder's own
-    other than the calls' notes. Raises Unsure past ROLL_FIND_MAX, or at one whose content isn't on
-    this Mac."""
+    other than the calls' notes (named by date). Past ROLL_FIND_MAX it stops, yielding None."""
     seen = 0
     for top in (os.path.join(root, PEOPLE_DIR), root):
         try:
@@ -1603,26 +1595,73 @@ def _rolling_files(root):
                 continue
             seen += 1
             if seen > ROLL_FIND_MAX:
-                raise Unsure(f"over {ROLL_FIND_MAX} notes to look through for the rolling notes")
-            if not on_this_mac(path):
-                raise Unsure(f"{f} is only in the cloud: open it once so it is on this Mac")
+                yield None
+                return
             yield path
 
 
 def _read(path):
-    """A rolling note's whole text. Raises Unsure when it is too big or not UTF-8."""
+    """A rolling note's whole text (line ends as "\n"). Raises Unsure when its content isn't on this
+    Mac, it is too big, or it isn't UTF-8."""
+    name = os.path.basename(path)
+    if not on_this_mac(path):
+        raise Unsure(f"{name} is only in the cloud: open it once so it is on this Mac")
     try:
         if os.path.getsize(path) > ROLL_MAX_BYTES:
-            raise Unsure(f"{os.path.basename(path)} is over {ROLL_MAX_BYTES // 1_000_000} MB: start a new one (rename it)")
+            raise Unsure(f"{name} is over {ROLL_MAX_BYTES // 1_000_000} MB: rename it, and a new one is started")
         with open(path, "rb") as f:
-            return f.read().decode("utf-8")
+            return f.read().decode("utf-8").replace("\r\n", "\n")
     except UnicodeDecodeError:
-        raise Unsure(f"{os.path.basename(path)} isn't UTF-8 text") from None
+        raise Unsure(f"{name} isn't UTF-8 text") from None
+
+
+def _scan(root, marks):
+    """Which file holds each marker line in `marks`: ({mark: path}, [why a file couldn't be looked at]).
+    Stops once every one is found, so a file it can't read only matters while one is missing."""
+    found, unsure = {}, []
+    for path in _rolling_files(root):
+        if path is None:
+            unsure.append(f"over {ROLL_FIND_MAX} notes to look through for the rolling notes")
+            break
+        try:
+            lines = _read(path).split("\n")
+        except (Unsure, OSError) as e:
+            unsure.append(str(e) if isinstance(e, Unsure) else f"could not read {os.path.basename(path)}")
+            continue
+        for m in marks:
+            if m not in found and _comment(m) in lines:
+                found[m] = path
+        if len(found) == len(marks):
+            break
+    return found, unsure
+
+
+def _block_span(lines, mark):
+    """Where this call's block is in a note's lines: (first, last) line, the empty line before it
+    included; None when it isn't there. Raises RuntimeError for a block without its end line that
+    another marker doesn't bound (cut short, or edited): nothing of the owner's is ever guessed at."""
+    start, end = _comment(mark), _comment("end " + mark)
+    if start not in lines:
+        return None
+    i = lines.index(start)
+    if end in lines[i:]:
+        j = lines.index(end, i)
+    else:
+        nxt = next((k for k in range(i + 1, len(lines))
+                    if lines[k].startswith("<!-- Call Recorder: [entry ") or lines[k].startswith("<!-- end Call Recorder: [entry ")), None)
+        if nxt is None:
+            raise RuntimeError("a call's block in the rolling notes has lost its end line: remove that block by hand")
+        j = nxt - 1
+        while j > i and not lines[j].strip():
+            j -= 1
+    if i > 0 and not lines[i - 1].strip():
+        i -= 1
+    return i, j
 
 
 def roll_folder(c, d, v, p, root):
     """Adds this call's blocks to a folder destination's rolling notes. Returns how many it added.
-    Raises (the delivery is tried again) when a rolling note can't be looked at whole."""
+    Raises (the delivery is tried again) when one may be in a note it couldn't look at."""
     try:
         return _roll_folder(c, d, v, p, root)
     except Unsure as e:
@@ -1634,13 +1673,12 @@ def _roll_folder(c, d, v, p, root):
     if not todo:
         return 0
     top = rollup.options(v)["newest"] == "top"
-    mark_of = {}
-    for path in _rolling_files(root):
-        text = _read(path)
-        for t in todo:
-            if t["mark"] not in mark_of and _comment(t["mark"]) in text.split("\n"):
-                mark_of[t["mark"]] = path
+    mark_of, unsure = _scan(root, [t["mark"] for t in todo])
+    if unsure and any(t["mark"] not in mark_of for t in todo):
+        # One not found may be in a note it couldn't read: never a second note beside it.
+        raise Unsure(unsure[0])
     added = 0
+    mark = rollup.entry_marker(d)
     for t in todo:
         path = mark_of.get(t["mark"])
         if not path:
@@ -1654,19 +1692,18 @@ def _roll_folder(c, d, v, p, root):
             while os.path.lexists(path):
                 n += 1
                 path = os.path.join(where, f"{stem} ({n}).md")
+            real = os.path.realpath(path)
+            if os.path.commonpath([os.path.realpath(where), root]) != root or os.path.dirname(real) != os.path.realpath(where):
+                raise RuntimeError("rolling note path left the folder")
             util.atomic_write_bytes(path, f"# {_md_line(t['title'])}\n{_comment(t['mark'])}\n".encode("utf-8", "replace"))
-        real = os.path.realpath(path)
-        if os.path.commonpath([real, root]) != root:
-            raise RuntimeError("rolling note path left the folder")
         text = _read(path)
-        mark = rollup.entry_marker(d)
         lines = text.split("\n")
-        if _comment(mark) in lines:
-            if _comment("end " + mark) in lines:
-                continue
-            # A block cut short (the run stopped while adding it): it goes, and is added again whole.
-            i = lines.index(_comment(mark))
-            text = "\n".join(lines[:i - 1 if i > 0 and not lines[i - 1].strip() else i])
+        span = _block_span(lines, mark)
+        if span and _comment("end " + mark) in lines[span[0]:span[1] + 1]:
+            continue   # already there, whole
+        if span:
+            # Cut short (the run stopped while adding it): it goes, and is added again whole.
+            text = "\n".join(lines[:span[0]] + lines[span[1] + 1:])
             util.atomic_write_bytes(path, text.encode("utf-8"))
         block = _entry_folder(d, t["head"], t["rows"])
         lines = text.split("\n")
@@ -1676,7 +1713,7 @@ def _roll_folder(c, d, v, p, root):
             text = "\n".join(lines[:at]) + "\n" + block + "\n".join(lines[at:])
             util.atomic_write_bytes(path, text.encode("utf-8"))
         else:
-            # At the bottom: only added to the end of the file, never written again.
+            # At the bottom: only added to the end of the file (one write), never written again.
             with open(path, "ab") as f:
                 f.write((("" if text.endswith("\n") or not text else "\n") + block).encode("utf-8", "replace"))
         added += 1
@@ -1686,27 +1723,20 @@ def _roll_folder(c, d, v, p, root):
 def unroll_folder(root, d):
     """Takes this call's blocks out of the rolling notes in a folder. True when none is left."""
     mark = rollup.entry_marker(d)
-    start, end = _comment(mark), _comment("end " + mark)
     ok = True
-    try:
-        files = list(_rolling_files(root))
-    except Unsure:
-        return False
-    for path in files:
+    for path in _rolling_files(root):
+        if path is None:
+            return False
         try:
-            text = _read(path)
-        except (Unsure, OSError):
+            lines = _read(path).split("\n")
+            span = _block_span(lines, mark)
+        except (Unsure, OSError, RuntimeError):
             ok = False
             continue
-        lines = text.split("\n")
-        if start not in lines:
+        if not span:
             continue
-        i = lines.index(start)
-        j = lines.index(end, i) if end in lines[i:] else len(lines) - 1   # cut short: to the end
-        if i > 0 and not lines[i - 1].strip():
-            i -= 1
         try:
-            util.atomic_write_bytes(path, "\n".join(lines[:i] + lines[j + 1:]).encode("utf-8"))
+            util.atomic_write_bytes(path, "\n".join(lines[:span[0]] + lines[span[1] + 1:]).encode("utf-8"))
         except OSError:
             ok = False
     return ok
@@ -1718,12 +1748,17 @@ def unroll(c, d, before, dest=None):
     True when there is nothing left of it (or nothing was there)."""
     dest = dest if isinstance(dest, dict) else {}
     if before.get("type") == "folder":
-        root = dest.get("path") if isinstance(dest.get("path"), str) and dest["path"].strip() else ""
-        root = os.path.realpath(os.path.expanduser(root.strip())) if root else ""
-        if not root:
-            w = before.get("where")
-            root = os.path.dirname(os.path.realpath(w)) if isinstance(w, str) and w else ""
-        return not root or not os.path.isdir(root) or unroll_folder(root, d)
+        roots = []
+        if isinstance(dest.get("path"), str) and dest["path"].strip():
+            roots.append(os.path.realpath(os.path.expanduser(dest["path"].strip())))
+        w = before.get("where")
+        if isinstance(w, str) and w:
+            roots.append(os.path.dirname(os.path.realpath(w)))   # where it went: the path may have changed since
+        ok = True
+        for root in dict.fromkeys(roots):
+            if os.path.isdir(root):
+                ok = unroll_folder(root, d) and ok
+        return ok
     if before.get("type") == "apple-notes":
         if not rollup.on(dest):
             return True   # off for that destination (or it is gone): nothing was rolled that can be found
@@ -1731,28 +1766,51 @@ def unroll(c, d, before, dest=None):
     return True
 
 
+UNROLL_PENDING = ".unroll-pending.json"
+
+
 def unroll_delivered(c, d, state, dests):
     """Before a call goes out again (its type changed, or a rejoined part joined it): its blocks come
-    out of the rolling notes of every folder or Notes destination in `state` (.delivered.json):
-    from a place it no longer goes to (not in `dests`), so nothing of it stays there; from one it
-    still goes to, so they are written again with what the call holds now. Not from Notes with
-    checklists it still goes to: taking one out through AppleScript turns the note's checklists
-    into bullets, so the block stays as first written there."""
-    settings = c.get("destinations") if isinstance(c.get("destinations"), dict) else {}
+    out of the rolling notes of the folder and Notes destinations in `state` (.delivered.json): from
+    a place it no longer goes to (not in `dests`), so nothing of it stays there; from a folder it
+    still goes to, so they are written again with what the call holds now. A Notes destination it
+    still goes to keeps the block as first written: taking it out sets the note's whole body
+    through AppleScript (turning its checklists into bullets). One that fails is kept in
+    UNROLL_PENDING and tried again by deliver(), before that destination gets anything new."""
+    pending = _json(d, UNROLL_PENDING)
+    pending = pending if isinstance(pending, dict) else {}
     for n, v in state.items():
-        dest = settings.get(n) if isinstance(settings.get(n), dict) else {}
         if not isinstance(v, dict) or v.get("type") not in ("folder", "apple-notes"):
             continue
-        if n in dests and v.get("type") == "apple-notes" and dest.get("checklists") is True:
+        if n in dests and v.get("type") == "apple-notes":
+            continue
+        pending[n] = {k: v[k] for k in ("type", "where") if k in v}
+    _unroll_pending(c, d, pending)
+
+
+def _unroll_pending(c, d, pending):
+    """Tries each pending removal (name → its .delivered.json entry); keeps the ones that failed.
+    Returns their names."""
+    settings = c.get("destinations") if isinstance(c.get("destinations"), dict) else {}
+    left = {}
+    for n, v in pending.items():
+        if not isinstance(v, dict):
             continue
         try:
-            gone = unroll(c, d, v, dest)
+            gone = unroll(c, d, v, settings.get(n))
         except Exception as e:
             gone = False
             print(f"could not take the call's blocks out of the rolling notes in {n}: {type(e).__name__}", file=sys.stderr)
         if not gone:
+            left[n] = v
             print(f"could not take the call's blocks out of the rolling notes in {n} (action items, people): "
-                  "remove them there", file=sys.stderr)
+                  "tried again later", file=sys.stderr)
+    path = os.path.join(d, UNROLL_PENDING)
+    if left:
+        util.atomic_write_json(path, left, indent=1, ensure_ascii=False)
+    elif os.path.exists(path):
+        os.remove(path)
+    return set(left)
 
 
 SEND = {"folder": to_folder, "webhook": to_webhook, "apple-notes": to_apple_notes}
@@ -1764,6 +1822,12 @@ def deliver(c, d, again=False):
     """Deliver the call to each destination not done yet. Returns True when nothing is left to try
     (every one went through, or failed for good; `again` tries those once more)."""
     pend = os.path.join(d, PENDING)
+    # Blocks still to be taken out of rolling notes (a type change or a rejoin that couldn't): first,
+    # and that destination gets nothing new until they are.
+    blocked = set()
+    if os.path.exists(os.path.join(d, UNROLL_PENDING)):
+        p = _json(d, UNROLL_PENDING)
+        blocked = _unroll_pending(c, d, p if isinstance(p, dict) else {})
     got = due(c, d)
     state = _json(d, STATE)
     state = state if isinstance(state, dict) else {}
@@ -1773,6 +1837,9 @@ def deliver(c, d, again=False):
             util.atomic_write_json(os.path.join(d, STATE), {k: v for k, v in state.items()
                                                             if isinstance(v, dict) and v.get("ok") is True},
                                    indent=1, ensure_ascii=False)
+        if blocked:
+            open(pend, "w").close()   # tried again later, like a failed delivery
+            return False
         if os.path.exists(pend):
             os.remove(pend)
         return True
@@ -1781,7 +1848,7 @@ def deliver(c, d, again=False):
     state = {k: v for k, v in state.items() if k in dests}
     # Marked first: if anything below crashes, the app still knows a delivery is owed.
     open(pend, "w").close()
-    ok = True
+    ok = not blocked   # a removal still owed, even for a place it no longer goes to: tried again later
     for name, v in dests.items():
         before = state.get(name) if isinstance(state.get(name), dict) else {}
         if before.get("ok") is True:
@@ -1789,6 +1856,12 @@ def deliver(c, d, again=False):
         if before.get("final") is True and not again and before.get("settings") == _mark(name, v):
             continue   # refused for good with these same settings: still shown as failed, not tried again
         now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        if name in blocked:
+            ok = False
+            state[name] = {"ok": False, "type": v["type"], "at": now,
+                           "error": "this call's old blocks are still in the rolling notes (tried again later)",
+                           **{k: before[k] for k in ("where", "id", "sent") if before.get(k)}}
+            continue
         try:
             res = SEND[v["type"]](c, d, name, v, before)
             state[name] = {"ok": True, "type": v["type"], "at": now, **res, "to": target_mark(v)}
