@@ -175,7 +175,7 @@ def main():
             [claude, "-p", user, "--model", model, "--system-prompt", system,
              *ai.no_tools(), "--setting-sources", "project",
              "--no-session-persistence", "--max-turns", "1", "--output-format", "json"],
-            cwd=work, env=ai.env(claude, **ai.NO_MCP_ENV), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60 if mode == "explain" else 90)
+            cwd=work, env=ai.env(claude, CALLREC_ROLE=mode, **ai.NO_MCP_ENV), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60 if mode == "explain" else 90)
         if call_dir:
             usage.record_output(call_dir, mode, r.stdout, claude)
         answer, failed = usage.result_text(r.stdout)

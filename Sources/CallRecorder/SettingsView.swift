@@ -155,6 +155,18 @@ struct LocalModelCard: View {
     @State private var server = "ollama"
     @State private var url = ""
     @State private var vision = false
+    @State private var cloudTasks = Set<String>()
+    @State private var confirmCloud = false
+    private static let tasks = [
+        ("analysis", "Separate call analysis"), ("filing", "Filing, including combined analysis and filing"),
+        ("refile", "Re-filing"), ("explain", "Live explanation"), ("summarize", "Live summary")
+    ]
+
+    private var disclosure: String {
+        let selected = Self.tasks.filter { cloudTasks.contains($0.0) }.map { $0.1 }.joined(separator: ", ")
+        return "OpenAI will receive transcript text and task context off this Mac for these tasks on future and waiting calls: " +
+            selected + ". This may include the full transcript, names, screenshots and tool results. Work already running continues."
+    }
     @State private var note = ""
 
     private func load() {
@@ -165,6 +177,7 @@ struct LocalModelCard: View {
         else if v.lowercased() == "lmstudio" { server = "lmstudio" }
         else { server = "url"; url = v }
         vision = (s["localVision"] as? Bool) ?? false
+        cloudTasks = Set(s["codexCloudTasks"] as? [String] ?? []).intersection(Self.tasks.map { $0.0 })
     }
 
     /// The same rule as codex_shim.LOCAL_URL: http(s), a host, no user:password@.
@@ -177,19 +190,24 @@ struct LocalModelCard: View {
     private func save() {
         let m = name.trimmingCharacters(in: .whitespaces)
         let where_ = server == "url" ? url.trimmingCharacters(in: .whitespaces) : server
-        // Turning it off (no name) always saves; a model needs a server that is one, or the calls
-        // would stop (the pipeline refuses to fall back to OpenAI).
         if !m.isEmpty && server == "url" && !LocalModelCard.serverAddress(where_) {
             note = "Give the server's address, like http://localhost:8080/v1"
             return
         }
-        var ok = Config.set("localVision", vision) && Config.set("localModel", m)
-        if !m.isEmpty || server != "url" { ok = Config.set("localServer", where_) && ok }
-        // A local model runs through Codex: picking one is choosing Codex (and calls waiting on a
-        // sign-in go again).
+        if m.isEmpty && !cloudTasks.isEmpty {
+            note = "Set a default local model, or clear the exceptions before switching all tasks to OpenAI."
+            return
+        }
+        var values: [String: Any] = ["localVision": vision, "localModel": m, "codexCloudTasks": cloudTasks.sorted()]
+        if !m.isEmpty || server != "url" { values["localServer"] = where_ }
+        guard Config.setMany(values) else {
+            note = "Could not save local model settings."
+            return
+        }
         if !m.isEmpty && AI.provider != .openai { model.actions.chooseAI(.openai) }
-        note = !ok ? "Couldn't save: check the settings file" : m.isEmpty ? "Off: Codex uses OpenAI's models"
-            : "Saved: \(m) writes your notes, with the limits above. Run Check everything to test it."
+        note = m.isEmpty ? "Local model off. Codex uses OpenAI for all tasks."
+            : cloudTasks.isEmpty ? "Saved. Codex uses the configured local server for all tasks."
+            : "Saved. Codex uses OpenAI for the selected tasks."
     }
 
     var body: some View {
@@ -217,11 +235,31 @@ struct LocalModelCard: View {
                 if server == "url" { TextField("http://localhost:8080/v1", text: $url).frame(maxWidth: 220) }
             }
             Toggle("The model can see images (screenshots from the call)", isOn: $vision)
+            if !name.trimmingCharacters(in: .whitespaces).isEmpty || !cloudTasks.isEmpty {
+                DisclosureGroup("Use OpenAI through Codex for selected tasks") {
+                    Note("Other tasks keep using your local server. Cloud tasks need a Codex sign-in and keep the same tool permissions.")
+                    ForEach(Self.tasks, id: \.0) { key, label in
+                        Toggle(label, isOn: Binding(get: { cloudTasks.contains(key) }, set: { enabled in
+                            if enabled { cloudTasks.insert(key) } else { cloudTasks.remove(key) }
+                            note = ""
+                        }))
+                    }
+                    Button("Clear cloud selections") { cloudTasks.removeAll(); note = "" }
+                }
+                if !cloudTasks.isEmpty { Note(disclosure) }
+            }
             HStack {
-                Button("Save") { save() }.buttonStyle(.bordered)
+                Button("Apply") {
+                    if cloudTasks.isEmpty || name.trimmingCharacters(in: .whitespaces).isEmpty { save() }
+                    else { confirmCloud = true }
+                }.buttonStyle(.bordered)
                 if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
             }
         }
+        .alert("Allow these tasks to send call data to OpenAI?", isPresented: $confirmCloud) {
+            Button("Cancel", role: .cancel) {}
+            Button("Apply cloud tasks") { save() }
+        } message: { Text(disclosure) }
         .onAppear(perform: load)
     }
 }

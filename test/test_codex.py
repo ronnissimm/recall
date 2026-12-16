@@ -944,6 +944,61 @@ def test_local_model_args(monkeypatch):
             assert a[0] == "-c" and a[1].startswith("model_providers.callrec_local=") and "http://localhost:11434/v1" in a[1]
 
 
+@pytest.mark.parametrize("role", ["analysis", "filing", "refile", "explain", "summarize"])
+def test_only_selected_codex_task_uses_cloud(monkeypatch, role):
+    c = {"localModel": "on-device", "codexCloudTasks": [role], "openaiModel": "cloud"}
+    o = codex_shim.parse(["-p", "test"])
+    for task in [*codex_shim.CLOUD_TASKS, "other"]:
+        monkeypatch.setenv("CALLREC_ROLE", task)
+        args = codex_shim.model_args(o, c)
+        if task == role:
+            assert args == ["-m", "cloud"]
+        else:
+            assert args[-2:] == ["-m", "on-device"]
+    monkeypatch.setenv("CALLREC_ROLE", role)
+    assert codex_shim.model_args(codex_shim.parse([]), c)[-1] == "on-device"
+    assert codex_shim.model_args(o, {**c, "codexCloudTasks": []})[-1] == "on-device"
+    with pytest.raises(SystemExit, match="disabled"):
+        codex_shim.model_args(o, {**c, "externalAccessApproved": False})
+
+
+@pytest.mark.parametrize("tasks", [True, "analysis", ["analysis", "other"], {"analysis": True}, [1], None])
+def test_invalid_cloud_choice_stops_processing(monkeypatch, tasks):
+    monkeypatch.setenv("CALLREC_ROLE", "analysis")
+    with pytest.raises(SystemExit, match="codexCloudTasks"):
+        codex_shim.model_args(codex_shim.parse(["-p", "test"]), {"localModel": "q", "codexCloudTasks": tasks})
+
+
+def test_cloud_choice_requires_a_local_default():
+    with pytest.raises(SystemExit, match="default local model"):
+        codex_shim.model_args(codex_shim.parse(["-p", "test"]), {"codexCloudTasks": ["analysis"]})
+
+
+def test_cloud_choice_keeps_local_tool_restrictions(fake_codex, monkeypatch, tmp_path):
+    monkeypatch.setenv("CALLREC_ROLE", "analysis")
+    c = {"localModel": "on-device", "codexCloudTasks": ["analysis"], "openaiModel": "cloud"}
+    o = codex_shim.parse(["-p", "test", "--settings", json.dumps(
+        session_settings.analysis_settings("calls/c1", "/py", "/p/w.py", "", True)),
+        "--tools", session_settings.analysis_tools(True), "--strict-mcp-config"])
+    args = codex_shim.build(o, fake_codex, {}, False, str(tmp_path), c)
+    assert "cloud" in args and "on-device" not in args and not codex_shim.PLAN["apps"]
+    spec = json.loads((tmp_path / "spec.json").read_text())
+    assert "search" not in spec and "web_search" not in spec["tools"] and spec["no_images"]
+
+
+def test_cloud_task_does_not_use_stale_approval(fake_codex, monkeypatch, tmp_path):
+    c = {"localModel": "on-device", "codexCloudTasks": ["analysis"]}
+    monkeypatch.setenv("CALLREC_ROLE", "analysis")
+    monkeypatch.setattr(codex_shim, "config", lambda: c)
+    monkeypatch.setattr(codex_shim, "build", lambda *args: [])
+    path = tmp_path / "config.json"
+    monkeypatch.setenv("CALLREC_CONFIG", str(path))
+    for text in ("{", json.dumps({**c, "codexCloudTasks": []})):
+        path.write_text(text)
+        with pytest.raises(SystemExit, match="settings changed or unavailable"):
+            codex_shim.run_print(codex_shim.parse(["-p", "test"]), fake_codex, {}, str(tmp_path))
+
+
 def test_local_config_check():
     import cfg
     assert not cfg.check({"aiProvider": "openai", "localModel": "gpt-oss:20b", "localServer": "lmstudio", "localVision": True})

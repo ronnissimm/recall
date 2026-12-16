@@ -1053,11 +1053,27 @@ def local_status(loc, timeout=5):
     return False, f"{want} isn't on the server (it has {', '.join(sorted(ids)[:5])}): pull it, or pick one of those"
 
 
+CLOUD_TASKS = ("analysis", "filing", "refile", "explain", "summarize")
+
+
+def cloud_task(o, c):
+    tasks = c.get("codexCloudTasks", [])
+    if not isinstance(tasks, list) or any(task not in CLOUD_TASKS for task in tasks):
+        raise SystemExit("codex-claude: invalid codexCloudTasks selection")
+    if tasks and not local(c):
+        raise SystemExit("codex-claude: cloud exceptions need a valid default local model")
+    selected = bool(o.get("print") and os.environ.get("CALLREC_ROLE") in tasks)
+    if selected and (c.get("externalAccessApproved", True) is not True or c.get("llmBackend")):
+        raise SystemExit("codex-claude: external processing is disabled")
+    return selected
+
+
 def model_args(o, c):
+    if local_problem(c):
+        raise SystemExit("codex-claude: " + local_problem(c))
+    use_cloud = cloud_task(o, c)
     loc = local(c)
-    if loc:
-        # One model for every step: a local server serves what it has, and reasoning effort is only
-        # understood by some local models.
+    if loc and not use_cloud:
         return local_args(loc)
     want = one(o, "--model")
     fast = one(o, "--max-turns") == "1"
@@ -1107,8 +1123,8 @@ def name_note(p):
     return "Where these instructions name a tool, it may have another name here:\n" + "\n".join(rows[:60])
 
 
-def build(o, codex, env, interactive, work):
-    c = config()
+def build(o, codex, env, interactive, work, c=None):
+    c = config() if c is None else c
     strict = o.get("--strict-mcp-config") or os.environ.get("ENABLE_CLAUDEAI_MCP_SERVERS") == "false"
     # No MCP tool can be used (plan() drops them all): don't ask every server for its state.
     servers = {} if strict and not interactive else user_servers(codex, env)
@@ -1207,12 +1223,24 @@ def _stop(sig, _frame):
 
 def run_print(o, codex, env, work):
     global CHILD
-    if not test_args() and not local_requested(config()) and not (env.get("OPENAI_API_KEY") or env.get("CODEX_API_KEY")):
+    c = config()
+    selected = cloud_task(o, c)
+    if not test_args() and (selected or not local_requested(c)) and not (env.get("OPENAI_API_KEY") or env.get("CODEX_API_KEY")):
         r = subprocess.run([codex, "login", "status"], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         if r.returncode != 0:
             print("Codex is not logged in: run `codex login` (Call Recorder menu → Sign in…)", file=sys.stderr)
             return 1
-    args = build(o, codex, env, False, work)
+    args = build(o, codex, env, False, work, c)
+    if selected:
+        # Never grant a cloud exception from config.last-good.json or a stale selection.
+        import cfg
+        try:
+            with open(cfg.config_path()) as f:
+                current = json.load(f)
+        except (ValueError, OSError):
+            current = None
+        if current != c:
+            raise SystemExit("codex-claude: cloud task settings changed or unavailable, try again")
     out = os.path.join(work, "last.txt")
     prompt = o["prompt"] or ""
     argv = [codex, "exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check", "--color", "never",
