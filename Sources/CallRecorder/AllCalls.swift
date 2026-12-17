@@ -123,11 +123,17 @@ struct AllCallsView: View {
     @State private var query = ""
     @State private var type = ""
     @State private var shown = 50
+    /// Bumped by each full read: a row refresh begun before it doesn't write older rows back.
+    @State private var generation = 0
+    @State private var refreshing = false
 
     /// What makes the whole list read again: a call added or one of Home's newest changing, a type
     /// or place change starting or ending, another recordings folder. Older rows on screen are read
     /// again at each refresh of the window (refreshVisible), so their buttons stay true.
-    private struct Reload: Equatable { let calls: [URL]; let refiling: Set<URL>; let folder: URL }
+    private struct Reload: Equatable { let calls: [String]; let refiling: Set<URL>; let folder: URL }
+    /// Home's newest calls by what search reads of them (a call filed gets its title and type),
+    /// not by what changes all the time while one is filed (its token count).
+    private var newest: [String] { model.calls.map { "\($0.id.path)|\($0.title)|\($0.callType)|\($0.state)" } }
 
     private var found: [CallSearch.Entry] { CallSearch.filter(entries ?? [], query: query, type: type) }
 
@@ -190,7 +196,7 @@ struct AllCallsView: View {
         .onChange(of: shown) { _, _ in watchVisible() }
         .onReceive(model.refreshed) { refreshVisible() }
         .onDisappear { model.watchedCalls = [] }
-        .task(id: Reload(calls: model.calls.map(\.id), refiling: model.refiling.union(model.refilingElsewhere), folder: model.folder)) {
+        .task(id: Reload(calls: newest, refiling: model.refiling.union(model.refilingElsewhere), folder: model.folder)) {
             // Read off the main thread (a folder with years of calls); the list shown stays until
             // then, and a read that is no longer wanted (the folder changed again) stops early.
             let root = model.folder
@@ -204,6 +210,7 @@ struct AllCallsView: View {
                 }.value
             } onCancel: { stop.set() }
             guard let read, !Task.isCancelled else { return }
+            generation += 1
             entries = read
             types = CallSearch.types(model.typeChoices, read)
             // A type no call has any more (its last call changed): back to All types.
@@ -221,9 +228,13 @@ struct AllCallsView: View {
     /// Read the rows on screen again (at most `shown`): what happened to an older call since (filed,
     /// its type changed, Team or Private answered, deleted in Finder) shows without reading every call.
     private func refreshVisible() {
-        guard let entries else { return }
-        let ids = found.prefix(shown).map(\.id)
+        guard entries != nil, !refreshing else { return }
+        // The first rows on screen, at most 60: a long page's lower rows are brought up to date by
+        // the next full read.
+        let ids = found.prefix(min(shown, 60)).map(\.id)
         guard !ids.isEmpty else { return }
+        let started = generation
+        refreshing = true
         let live = model.now.liveDir
         let isFiling = model.actions.isFiling
         Task {
@@ -238,13 +249,18 @@ struct AllCallsView: View {
                 }
                 return out
             }.value
-            guard var now = self.entries, now.map(\.id) == entries.map(\.id) else { return }
+            refreshing = false
+            guard started == generation, var now = self.entries else { return }
             var changed = false
             for (d, e) in fresh {
                 guard let i = now.firstIndex(where: { $0.id == d }) else { continue }
                 if let e { if now[i] != e { now[i] = e; changed = true } } else { now.remove(at: i); changed = true }
             }
-            if changed { self.entries = now }
+            if changed {
+                self.entries = now
+                types = CallSearch.types(model.typeChoices, now)
+                watchVisible()
+            }
         }
     }
 }
