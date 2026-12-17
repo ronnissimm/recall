@@ -153,11 +153,15 @@ def why_not(d):
     return ""
 
 
-def filed_type(d):
-    """The type the call was filed as (result.json), or ""."""
+def filed_type(d, c=None):
+    """The type the call was filed as (result.json), when the settings still have it, or ""."""
+    import refile
     res = _json(os.path.join(d, "result.json"), None)
     t = str(res.get("call_type") or "").strip() if isinstance(res, dict) else ""
-    return t if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", t) and t.casefold() != "unknown" else ""
+    try:
+        return t if t and t.casefold() != "unknown" and "\n" not in t and len(t) <= 100 and refile.known(c if c is not None else cfg.load(), t) else ""
+    except Exception:
+        return ""
 
 
 def config_for(c, which, model):
@@ -222,11 +226,20 @@ def scrub(text, ranges):
     nothing quoted (a quote can be from a cut line while the line is timed after it, as "replied
     after 2 s to: ..." is): a line is cut off at its first double quote."""
     out = []
+    open_quote = False   # a quote that runs on to the next line: that line goes too
     for line in text.splitlines(keepends=True):
-        m = ANY_TS.search(line)
-        if m and _in(_secs(m.group(1)), ranges):
+        if open_quote:
+            open_quote = line.count('"') % 2 == 0
             continue
+        if line.lstrip().startswith("|"):
+            # A table row (talk time per speaker): kept, without the time of a cut line in it.
+            line = ANY_TS.sub(lambda m: "(left out)" if _in(_secs(m.group(1)), ranges) else m.group(0), line)
+        else:
+            m = ANY_TS.search(line)
+            if m and _in(_secs(m.group(1)), ranges):
+                continue
         if '"' in line:
+            open_quote = line.count('"') % 2 == 1
             line = line[:line.index('"')].rstrip() + " [quote left out]\n"
         out.append(line)
     return "".join(out)
@@ -455,7 +468,7 @@ def keep(c, d, which=""):
             util.atomic_write_json(os.path.join(staged, "speakers.json"), old, indent=1, ensure_ascii=False)
         pid = refile.page_id(d)
         # Filed again as the same type: not guessed again from the new notes (refile.py keeps .call-type).
-        filed = filed_type(d)
+        filed = filed_type(d, c)
         if filed and not os.path.lexists(os.path.join(d, ".call-type")):
             util.atomic_write_bytes(os.path.join(d, ".call-type"), (filed + "\n").encode(), mode=0o600)
         import merge_parts

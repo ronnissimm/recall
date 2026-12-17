@@ -267,3 +267,10 @@ def test_the_session_can_be_stopped_with_sigterm(redo, conf, tmp_path, monkeypat
     d = call(tmp_path)
     redo.run(redo.cfg.load(), d, "claude", "", "")
     assert open(os.path.join(redo.work(d), "output.json")).read().strip() == "False"
+
+
+def test_scrub_keeps_talk_time_rows_and_drops_quotes_over_two_lines(redo):
+    text = ('| Speaker | Share | Longest turn |\n| Maya | 40% | 00:20 |\n'
+            '- 00:50 Alex replied to: "first part\nsecond part"\n- after\n')
+    out = redo.scrub(text, [(15, 30)])
+    assert "| Maya | 40% | (left out) |" in out and "second part" not in out and "- after" in out
