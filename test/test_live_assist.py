@@ -2,7 +2,6 @@ import io
 import json
 from pathlib import Path
 import sys
-import threading
 from unittest.mock import Mock
 
 import pytest
@@ -66,9 +65,12 @@ def test_feed_never_writes_through_a_link(tmp_path):
     target.write_text("keep")
     (tmp_path / "live").mkdir()
     (tmp_path / "live" / "feed.jsonl").symlink_to(target)
-    with pytest.raises(OSError):
-        live.Feed("c", path=str(tmp_path / "live" / "feed.jsonl"))
-    assert target.read_text() == "keep"
+    events = []
+    feed = live.Feed("c", path=str(tmp_path / "live" / "feed.jsonl"), emit=events.append)
+    feed.close()
+    assert target.read_text() == "keep"   # the link itself was replaced, never written through
+    assert not (tmp_path / "live" / "feed.jsonl").is_symlink()
+    assert events == []
 
 
 def test_feed_command_gets_the_same_lines(tmp_path):
@@ -109,3 +111,49 @@ def test_slow_command_skips_lines_without_blocking(tmp_path, monkeypatch):
 def test_bad_arguments_report_an_error(capsys):
     assert live.main(["--feed"]) == 1
     assert json.loads(capsys.readouterr().out) == {"kind": "error"}
+
+
+def test_an_old_worker_never_writes_into_a_new_feed(tmp_path):
+    path = str(tmp_path / "live" / "feed.jsonl")
+    old = live.Feed("one", path=path)
+    new = live.Feed("two", path=path)
+    old.close()   # an earlier worker finishing after the next one started
+    new.close()
+    rows = [json.loads(x) for x in open(path).read().splitlines()]
+    assert [(r["kind"], r.get("call")) for r in rows] == [("start", "two"), ("end", None)]
+
+
+def test_unwritable_feed_and_bad_program_are_reported(tmp_path):
+    blocked = tmp_path / "live"
+    blocked.write_text("not a folder")
+    events = []
+    feed = live.Feed("c", str(tmp_path / "missing"), path=str(blocked / "feed.jsonl"), emit=events.append)
+    feed.line({"track": "mic", "start": 0, "end": 1, "text": "x"})
+    feed.close()
+    assert events == [{"kind": "feed-failed"}, {"kind": "program-failed"}]
+
+
+def test_sigterm_during_close_keeps_the_end_line(tmp_path):
+    import os
+    import signal
+    import subprocess
+    import textwrap
+    home = tmp_path / "home"
+    (home / "Library" / "Application Support" / "CallRecorder").mkdir(parents=True)
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    (stub / "live_speech.py").write_text("class Speech:\n    def feed(self, *a):\n        return []\n")
+    script = textwrap.dedent(f"""
+        import sys; sys.path.insert(0, {str(stub)!r}); sys.argv = ['live_assist.py', '--feed', 'c']
+        import runpy; runpy.run_path({str(Path(live.__file__))!r}, run_name='__main__')
+    """)
+    env = dict(os.environ, HOME=str(home), CALLREC_CONFIG=str(tmp_path / "none.json"))
+    for _ in range(5):
+        p = subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+        assert p.stdout.readline()   # ready
+        p.stdin.close()
+        p.send_signal(signal.SIGTERM)
+        p.wait(20)
+        feed = home / "Library" / "Application Support" / "CallRecorder" / "live" / "feed.jsonl"
+        kinds = [json.loads(x)["kind"] for x in feed.read_text().splitlines()]
+        assert kinds == ["start", "end"]

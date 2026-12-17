@@ -33,16 +33,33 @@ extension AppController {
     }
 
     /// The recording stopped: the panel closes, the worker stops, and the feed file goes a little
-    /// later, so a tool following it reads the last lines and the end line first.
+    /// later, so a tool following it reads the last lines and the end line first. Also at launch
+    /// and quit (applicationDidFinishLaunching, applicationWillTerminate), for a recording cut short.
     func endLive() {
         livePanel.close()
         let fed = liveLines?.everFed ?? false
         liveLines?.end()
         liveLines = nil
         guard fed else { return }
+        LiveSession.endings += 1
+        let ending = LiveSession.endings
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
-            guard let self, self.liveLines?.feeding != true else { return }
-            try? FileManager.default.removeItem(at: LiveSession.feedFile)
+            // Only this recording's file: not once another recording has fed or ended since.
+            guard let self, LiveSession.endings == ending, self.liveLines?.everFed != true else { return }
+            LiveSession.removeFeedFile()
+        }
+    }
+
+    /// The setting turned off during a recording stops its feed now; a new program takes over now.
+    func liveFeedSettingChanged() {
+        guard let s = liveLines, s.feeding else { return }
+        let c = Config.peek()
+        if !c.liveFeed {
+            s.setFeeding(false)
+            Log.write("live feed turned off in Settings: stopped for this call")
+        } else if c.liveFeedCommand != s.program {
+            s.restartFeed()
+            Log.write("live feed program changed: restarted for this call")
         }
     }
 
@@ -85,6 +102,9 @@ final class LivePanel: NSObject, NSWindowDelegate {
 
 final class LiveSession: ObservableObject {
     static var feedFile: URL { Config.supportDir.appendingPathComponent("live/feed.jsonl") }
+    /// Recordings whose feed ended: the delayed delete removes only the last one's file.
+    static var endings = 0
+    static func removeFeedFile() { try? FileManager.default.removeItem(at: feedFile) }
 
     struct Turn: Identifiable {
         let id: Int
@@ -112,6 +132,8 @@ final class LiveSession: ObservableObject {
     @Published private(set) var feeding = false
     private(set) var viewing = false
     private(set) var everFed = false
+    /// The program the running feed was started with (live_assist.py reads liveFeedCommand at its start).
+    private(set) var program = ""
     private var running = false, runningFeed = false
     /// Each worker counts its lines from 1 and its times from 0: kept apart and in one timeline.
     private var generation = 0
@@ -143,6 +165,9 @@ final class LiveSession: ObservableObject {
 
     func retry() { if viewing || feeding { start() } }
 
+    /// The worker reads the feed's program when it starts: start it again to use a new one.
+    func restartFeed() { if feeding { start() } }
+
     func end() {
         viewing = false
         feeding = false
@@ -167,6 +192,7 @@ final class LiveSession: ObservableObject {
         runningFeed = feeding
         stopped = false
         workerStarted = Date()
+        if feeding { program = Config.peek().liveFeedCommand }
         status = "Starting local transcription"
         feed.start(mic: mic, system: system, arguments: feeding ? ["--feed", call] : [],
                    onLine: { [weak self] in self?.receive($0) },
@@ -177,7 +203,11 @@ final class LiveSession: ObservableObject {
         running = false
         stopped = true
         status = "Transcription stopped. Check the installed Whisper model."
-        if feeding { Log.write("live feed stopped: the live transcription worker ended") }
+        if feeding {
+            // Said once, and the menu offers Resume: it doesn't claim to feed while nothing runs.
+            feeding = false
+            Log.write("live feed stopped: the live transcription worker ended")
+        }
     }
 
     func receive(_ data: Data) {
@@ -186,13 +216,15 @@ final class LiveSession: ObservableObject {
         case "ready": status = feeding ? "Listening on this Mac · live feed on" : "Listening on this Mac"
         case "gap": if viewing { gaps += 1 }
         case "error": failed()
+        case "feed-failed": Log.write("live feed: couldn't write \(Self.feedFile.lastPathComponent); the panel goes on without it")
+        case "program-failed": Log.write("live feed: your program couldn't be started (it must be an executable file, a script starting with #!)")
         case "turn":
             guard viewing, let n = event.id, n > 0, n < 1 << 32, let raw = event.start, raw >= 0, raw < 1e9,
                   let track = event.track, ["mic", "system"].contains(track),
                   let text = event.text, !text.isEmpty else { return }
             let id = generation << 32 | n
             guard !turns.contains(where: { $0.id == id }) else { return }
-            let start = raw + max(0, workerStarted.timeIntervalSince(opened))
+            let start = max(0, raw + workerStarted.timeIntervalSince(opened))
             let index = turns.lastIndex(where: { $0.start <= start }).map { $0 + 1 } ?? 0
             turns.insert(Turn(id: id, start: start, track: track, text: text), at: index)
         default: break

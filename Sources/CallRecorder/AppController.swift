@@ -178,6 +178,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         let build = (try? String(contentsOf: Config.supportDir.appendingPathComponent("version"), encoding: .utf8))
             .map { String($0.prefix(12)).trimmingCharacters(in: .whitespacesAndNewlines) } ?? "unknown"
         Log.write("CallRecorder starting (pid \(getpid()); build \(build); macOS \(ProcessInfo.processInfo.operatingSystemVersionString))")
+        LiveSession.removeFeedFile()   // a call's lines left by a quit or crash during a recording
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         // Through the run loop, never from inside a main-queue block: terminate waits in a nested run
@@ -333,6 +334,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         settingsChanged: { [weak self] in
             self?.reloadShortcutsIfEdited()
             self?.showRecordingTime()
+            self?.liveFeedSettingChanged()
         },
         nextCall: { [weak self] in self?.nextCall() },
         showNextBrief: { [weak self] in self?.showNextBrief() },
@@ -1164,6 +1166,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        liveLines?.end()
+        LiveSession.removeFeedFile()
         discardHeld()
         stopBriefHelpers()
         // A live Explain / Summarize helper runs in a process group of its own: stop it with the app.

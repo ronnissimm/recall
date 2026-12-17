@@ -8,11 +8,13 @@ written to the call folder.
 
 With --feed (Settings → Recording → Live feed, the liveFeed key), each line is also given to
 the owner's own tools on this Mac, and never sent anywhere by this app:
-  - FEED_FILE (~/Library/Application Support/CallRecorder/live/feed.jsonl), owner-only, emptied
-    when a feed starts; the app deletes it a little after the recording stops;
+  - FEED_FILE (~/Library/Application Support/CallRecorder/live/feed.jsonl), owner-only, made anew
+    when a feed starts (follow it with tail -F); the app deletes it a little after the recording
+    stops, and at launch and quit;
   - the liveFeedCommand program, if set: started once, without a shell, the same JSON lines on
     its stdin. A slow program misses lines (a "skipped" count is sent next) and never holds up
-    transcription.
+    transcription. A file or program that fails is reported (feed-failed, program-failed) and
+    the rest goes on.
 Feed lines: {"kind": "start", "call", "at"}, {"kind": "line", "track", "start", "end", "text",
 "at"}, {"kind": "gap", "track"}, {"kind": "end", "at"}. start/end are seconds since the feed began.
 """
@@ -76,30 +78,41 @@ def feed_command(c):
 
 class Feed:
     """The owner's live feed: FEED_FILE plus their liveFeedCommand. Never raises into the
-    transcription: a feed that breaks stops feeding and transcription goes on."""
+    transcription: a part that breaks stops (and says so through `emit`), transcription goes on."""
 
-    def __init__(self, call, command=None, path=FEED_FILE):
+    def __init__(self, call, command=None, path=FEED_FILE, emit=lambda event: None):
         self.path = path
         self.file = None
         self.proc = None
         self.lines = queue.Queue(maxsize=QUEUE)
         self.skipped = 0
+        self.count = threading.Lock()
         self.writer = None
-        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        os.chmod(os.path.dirname(path), 0o700)
-        # O_NOFOLLOW: never write through a link someone left in the feed folder.
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        os.fchmod(fd, 0o600)
-        self.file = os.fdopen(fd, "w", encoding="utf-8")
+        try:
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            os.chmod(os.path.dirname(path), 0o700)
+            # A file of its own for each feed: an earlier worker still finishing keeps writing to the
+            # old one, now unlinked, never into this one. O_EXCL and O_NOFOLLOW: never through a
+            # link or into a pipe someone left at that path.
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            self.file = os.fdopen(fd, "a", encoding="utf-8")
+        except OSError:
+            self.file = None
+            emit({"kind": "feed-failed"})
         if command:
             try:
                 self.proc = subprocess.Popen([command], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                              stderr=subprocess.DEVNULL, cwd=os.path.dirname(path),
                                              start_new_session=True)
-                self.writer = threading.Thread(target=self._pipe, daemon=True)
+                self.writer = threading.Thread(target=self._pipe, args=(self.proc,), daemon=True)
                 self.writer.start()
             except OSError:
                 self.proc = None
+                emit({"kind": "program-failed"})
         self.send({"kind": "start", "call": call, "at": now()})
 
     def send(self, event):
@@ -118,27 +131,29 @@ class Feed:
                     self.lines.get_nowait()
                 except queue.Empty:
                     pass
-                self.skipped += 1
+                with self.count:
+                    self.skipped += 1
                 try:
                     self.lines.put_nowait(line)
                 except queue.Full:
                     pass
 
-    def _pipe(self):
+    def _pipe(self, proc):
         while True:
             line = self.lines.get()
             if line is None:
                 break
             try:
-                if self.skipped:
+                with self.count:
                     n, self.skipped = self.skipped, 0
-                    self.proc.stdin.write(json.dumps({"kind": "skipped", "lines": n}).encode() + b"\n")
-                self.proc.stdin.write(line.encode())
-                self.proc.stdin.flush()
+                if n:
+                    proc.stdin.write(json.dumps({"kind": "skipped", "lines": n}).encode() + b"\n")
+                proc.stdin.write(line.encode())
+                proc.stdin.flush()
             except (OSError, ValueError):
                 break
         try:
-            self.proc.stdin.close()
+            proc.stdin.close()
         except (OSError, ValueError):
             pass
 
@@ -154,18 +169,28 @@ class Feed:
             except OSError:
                 pass
             self.file = None
-        if self.proc:
+        proc, self.proc = self.proc, None
+        if not proc:
+            return
+        if proc.poll() is None and self.writer and self.writer.is_alive():
             try:
                 self.lines.put(None, timeout=END_WAIT)
             except queue.Full:
                 pass
-            if self.writer:
-                self.writer.join(END_WAIT)
-            try:
-                self.proc.wait(END_WAIT)
-            except subprocess.TimeoutExpired:
-                self.proc.terminate()
-            self.proc = None
+            self.writer.join(END_WAIT)
+        try:
+            proc.wait(END_WAIT)
+        except subprocess.TimeoutExpired:
+            # Its own session: stop the whole group, so nothing it started outlives the call.
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(proc.pid, sig)
+                    proc.wait(1)
+                    break
+                except (ProcessLookupError, PermissionError):
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
 
 
 def stream_audio(source, speech, emit, feed=None):
@@ -197,7 +222,7 @@ def main(argv):
     feed = None
     try:
         if argv[:1] == ["--feed"] and len(argv) == 2:
-            feed = Feed(os.path.basename(argv[1]), feed_command(cfg.load()))
+            feed = Feed(os.path.basename(argv[1]), feed_command(cfg.load()), emit=emit)
         elif argv:
             raise ValueError("Usage: live_assist.py [--feed <call folder name>]")
         from live_speech import Speech
@@ -211,6 +236,9 @@ def main(argv):
             pass
         return 1
     finally:
+        # The app closes stdin, then sends SIGTERM: once shutting down, a SIGTERM must not cut the
+        # end line (or the program's last lines) short. close() is bounded by END_WAIT.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         if feed:
             feed.close()
     return 0

@@ -1012,7 +1012,9 @@ struct LiveFeedRow: View {
         panel.allowsMultipleSelection = false
         panel.message = "Choose a program that reads the live lines (JSON, one per line) on its input"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard FileManager.default.isExecutableFile(atPath: url.path) else {
+        var dir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &dir), !dir.boolValue,
+              FileManager.default.isExecutableFile(atPath: url.path) else {
             note = "That file can't be run. Make it executable (chmod +x) and choose it again."
             return
         }
