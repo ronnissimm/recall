@@ -642,6 +642,8 @@ struct SettingRow<Control: View>: View {
 /// everything it reads about the guests.
 struct BeforeCallSettings: View {
     @ObservedObject var model: MainModel
+    @State private var hideDetails = Config.peek().hideBriefDetails
+    @State private var saveFailed = false
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             CalendarCard(model: model, list: model.integrations)
@@ -650,6 +652,20 @@ struct BeforeCallSettings: View {
                             title: "Join card and brief",
                             note: "A card to join each meeting, and a short brief on who you're meeting when the call starts.",
                             hidden: ["google-calendar"])
+            Card {
+                SettingRow(title: "Hide details in automatic briefs",
+                           detail: "New brief popups hide names and details until you click Show details. Briefs you open yourself and saved notes stay the same.") {
+                    Toggle("Hide details in automatic briefs", isOn: Binding(get: { hideDetails }, set: { value in
+                        saveFailed = !Config.set("hideBriefDetails", value)
+                        if !saveFailed {
+                            hideDetails = value
+                            model.actions.settingsChanged()
+                        }
+                    })).toggleStyle(.switch).labelsHidden().controlSize(.small)
+                }
+                if saveFailed { Text("Couldn’t save the brief setting.").foregroundStyle(.orange) }
+            }
+            .onAppear { hideDetails = Config.peek().hideBriefDetails }
         }
     }
 }

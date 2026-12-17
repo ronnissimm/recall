@@ -241,6 +241,8 @@ struct Config: Codable {
     /// shown at its start. Off (the default): only meetings with a video link (MeetingLink; and calls
     /// recorded) get one.
     var briefNoLink = false
+    /// Keep automatic brief cards folded until the owner asks to see the details.
+    var hideBriefDetails = false
     /// How long the call app may go quiet (mic released) before the recording stops: long enough for
     /// a blip (AirPods connecting, a mic switch, a reconnect), short enough that leaving a call ends
     /// its recording at once. A rejoin of the same meeting is added to the same call (CallParts), so

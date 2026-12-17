@@ -102,6 +102,8 @@ struct CardContent {
     /// Boxes to tick before pressing a button (the "before it's shared" card): the buttons read them.
     var choices: CardChoices? = nil
     var footer: String = ""
+    /// The covered card has no private text in the view or its accessibility labels.
+    var reveal: (() -> CardContent)? = nil
     /// Buttons, the first one the main one (drawn filled, on the right). Pressing one closes the card.
     var actions: [CardAction] = []
     /// More actions, in the ⋯ menu beside the buttons.
@@ -151,6 +153,7 @@ final class CardModel: ObservableObject {
     var closable = true
     var onClose: () -> Void = {}
     var onKeep: () -> Void = {}
+    var onReveal: () -> Void = {}
     var onAction: (CardAction) -> Void = { _ in }
 
     init(_ content: CardContent) {
@@ -258,6 +261,9 @@ struct CardView: View {
             if !c.footer.isEmpty {
                 Text(c.footer).font(.system(size: 10.5)).foregroundStyle(.tertiary).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if c.reveal != nil {
+                Button("Show details") { model.onReveal() }.buttonStyle(.borderedProminent)
             }
             if !c.actions.isEmpty || !c.more.isEmpty {
                 ViewThatFits(in: .horizontal) {
@@ -645,6 +651,11 @@ final class PopupPanel: NSPanel {
 
         model.onClose = { [weak self] in self?.dismiss() }
         model.onKeep = { [weak self] in self?.keep() }
+        model.onReveal = { [weak self] in
+            guard let self, self.isShown, let details = self.model.content.reveal?() else { return }
+            self.touched = true
+            self.update(details, countdown: self.model.total)
+        }
         model.onAction = { [weak self] a in
             self?.touched = true
             self?.dismiss()
