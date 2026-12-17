@@ -174,3 +174,71 @@ def test_keep_waits_for_a_filing(redo, conf, tmp_path, fake_claude, monkeypatch)
     monkeypatch.setattr(refile, "lock", lambda d: None)
     assert redo.keep(redo.cfg.load(), d) == redo.EXIT_BUSY
     assert os.path.exists(os.path.join(d, ".filed"))
+
+
+CUT_CALL = {
+    "transcript.md": "[00:01] **Alex:** hello there\n\n[00:20] **Maya:** the merger is in March\n\n[00:40] **Alex:** good to know\n",
+    "audio_analysis.md": ("# Audio\n\n- 00:22 Maya replied after **3.0 s** (long silence) to: \"hello there\"\n"
+                          "- 00:41 Alex replied after **0.2 s** (quick reply) to: \"the merger is in March\"\n"
+                          "- 00:25 **Maya** started while **Alex** was still talking (0.5 s overlap): \"is in\"\n"
+                          "Speaking time: Alex 60%, Maya 40%\n"),
+    "frames/index.md": ("3 frames\n\n- 00-05.jpg\n- 00-25.jpg\n- 00-45.jpg\n\n## Who is talking\n\n"
+                        "- Maya: **Speaker 2** saying \"the merger is in March\"\n- Alex: **Speaker 1** saying \"good to know\"\n"),
+    "frames/00-05.jpg": "a", "frames/00-25.jpg": "b", "frames/00-45.jpg": "c",
+}
+
+
+def cut_call(tmp_path):
+    d = call(tmp_path)
+    os.makedirs(os.path.join(d, "frames"))
+    for k, v in CUT_CALL.items():
+        open(os.path.join(d, k), "w").write(v)
+    return d
+
+
+def test_a_cut_line_is_nowhere_in_the_copy(redo, conf, tmp_path):
+    d = cut_call(tmp_path)
+    w = str(tmp_path / "copy")
+    kept = "[00:01] **Alex:** hello there\n\n[00:40] **Alex:** good to know\n"
+    redo.copy_inputs(d, w, kept)
+    for root, _, files in os.walk(w):
+        for f in files:
+            body = open(os.path.join(root, f), encoding="utf-8", errors="replace").read()
+            assert "merger" not in body and "is in" not in body, f
+    assert sorted(os.listdir(os.path.join(w, "frames"))) == ["00-05.jpg", "00-45.jpg", "index.md"]
+    a = open(os.path.join(w, "audio_analysis.md")).read()
+    assert "Speaking time" in a and "hello there" not in a   # 00:22 is in the cut line's time
+    assert "good to know" in open(os.path.join(w, "frames", "index.md")).read()
+    assert os.path.exists(os.path.join(w, redo.CUT))
+    redo.copy_inputs(d, w, "")   # nothing cut: all of it, as it is
+    assert "merger" in open(os.path.join(w, "audio_analysis.md")).read()
+    assert len(os.listdir(os.path.join(w, "frames"))) == 4 and not os.path.exists(os.path.join(w, redo.CUT))
+
+
+def test_keep_sends_the_new_notes_everywhere_again_and_keeps_names(redo, conf, tmp_path, fake_claude, capsys):
+    d = call(tmp_path, files={".delivered.json": json.dumps({"notes": {"type": "folder", "ok": True, "where": "/x.md"},
+                                                            "crm": {"type": "webhook", "ok": True}}),
+                              "keyframes.json": "[]", ".claude_started": "", ".deliver-failed-1": ""})
+    json.dump({"Speaker 2": "Maya"}, open(os.path.join(d, "analysis", "speakers.json"), "w"))
+    assert redo.run(redo.cfg.load(), d, "claude", "", "**Alex:** hello\n") == 0   # cut: no labels to name
+    assert json.load(open(os.path.join(redo.work(d), "analysis", "speakers.json"))) == {}
+    assert redo.keep(redo.cfg.load(), d) == redo.EXIT_FILE_AGAIN
+    st = json.load(open(os.path.join(d, ".delivered.json")))
+    assert all(v["ok"] is False and v["sent"] is True for v in st.values())
+    assert open(os.path.join(d, ".redone")).read().strip() == "1"
+    assert json.load(open(os.path.join(d, "analysis", "speakers.json"))) == {"Speaker 2": "Maya"}
+    for gone in ("keyframes.json", ".claude_started", ".deliver-failed-1", ".analysis-redo"):
+        assert not os.path.exists(os.path.join(d, gone)), gone
+
+
+def test_redo_tokens_count_and_old_copies_go(redo, conf, tmp_path, fake_claude, capsys):
+    d = call(tmp_path, files={"result.json": json.dumps({"filed": True, "call_type": "sales", "duplicate": True})})
+    assert "copy of another" in redo.why_not(d)
+    d = call(tmp_path / "x" if os.makedirs(tmp_path / "x") is None else None)
+    assert redo.run(redo.cfg.load(), d, "claude", "", "") == 0
+    assert "redo" in open(os.path.join(d, "pipeline.log")).read()
+    old = os.path.join(redo.root(), "2026-01-01_0900_old")
+    os.makedirs(old)
+    os.utime(old, (1, 1))
+    redo.discard(d)
+    assert not os.path.exists(old) and not os.path.exists(redo.work(d))

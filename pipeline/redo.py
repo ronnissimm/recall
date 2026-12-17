@@ -28,14 +28,17 @@ Only calls filed or kept on this Mac, with a transcript, that aren't personal an
 remarks flagged or a sharing answer about them (the transcript still holds those remarks, and this
 sends it to an AI the owner may not use for their calls). The owner sees and may cut the transcript
 before anything is sent (the app), and the copy never holds what they cut: not the word-level
-transcript.json, nor the live Explain excerpts.
+transcript.json, nor the live Explain excerpts, nor a line of audio_analysis.md or frames/index.md
+that quotes a cut line or is about its time, nor a screen still taken while a cut line was said.
 """
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
+import time
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,8 +51,15 @@ LIMIT = 2700           # seconds, as process.sh gives a session
 EXIT_REFUSED, EXIT_FAILED, EXIT_BUSY, EXIT_FILE_AGAIN = 1, 2, 15, 30
 NOTES = ("summary.md", "notes.json", "feedback.md", "moments.json", "followup.json", "speakers.json")
 # Copied for the session: what process.sh's analysis session reads (session_settings.RECORDER_FILES).
-COPIED = ("audio_analysis.md", "meta.json", "earlier.md", "linkedin-matches.json")
+COPIED = ("meta.json", "earlier.md", "linkedin-matches.json", ".call-type", ".speaker-names.json")
 WHOLE_ONLY = ("transcript.json", "explains.md")   # hold every line: only when nothing was cut
+SCRUBBED = ("audio_analysis.md",)   # quotes lines: when lines were cut, without the lines about them
+CUT = ".cut"   # in the copy: the owner cut lines (the session saw the named transcript, no labels)
+# Left from the call's filing, gone before it is filed again with the kept notes (as merge_parts.py does).
+STALE = ("keyframes.json", ".followup-opened", ".claude_started", "review.html",
+         *[f".deliver-failed-{n}" for n in range(1, 10)])
+DROP_ENV = ("CALLREC_CONNECTIONS", "CALLREC_SEARCH_TOPICS", "ANTHROPIC_MODEL")
+KEEP_FOR = 24 * 3600   # a copy (or a run's temp files) older than this is swept
 
 
 def root():
@@ -58,6 +68,34 @@ def root():
 
 def work(d):
     return os.path.join(root(), os.path.basename(os.path.normpath(d)))
+
+
+def log(d, msg):
+    """A line in the call's pipeline.log."""
+    try:
+        with open(os.path.join(d, "pipeline.log"), "a") as f:
+            f.write(f"=== {time.strftime('%F %T')} redo: {msg}\n")
+    except OSError:
+        pass
+
+
+def sweep(now=None):
+    """Copies and temp files of runs that ended without a Keep or a Discard (the app quit, the call
+    was deleted): gone after a day."""
+    r = root()
+    if not os.path.isdir(r) or os.path.islink(r):
+        return
+    now = now or time.time()
+    for e in os.scandir(r):
+        try:
+            if now - e.stat(follow_symlinks=False).st_mtime < KEEP_FOR:
+                continue
+            if e.is_dir(follow_symlinks=False):
+                shutil.rmtree(e.path, ignore_errors=True)
+            else:
+                os.remove(e.path)
+        except OSError:
+            pass
 
 
 def _read(path, limit=None):
@@ -110,6 +148,8 @@ def why_not(d):
                 return "this call has personal remarks flagged, and its transcript still holds them"
     if os.path.exists(os.path.join(d, util.PERSONAL_DECISION)):
         return "you made a sharing choice about personal remarks in this call"
+    if res.get("duplicate") is True:
+        return "this call was filed as a copy of another call's page: redo that call instead"
     return ""
 
 
@@ -141,6 +181,51 @@ def valid_model(m):
     return m == "" or bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}", m))
 
 
+TS = re.compile(r"^\[(\d{1,2}(?::\d\d){1,2})\] ")
+ANY_TS = re.compile(r"(?<![\d:])(\d{1,2}(?::\d\d){1,2})(?![\d:])")
+QUOTE = re.compile(r'"([^"\n]{3,})"')
+STILL = re.compile(r"^(\d{1,2}(?:-\d\d){1,2})\.(?:jpe?g|png)$")
+
+
+def _secs(t, sep=":"):
+    n = 0
+    for x in t.split(sep):
+        n = n * 60 + int(x)
+    return n
+
+
+def cut_ranges(orig, kept):
+    """The times (start, end) in seconds of the transcript lines the owner cut: from a cut line's
+    time to the next line's. A line they changed counts as cut."""
+    have = {" ".join(line.split()) for line in kept.splitlines()}
+    turns = [(_secs(m.group(1)), " ".join(line.split())) for line in orig.splitlines() for m in [TS.match(line)] if m]
+    out = []
+    for i, (t, line) in enumerate(turns):
+        if line not in have:
+            end = turns[i + 1][0] if i + 1 < len(turns) else t + 120
+            out.append((t, max(end, t + 1)))
+    return out
+
+
+def _in(t, ranges):
+    return any(a <= t < b for a, b in ranges)
+
+
+def scrub(text, kept, ranges):
+    """text without its lines that quote something not in the kept transcript, or that are about
+    the time of a cut line."""
+    have = " ".join(kept.split())
+    out = []
+    for line in text.splitlines(keepends=True):
+        if any(" ".join(q.split()).strip(" .…") not in have for q in QUOTE.findall(line)):
+            continue
+        m = ANY_TS.search(line)
+        if m and _in(_secs(m.group(1)), ranges):
+            continue
+        out.append(line)
+    return "".join(out)
+
+
 def copy_inputs(d, w, text):
     """The call's files the analysis session reads, into the copy w. text: the transcript to use
     ("" for the call's own, with its voice labels, as the first filing had it)."""
@@ -150,19 +235,41 @@ def copy_inputs(d, w, text):
         os.remove(w)
     os.makedirs(w, mode=0o700)
     cut = bool(text.strip())
-    if not cut:
+    ranges = []
+    if cut:
+        ranges = cut_ranges(_read(os.path.join(d, "transcript.md")) or "", text)
+        util.atomic_write_bytes(os.path.join(w, CUT), b"1\n", mode=0o600)
+    else:
         text = _read(os.path.join(d, util.LABELS_MD)) or _read(os.path.join(d, "transcript.md")) or ""
     util.atomic_write_bytes(os.path.join(w, "transcript.md"), text.encode("utf-8"), mode=0o600)
-    for name in COPIED + (() if cut else WHOLE_ONLY):
+    for name in COPIED + SCRUBBED + (() if cut else WHOLE_ONLY):
         src = os.path.join(d, name)
         if os.path.isfile(src) and not os.path.islink(src):
-            shutil.copyfile(src, os.path.join(w, name))
+            if cut and name in SCRUBBED:
+                body = _read(src)
+                if body is not None:
+                    util.atomic_write_bytes(os.path.join(w, name), scrub(body, text, ranges).encode("utf-8"), mode=0o600)
+            else:
+                shutil.copyfile(src, os.path.join(w, name))
     frames = os.path.join(d, "frames")
     if os.path.isdir(frames) and not os.path.islink(frames):
         os.makedirs(os.path.join(w, "frames"), mode=0o700)
+        left = set()
         for e in os.scandir(frames):
-            if e.is_file(follow_symlinks=False):
-                shutil.copyfile(e.path, os.path.join(w, "frames", e.name))
+            if not e.is_file(follow_symlinks=False):
+                continue
+            m = STILL.match(e.name)
+            if e.name == "index.md" or (cut and (not m or _in(_secs(m.group(1), "-"), ranges))):
+                continue   # a still from a cut line's time (or one not named by its time) stays out
+            shutil.copyfile(e.path, os.path.join(w, "frames", e.name))
+            left.add(e.name)
+        index = _read(os.path.join(frames, "index.md"))
+        if index is not None:
+            if cut:
+                gone = {e.name for e in os.scandir(frames) if e.name not in left and e.name != "index.md"}
+                index = "".join(line for line in scrub(index, text, ranges).splitlines(keepends=True)
+                                if not any(g in line for g in gone))
+            util.atomic_write_bytes(os.path.join(w, "frames", "index.md"), index.encode("utf-8"), mode=0o600)
     os.makedirs(os.path.join(w, "analysis"), mode=0o700)
 
 
@@ -182,6 +289,7 @@ def run(c, d, which, model, text):
         return EXIT_BUSY
     import ai
     import session_settings as ss
+    import usage
     try:
         o = config_for(c, which, model)
     except ValueError as e:
@@ -189,24 +297,36 @@ def run(c, d, which, model, text):
         return EXIT_REFUSED
     os.makedirs(root(), mode=0o700, exist_ok=True)
     os.chmod(root(), 0o700)
+    sweep()
     w = work(d)
     copy_inputs(d, w, text)
     sid = str(uuid.uuid4())
     conf = os.path.join(root(), f".{sid}.config.json")
     settings = os.path.join(root(), f".{sid}.settings.json")
+    state = os.path.join(root(), f".{sid}.state")
+    box = {"p": None}
+
+    def on_term(*_):   # the app's Stop, or the app quitting: the session goes with this run
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        if box["p"] is not None:
+            _kill(box["p"])
+        raise SystemExit(EXIT_FAILED)
+
+    old = signal.signal(signal.SIGTERM, on_term)
     try:
         util.atomic_write_bytes(conf, json.dumps(o).encode(), mode=0o600)
         py = sys.executable
         util.atomic_write_bytes(settings, json.dumps(ss.analysis_settings(w, py, os.path.join(HERE, "session_wait.py"))).encode(), mode=0o600)
-        env = {k: v for k, v in os.environ.items() if k not in ("CALLREC_CONNECTIONS", "CALLREC_SEARCH_TOPICS", "ANTHROPIC_MODEL")}
+        env = {k: v for k, v in os.environ.items() if k not in DROP_ENV}
         env.update(CALLREC_CONFIG=conf, CALLREC_ROLE="analysis", ENABLE_CLAUDEAI_MCP_SERVERS="false",
-                   CALLREC_CALL_DIR=w, CALLREC_ANALYSIS_STATE=os.path.join(root(), f".{sid}.state"))
+                   CALLREC_CALL_DIR=w, CALLREC_ANALYSIS_STATE=state)
         if which == "claude" and model:
             env["ANTHROPIC_MODEL"] = model
         prompt = subprocess.run([py, os.path.join(HERE, "build_prompt.py"), os.path.join(HERE, "prompt.md"), w, "analysis"],
                                 capture_output=True, text=True, env=env, timeout=120).stdout
         if not prompt.strip():
             print("failed: could not build the instructions for this call")
+            log(d, "with another AI: could not build the instructions")
             return EXIT_FAILED
         claude = ai.path(o)
         if not claude or not os.access(claude, os.X_OK):
@@ -216,49 +336,78 @@ def run(c, d, which, model, text):
                "--settings", settings, "--setting-sources", "project",
                "--tools", ss.analysis_tools(False), "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
                "--max-turns", "120"]
-        util.atomic_write_bytes(os.path.join(root(), f".{sid}.state"), b"running\n", mode=0o600)
-        with open(os.path.join(w, "output.json"), "wb") as out:
-            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL,
-                                 cwd=w, env=ai.env(claude, **{k: env[k] for k in env if k.startswith(("CALLREC_", "ENABLE_", "ANTHROPIC_MODEL"))}),
-                                 start_new_session=True)
-            stop = lambda *_: _stop(p)   # noqa: E731  (the app's Cancel, or the app quitting)
-            signal.signal(signal.SIGTERM, stop)
+        senv = ai.env(claude, **{k: env[k] for k in env if k.startswith(("CALLREC_", "ENABLE_", "ANTHROPIC_MODEL"))})
+        for k in DROP_ENV:   # ai.env starts again from this process's environment
+            if k not in env:
+                senv.pop(k, None)
+        util.atomic_write_bytes(state, b"running\n", mode=0o600)
+        log(d, f"with {which}{f' ({model})' if model else ''}{', transcript cut' if text.strip() else ''}: started")
+        timed_out = False
+        with open(os.path.join(w, "output.json"), "wb") as out, open(os.path.join(w, "session.log"), "wb") as err:
+            # No Stop between starting the session and knowing it: it is stopped right after.
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
             try:
-                rc = p.wait(LIMIT)
+                box["p"] = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                            cwd=w, env=senv, start_new_session=True)
+            finally:
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+            try:
+                rc = box["p"].wait(LIMIT)
             except subprocess.TimeoutExpired:
-                _stop(p)
-                print("failed: the AI took too long (45 minutes)")
-                return EXIT_FAILED
+                _kill(box["p"])
+                rc, timed_out = None, True
+        box["p"] = None
+        output = _read(os.path.join(w, "output.json")) or ""
+        usage.record_output(d, "redo", output, claude)
+        if timed_out:
+            print("failed: the AI took too long (45 minutes)")
+            log(d, "with another AI: stopped after 45 minutes")
+            return EXIT_FAILED
         a = os.path.join(w, "analysis")
         if rc == 0 and os.path.isfile(os.path.join(a, "done.json")) and os.path.isfile(os.path.join(a, "summary.md")):
             for e in os.scandir(a):   # only plain files of its own: never a link into the call folder
                 if e.is_symlink():
                     os.remove(e.path)
+            if not os.path.isfile(os.path.join(a, "speakers.json")):
+                # The filing session takes a missing one for an analysis that didn't finish.
+                util.atomic_write_bytes(os.path.join(a, "speakers.json"), b"{}\n", mode=0o600)
+            log(d, "with another AI: new notes ready to compare")
             print(w)
             return 0
         out = _json(os.path.join(w, "output.json"), {})
         said = out.get("result") if isinstance(out, dict) and isinstance(out.get("result"), str) else ""
-        print("failed: " + (" ".join(said.split())[:300] or f"the AI stopped before finishing (exit {rc})"))
+        if not said.strip():
+            tail = [x for x in (_read(os.path.join(w, "session.log")) or "").splitlines() if x.strip()]
+            said = tail[-1] if tail else ""
+        why = " ".join(said.split())[:300] or f"the AI stopped before finishing (exit {rc})"
+        print("failed: " + why)
+        log(d, "with another AI: didn't finish: " + why)
         return EXIT_FAILED
     finally:
-        for f in (conf, settings, os.path.join(root(), f".{sid}.state")):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)   # cleaning up: a late Stop changes nothing now
+        for f in (conf, settings, state):
             try:
                 os.remove(f)
             except OSError:
                 pass
+        signal.signal(signal.SIGTERM, old)
 
 
-def _stop(p):
+def _kill(p):
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(p.pid, sig)
             p.wait(10)
-            break
+            return
         except (ProcessLookupError, PermissionError):
-            break
+            return
         except subprocess.TimeoutExpired:
             continue
-    raise SystemExit(EXIT_FAILED)
+
+
+def _speakers(path):
+    v = _json(path, None)
+    return v if isinstance(v, dict) and v else None
 
 
 def keep(c, d, which=""):
@@ -277,22 +426,53 @@ def keep(c, d, which=""):
         if why:
             print("refused: " + why)
             return EXIT_REFUSED
+        # The new notes, made ready beside the old ones first: nothing of the call changes until
+        # they are all there.
+        staged = os.path.join(d, ".analysis-redo")
+        if os.path.isdir(staged) and not os.path.islink(staged):
+            shutil.rmtree(staged)
+        elif os.path.lexists(staged):
+            os.remove(staged)
+        os.makedirs(staged, mode=0o700)
+        for e in os.scandir(a):
+            if e.is_file(follow_symlinks=False):
+                shutil.copyfile(e.path, os.path.join(staged, e.name))
+        # Who the voices are: a run on a cut transcript saw the names, not the voice labels, so it
+        # can't say; nor can one that named nobody. The call's own names stay then.
+        old = _speakers(os.path.join(d, "analysis", "speakers.json")) or _speakers(os.path.join(d, "speakers.json"))
+        if old and (os.path.exists(os.path.join(w, CUT)) or not _speakers(os.path.join(staged, "speakers.json"))):
+            util.atomic_write_json(os.path.join(staged, "speakers.json"), old, indent=1, ensure_ascii=False)
         pid = refile.page_id(d)
+        import merge_parts
+        # Folders, Apple Notes and webhooks get the new version: their rolling-notes blocks come
+        # out, and each is marked to be written (a webhook: sent, as "call.updated") again.
+        st = _json(os.path.join(d, ".delivered.json"), {})
+        if isinstance(st, dict) and st:
+            try:
+                import deliver
+                deliver.unroll_delivered(c, d, st, list(st))
+            except Exception as e:
+                refile.log(d, f"rolling notes not updated: {type(e).__name__}")
+            util.atomic_write_json(os.path.join(d, ".delivered.json"),
+                                   {k: {**v, "ok": False, "sent": v.get("sent") is True or v.get("ok") is True}
+                                    for k, v in st.items() if isinstance(v, dict)},
+                                   indent=1, ensure_ascii=False)
+        import deliver
+        util.atomic_write_bytes(os.path.join(d, deliver.REDONE), f"{deliver.redone(d) + 1}\n".encode(), mode=0o600)
+        for name in NOTES + STALE:
+            p = os.path.join(d, name)
+            if os.path.lexists(p) and not os.path.isdir(p):
+                os.remove(p)
+        kf = os.path.join(d, "keyframes")   # key screenshots: chosen again with the new notes
+        if os.path.isdir(kf) and not os.path.islink(kf):
+            shutil.rmtree(kf, ignore_errors=True)
         dest = os.path.join(d, "analysis")
         if os.path.isdir(dest) and not os.path.islink(dest):
             shutil.rmtree(dest)
         elif os.path.lexists(dest):
             os.remove(dest)
-        os.makedirs(dest, mode=0o700)
-        for e in os.scandir(a):
-            if e.is_file(follow_symlinks=False):
-                shutil.copyfile(e.path, os.path.join(dest, e.name))
-        for name in NOTES:
-            p = os.path.join(d, name)
-            if os.path.lexists(p) and not os.path.isdir(p):
-                os.remove(p)
-        if pid:
-            import merge_parts
+        os.rename(staged, dest)
+        if pid and not os.path.lexists(os.path.join(d, merge_parts.SUPERSEDED)):   # one waiting to go stays the one
             util.atomic_write_bytes(os.path.join(d, merge_parts.SUPERSEDED), (pid + "\n").encode(), mode=0o600)
         refile.reset_to_file_again(d)
         refile.log(d, "notes redone" + (f" with {which}" if which else "") + ": filing it again from the start"
@@ -306,6 +486,7 @@ def keep(c, d, which=""):
 
 def discard(d):
     shutil.rmtree(work(d), ignore_errors=True)
+    sweep()
     return 0
 
 

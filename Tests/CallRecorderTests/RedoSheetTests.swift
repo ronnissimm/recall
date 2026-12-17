@@ -21,4 +21,16 @@ struct RedoSheetTests {
         #expect(RedoSheet.read(folder) == nil)
         #expect(RedoSheet.read(folder.appendingPathComponent("missing.md")) == nil)
     }
+
+    @Test func stopReachesARunThatStartsAfterIt() throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        p.arguments = ["30"]
+        let run = RedoSheet.Run()
+        run.stop()   // Stop before the app heard the run start
+        try p.run()
+        run.started(p)
+        p.waitUntilExit()
+        #expect(p.terminationReason == .uncaughtSignal)
+    }
 }

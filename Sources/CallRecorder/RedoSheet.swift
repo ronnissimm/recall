@@ -28,7 +28,24 @@ struct RedoSheet: View {
     @State private var newDir: URL?
     @State private var part = Part.summary
     @State private var confirmKeep = false
-    @State private var running: Process?
+    @State private var notice = ""
+    /// The run going now: Stop reaches its process even before the app hears it started, and a
+    /// stopped run's late answer never touches a newer one.
+    @State private var running: Run?
+
+    final class Run: @unchecked Sendable {
+        private let lock = NSLock()
+        private var process: Process?
+        private var stopped = false
+        func started(_ p: Process) {
+            lock.lock(); process = p; let stop = stopped; lock.unlock()
+            if stop { p.terminate() }
+        }
+        func stop() {
+            lock.lock(); stopped = true; let p = process; lock.unlock()
+            p?.terminate()
+        }
+    }
 
     enum Part: String, CaseIterable { case summary = "Summary", coaching = "Coaching", followUp = "Follow-up" }
 
@@ -63,7 +80,7 @@ struct RedoSheet: View {
         .onChange(of: active) { _, isActive in if !isActive { covered = true } }
         .onAppear(perform: load)
         .onDisappear {
-            running?.terminate()
+            running?.stop()
             running = nil
             if stage != .keeping { Self.discard(folder) }
             draft = ""
@@ -73,7 +90,7 @@ struct RedoSheet: View {
             Button("Cancel", role: .cancel) {}
             Button("Keep and file again") { keep() }
         } message: {
-            Text("The call is filed again from the start with these notes. Its Notion page from before goes to the Notion trash (you can restore it there for 30 days) and the call gets a new page, so links to the old page stop working. Folders, Apple Notes and webhooks get the new version.")
+            Text("The call is filed again from the start with these notes. If it has a Notion page, that page goes to the Notion trash (you can restore it there for 30 days) and the call gets a new one, so links to the old page stop working. Folders, Apple Notes and webhooks get the new version.")
         }
     }
 
@@ -108,9 +125,10 @@ struct RedoSheet: View {
             }
         case .reviewing:
             Text("Sent to \(modelName)").font(.headline)
-            Text(draft == original
-                 ? "The whole transcript, the call's audio statistics, screen stills and earlier-call notes, with the app's usual instructions for notes. Nothing goes to Notion, your calendar or the web."
-                 : "The transcript below (with your cuts), the call's audio statistics, screen stills and earlier-call notes, with the app's usual instructions for notes. Nothing goes to Notion, your calendar or the web.")
+            Text((draft == original
+                  ? "The whole transcript, the call's audio statistics, screen stills"
+                  : "The transcript below (with your cuts), the call's audio statistics and screen stills (none from the lines you cut)")
+                 + ", the invite (who was invited, and their Contacts card for a phone call), any LinkedIn matches and earlier-call notes, with the app's usual instructions for notes: those hold your name, what you wrote about your company, your voice-print notes and the addresses of your Notion databases. Nothing goes to Notion, your calendar or the web.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             plainText(draft)
             HStack {
@@ -128,8 +146,9 @@ struct RedoSheet: View {
                 column("Now", text(folder, part))
                 column("New, by \(modelName)", newDir.map { text($0.appendingPathComponent("analysis"), part) } ?? "")
             }
+            if !notice.isEmpty { Text(notice).foregroundStyle(.orange) }
             HStack {
-                Button("Keep the new notes…") { confirmKeep = true }.buttonStyle(.borderedProminent)
+                Button("Keep the new notes…") { notice = ""; confirmKeep = true }.buttonStyle(.borderedProminent)
                 Spacer()
                 Button("Try another AI") { Self.discard(folder); newDir = nil; stage = .editing }
             }
@@ -204,8 +223,11 @@ struct RedoSheet: View {
                 let o = (list.flatMap { try? JSONSerialization.jsonObject(with: $0.out) as? [String: Any] }) ?? [:]
                 choices = ["claude", "openai", "local"].filter { o[$0] as? Bool == true }
                 current = o["current"] as? String ?? ""
-                // Another AI than the calls' own first: that is what a second opinion is for.
-                which = choices.first { $0 != current } ?? choices.first ?? ""
+                // Another AI than the calls' own first: that is what a second opinion is for. Not
+                // for an owner whose calls stay on this Mac: their own local model (another model
+                // of it), so nothing leaves the Mac unless they choose a cloud one.
+                which = current == "local" && choices.contains("local") ? "local"
+                    : choices.first { $0 != current } ?? choices.first ?? ""
                 guard !choices.isEmpty else { stage = .refused("no AI is set up on this Mac"); return }
                 guard !transcript.isEmpty else { stage = .refused("this call's transcript couldn't be read"); return }
                 original = transcript
@@ -218,6 +240,8 @@ struct RedoSheet: View {
     private func run() {
         guard stage == .reviewing, active, !covered else { return }
         stage = .running
+        let run = Run()
+        running = run
         let dir = folder, args = ["run", folder.path, which] + (model.isEmpty ? [] : [model])
         // The whole transcript: nothing on stdin, so the session reads it as the first filing did
         // (with its voice labels). A cut one: exactly what is left.
@@ -234,10 +258,10 @@ struct RedoSheet: View {
                 try? pipe.fileHandleForWriting.close()
             }
             let r = Pipeline.run(script: "redo.py", args: args, timeout: 2800, stdin: pipe.fileHandleForReading,
-                                 started: { p in DispatchQueue.main.async { running = p } })
+                                 started: { p in run.started(p) })
             DispatchQueue.main.async {
+                guard running === run, stage == .running else { return }   // stopped meanwhile
                 running = nil
-                guard stage == .running else { return }   // stopped meanwhile
                 let last = r?.lastLine(400) ?? ""
                 if let r, r.ok, last.hasPrefix("/") {
                     newDir = URL(fileURLWithPath: last)
@@ -262,15 +286,22 @@ struct RedoSheet: View {
                 if let r, r.status == 30 {
                     onKept(dir)
                     dismiss()
+                } else if let r, r.status == 15 {
+                    // Being filed right now: the new notes are still here to keep in a moment.
+                    notice = "The call is being filed right now. Try Keep again in a minute."
+                    stage = .compare
+                } else if let r, r.status == 1 {
+                    stage = .failed("Couldn't keep them: " + r.lastLine() + ". Nothing was changed.")
                 } else {
-                    stage = .failed("Couldn't keep them: " + (r?.lastLine() ?? "the recorder's pipeline didn't run") + ". Nothing was changed.")
+                    stage = .failed("Couldn't keep them: " + (r?.lastLine() ?? "the recorder's pipeline didn't run")
+                                    + ". The call may be half changed: see pipeline.log in its folder.")
                 }
             }
         }
     }
 
     private func close() {
-        if let p = running { p.terminate(); running = nil; stage = .editing; return }
+        if let run = running { run.stop(); running = nil; stage = .editing; return }
         dismiss()
     }
 }

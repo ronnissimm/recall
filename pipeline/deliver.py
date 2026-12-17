@@ -940,21 +940,38 @@ def _mark(name, v):
     return settings_mark(v, keychain_secret(name) if v.get("type") == "webhook" else "")
 
 
+REDONE = ".redone"   # how many times this call's notes were redone and kept (redo.py keep)
+
+
+def redone(d):
+    """How many times the owner kept notes redone with another AI for this call (0: never)."""
+    try:
+        if os.path.islink(os.path.join(d, REDONE)):
+            return 0
+        with open(os.path.join(d, REDONE), encoding="utf-8") as f:
+            n = int(f.read(20).strip() or 0)
+        return n if 0 < n < 10000 else 0
+    except (OSError, ValueError):
+        return 0
+
+
 def to_webhook(c, d, name, v, before):
     url = webhook_url(v["url"])
     if not url:
         raise RuntimeError("not an https address")
     # A call filed again with a part the owner rejoined for (merge_parts.py), that this destination
     # had before ("sent"): "call.updated", a new delivery that replaces the first one, by the same folder.
+    # Or its notes redone with another AI and kept (redo.py keep counts them in .redone).
     parts = _json(d, "meta.json").get("parts")
     n = len(parts) if isinstance(parts, list) else 0
-    again = n > 0 and isinstance(before, dict) and before.get("sent") is True
+    r = redone(d)
+    again = (n > 0 or r > 0) and isinstance(before, dict) and before.get("sent") is True
     event = "call.updated" if again else "call.filed"
     body = json.dumps(payload(c, d, includes(v), event, pictures=True), ensure_ascii=False).encode("utf-8")
     headers = {"Content-Type": "application/json", "User-Agent": "CallRecorder",
                "X-CallRecorder-Event": event,
                # The same for every attempt of this call (and of its parts so far) to this destination: receivers can drop repeats.
-               "X-CallRecorder-Delivery": hashlib.sha256(f"{os.path.basename(d)}|{name}{f'|{n}' if n else ''}".encode()).hexdigest()[:32]}
+               "X-CallRecorder-Delivery": hashlib.sha256(f"{os.path.basename(d)}|{name}{f'|{n}' if n else ''}{f'|r{r}' if r else ''}".encode()).hexdigest()[:32]}
     secret = keychain_secret(name)
     if secret and v.get("auth") == "bearer":
         headers["Authorization"] = f"Bearer {secret}"

@@ -15,7 +15,7 @@ struct CallUsage: Equatable {
     var tokens: Int { input + output + cacheRead + cacheWrite }
 
     static let file = "usage.jsonl"
-    static let stepNames = ["analysis", "filing", "refile", "brief", "explain", "summarize", "follow-up"]
+    static let stepNames = ["analysis", "filing", "refile", "brief", "explain", "summarize", "follow-up", "redo"]
     private static let maxRead = 1 << 20
 
     static func == (a: CallUsage, b: CallUsage) -> Bool {
@@ -144,7 +144,8 @@ struct CallUsage: Equatable {
     /// The tooltip: what each step used, and how the count is made.
     var help: String {
         let names = ["analysis": "Notes and analysis", "filing": "Filing", "refile": "Type changes", "brief": "Brief",
-                     "explain": "Explain that", "summarize": "Summarize", "follow-up": "Gmail follow-up draft"]
+                     "explain": "Explain that", "summarize": "Summarize", "follow-up": "Gmail follow-up draft",
+                     "redo": "Redo with another AI"]
         var rows = steps.map { s in
             "\(names[s.step] ?? s.step): \(Self.short(s.tokens))"
         }

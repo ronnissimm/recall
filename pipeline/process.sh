@@ -200,7 +200,9 @@ if [ -z "$PARALLEL" ]; then
   PARALLEL=1; [ "$("$PY" "$HERE/cfg.py" get parallelFiling 2>/dev/null)" = false ] && PARALLEL=0
 fi
 ROLE=""; RUN_ANALYSIS=0
-if [ "$PARALLEL" != 0 ]; then
+# Notes already written for this call (an earlier attempt, or kept from Redo with another AI,
+# redo.py keep) are filed as they are, also with parallelFiling off.
+if [ "$PARALLEL" != 0 ] || [ -f "$DIR/analysis/done.json" ]; then
   if [ -f "$DIR/analysis/done.json" ]; then ROLE=filing
   elif [ -s "$DIR/summary.md" ] && [ -s "$DIR/notes.json" ]; then ROLE=""
   else ROLE=filing; RUN_ANALYSIS=1

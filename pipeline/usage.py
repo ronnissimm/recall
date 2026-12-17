@@ -10,7 +10,7 @@ in the call's folder, and the app (CallUsage.swift) and the review page add them
       prints the totals as JSON (see summary)
 
 One line: {"at": unix time, "step": "analysis" | "filing" | "refile" | "brief" | "explain" |
-"summarize" | "follow-up", "ai": "claude" | "openai", "input", "output", "cache_read",
+"summarize" | "follow-up" | "redo", "ai": "claude" | "openai", "input", "output", "cache_read",
 "cache_write": tokens, "cost": US dollars, or null when the CLI didn't say (Codex never does)}.
 Claude Code's cost is its own estimate at API prices, also for a Pro or Max sign-in.
 
@@ -26,7 +26,7 @@ import time
 
 FILE = "usage.jsonl"
 KEYS = ("input", "output", "cache_read", "cache_write")
-STEPS = ("analysis", "filing", "refile", "brief", "explain", "summarize", "follow-up")
+STEPS = ("analysis", "filing", "refile", "brief", "explain", "summarize", "follow-up", "redo")
 MAX_READ = 1 << 20   # a call's usage.jsonl is a few lines; anything this big is not ours
 
 
@@ -244,7 +244,8 @@ def short(n):
 
 
 NAMES = {"analysis": "Notes and analysis", "filing": "Filing", "refile": "Type changes", "brief": "Brief",
-         "explain": "Explain that", "summarize": "Summarize", "follow-up": "Gmail follow-up draft"}
+         "explain": "Explain that", "summarize": "Summarize", "follow-up": "Gmail follow-up draft",
+         "redo": "Redo with another AI"}
 
 
 def label(s):

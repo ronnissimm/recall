@@ -2171,3 +2171,21 @@ def test_always_leave_out_is_kept_as_the_answer(tmp_path, call, write_config):
     assert not util.personal_decision(call)
     util.keep_omitted({"personalCheck": "omit"}, call)
     assert util.personal_decision(call) == "omit" and util.left_out_remarks(call)[0]["quote"] == "my back hurts badly"
+
+
+def test_webhook_for_a_call_whose_notes_were_redone(tmp_path, call, write_config, hook, monkeypatch):
+    """Notes redone with another AI and kept (redo.py keep): a new delivery, "call.updated"."""
+    import deliver
+    monkeypatch.setattr(deliver, "keychain_secret", lambda name: "")
+    c = write_config(conf(tmp_path, notionCallsURL=TEAM, destinations={"crm": {"type": "webhook", "url": hook}},
+                          sharing={"internal": ["shared", "crm"]}))
+    r = json.load(open(os.path.join(call, "result.json")))
+    r.update({"filed": True, "local": False, "destination": "shared", "notion_url": TEAM})
+    json.dump(r, open(os.path.join(call, "result.json"), "w"))
+    assert deliver.deliver(c, call)
+    open(os.path.join(call, deliver.REDONE), "w").write("1\n")
+    json.dump({"crm": {"ok": False, "type": "webhook", "sent": True}}, open(os.path.join(call, ".delivered.json"), "w"))   # as keep leaves it
+    assert deliver.deliver(c, call)
+    (h1, _), (h2, b2) = Hook.got
+    assert h2["x-callrecorder-event"] == "call.updated" and json.loads(b2)["event"] == "call.updated"
+    assert h1["x-callrecorder-delivery"] != h2["x-callrecorder-delivery"]
