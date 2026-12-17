@@ -504,9 +504,21 @@ EOF
   # bootout is asynchronous; bootstrapping too early fails with "Input/output error".
   # shellcheck disable=SC2086
   callrec_wait_unloaded "$LABEL" $OLD_APP
-  for i in 1 2 3; do launchctl bootstrap "gui/$(id -u)" "$PLIST" && break; sleep 2; done
+  # The old app may still be quitting (it has ExitTimeOut seconds): launchd then refuses the new
+  # agent ("Input/output error"). Keep trying for about a minute, waiting for it to let go each time.
+  # Only our own bootstrap succeeding counts: `launchctl print` alone also finds the old agent while
+  # it is still on its way out, and nothing would start the new app once it is gone.
+  local booted=0
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    if launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null; then booted=1; break; fi
+    sleep 2
+    # shellcheck disable=SC2086
+    callrec_wait_unloaded "$LABEL" $OLD_APP
+  done
   # On failure, forget the version so the next update tries again.
-  launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || { rm -f "$SUPPORT/version"; echo "LaunchAgent did not load"; exit 1; }
+  if [ "$booted" != 1 ] || ! launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+    rm -f "$SUPPORT/version"; echo "LaunchAgent did not load"; exit 1
+  fi
   RESTART_APP=0
   echo "• LaunchAgent $LABEL loaded; menu bar icon should appear"
 }

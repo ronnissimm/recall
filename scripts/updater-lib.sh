@@ -301,13 +301,14 @@ callrec_old_agents() {
   done
 }
 
-# callrec_wait_unloaded LABEL…: waits (at most 10 s) until launchd has let go of every one of these
+# callrec_wait_unloaded LABEL…: waits (at most 45 s) until launchd has let go of every one of these
 # agents. bootout is asynchronous: bootstrapping, or starting the app again, too early fails or
 # leaves two copies running for a moment.
 callrec_wait_unloaded() {
   local l i
   for l in "$@"; do
-    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    # 90 × 0.5 s: past the agent's ExitTimeOut (40 s), the longest launchd gives the app to quit.
+    for i in $(seq 1 90); do
       launchctl print "gui/$(id -u)/$l" >/dev/null 2>&1 || break; sleep 0.5
     done
   done
