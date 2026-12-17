@@ -35,9 +35,9 @@ struct SpeakerNames {
         var counts: [String: Int] = [:]
         var samples: [String: [String]] = [:]
         for t in turns where !t.speaker.isEmpty {
-            counts[t.speaker, default: 0] += 1
             if samples[t.speaker] == nil { order.append(t.speaker) }
             let line = t.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !line.isEmpty { counts[t.speaker, default: 0] += 1 }   // only turns that say something
             if !line.isEmpty, samples[t.speaker, default: []].count < 2 {
                 samples[t.speaker, default: []].append(line.count > 140 ? String(line.prefix(140)) + "…" : line)
             } else if samples[t.speaker] == nil {
@@ -126,9 +126,9 @@ struct SpeakerNamesSheet: View {
                                 HStack(alignment: .top, spacing: 12) {
                                     VStack(alignment: .leading, spacing: 3) {
                                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                            Text(verbatim: voices[i].id).font(.headline)
+                                            Text(verbatim: voices[i].id).font(.headline).lineLimit(1)
                                             Text(SpeakerNames.turnsText(voices[i].turns))
-                                                .font(.callout).foregroundStyle(.secondary)
+                                                .font(.callout).foregroundStyle(.secondary).fixedSize()
                                         }
                                         ForEach(voices[i].sample, id: \.self) { line in
                                             Text(verbatim: "“\(line)”").font(.callout).foregroundStyle(.secondary)
