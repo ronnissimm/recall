@@ -28,13 +28,18 @@ cat > "$T/bin/launchctl" <<'L'
 # (logged: what changes something; a bootout of an agent that isn't loaded does nothing)
 case "$1" in bootstrap) echo "$*" >> "$CALLS" ;; bootout) [ -f "$LOADED/${2##*/}" ] && echo "$*" >> "$CALLS" ;; esac
 case "$1" in
-  print) [ -f "$LOADED/${2##*/}" ] ;;
+  print) f="$LOADED/${2##*/}"; [ -f "$f" ] || exit 1
+    # (an app that is still quitting: gone after that many more looks)
+    n="$(cat "$f")"; if [ -n "$n" ]; then if [ "$n" -le 1 ]; then rm -f "$f"; else echo $((n - 1)) > "$f"; fi; fi; exit 0 ;;
   bootstrap) l="$(tr -d '[:space:]' < "$3" | sed -n 's/.*<key>Label<\/key><string>\([^<]*\)<\/string>.*/\1/p')"
     [ -n "$l" ] && [ ! -f "$LOADED/$l" ] || exit 5
     [ "${NOLOAD:-}" = "$l" ] && exit 5
     : > "$LOADED/$l"; grep -q 'MacOS/CallRecorder' "$3" && : > "$RUNNING"; exit 0 ;;
   bootout) l="${2##*/}"; [ -f "$LOADED/$l" ] || exit 3
-    case "$l" in *.updater) ;; *) [ -n "${STRAY:-}" ] || rm -f "$RUNNING" ;; esac
+    case "$l" in *.updater) ;; *) [ -n "${STRAY:-}" ] || rm -f "$RUNNING"
+      # SLOWQUIT=N: the app takes its time to quit; launchd keeps its agent (and refuses a new one) meanwhile
+      [ -z "${SLOWQUIT:-}" ] || { [ -s "$LOADED/$l" ] || echo "$SLOWQUIT" > "$LOADED/$l"; exit 0; } ;;
+    esac
     rm -f "$LOADED/$l"; exit 0 ;;
 esac
 L
@@ -193,6 +198,17 @@ old_mac
 out="$(installer 0 stop_app fail)"; rc=$?
 check "a failed install: the app runs again from its old agent, nothing removed" "$rc $(loaded)$(ls "$LA" | grep -c "^$OLD")" "1 $OLD $OLD.updater 2"
 check "a failed install: decoys untouched" "$(snapshot)" "$DECOYS"
+
+# The app is slow to quit (launchd gives it ExitTimeOut seconds): the installer waits for it and
+# starts the new one itself. The old agent still being listed is not "loaded".
+old_mac; installer 0 stop_app start_app setup_updater > /dev/null; : > "$CALLS"
+out="$(SLOWQUIT=100 installer 1 stop_app start_app)"; rc=$?
+check "the app is slow to quit: the update waits, then starts the new one" \
+  "$rc $(loaded)$([ -f "$RUNNING" ] && echo running)$([ -s "$LOADED/$NEW" ] && echo ' (the old one, quitting)')" "0 $NEW $NEW.updater running"
+check "the app is slow to quit: the version is recorded" "$([ -s "$S/version" ] && echo kept || echo gone)" "kept"
+out="$(SLOWQUIT=100000 installer 1 stop_app start_app)"; rc=$?
+check "the app never quits: the update fails and says so, the version is forgotten" \
+  "$rc $([[ "$out" == *"LaunchAgent did not load"* ]] && echo said) $([ -e "$S/version" ] && echo kept || echo gone)" "1 said gone"
 
 # A copy of the app that the old agent's bootout didn't stop would run beside the new one: asked to quit.
 old_mac

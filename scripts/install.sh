@@ -505,19 +505,21 @@ EOF
   # shellcheck disable=SC2086
   callrec_wait_unloaded "$LABEL" $OLD_APP
   # The old app may still be quitting (it has ExitTimeOut seconds): launchd then refuses the new
-  # agent ("Input/output error"). Keep trying for about a minute, waiting for it to let go each time.
-  # Only our own bootstrap succeeding counts: `launchctl print` alone also finds the old agent while
-  # it is still on its way out, and nothing would start the new app once it is gone.
-  local booted=0
+  # agent ("Input/output error"). Keep trying, waiting for it to let go each time, for at most
+  # 12 tries and about 2 minutes in all (the app is off meanwhile). Only our own bootstrap
+  # succeeding counts: `launchctl print` alone also finds the old agent while it is still on its way
+  # out, and nothing would start the new app once it is gone.
+  local booted=0 why="" until=$((SECONDS + 120))
   for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    if launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null; then booted=1; break; fi
+    if why="$(launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>&1)"; then booted=1; break; fi
+    [ "$SECONDS" -lt "$until" ] || break
     sleep 2
     # shellcheck disable=SC2086
     callrec_wait_unloaded "$LABEL" $OLD_APP
   done
   # On failure, forget the version so the next update tries again.
   if [ "$booted" != 1 ] || ! launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
-    rm -f "$SUPPORT/version"; echo "LaunchAgent did not load"; exit 1
+    rm -f "$SUPPORT/version"; echo "LaunchAgent did not load${why:+: $why}"; exit 1
   fi
   RESTART_APP=0
   echo "• LaunchAgent $LABEL loaded; menu bar icon should appear"
