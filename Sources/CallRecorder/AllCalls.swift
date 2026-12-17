@@ -15,15 +15,37 @@ enum CallSearch {
         var oneLine = ""
         var people: [String] = []
         var subjects: [String] = []
+        /// Everything search looks in, folded (fold) once when read, not at every keystroke.
+        var haystack = ""
     }
 
     /// Every call, newest first, as Home's rows are (CallItem.load without its limit).
-    static func load(root: URL, live: URL?, autoProcess: Bool, filing: (URL) -> Bool) -> [Entry] {
-        CallItem.load(root: root, live: live, limit: .max, autoProcess: autoProcess, filing: filing).map(entry)
+    /// `cancelled`: asked between calls, so a read that is no longer wanted stops early (nil then).
+    static func load(root: URL, live: URL?, autoProcess: Bool, filing: (URL) -> Bool,
+                     cancelled: () -> Bool = { false }) -> [Entry]? {
+        let fm = FileManager.default
+        let names = ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted(by: >)
+        var out: [Entry] = []
+        for n in names {
+            if cancelled() { return nil }
+            let d = root.appendingPathComponent(n, isDirectory: true)
+            // As CallItem.load: a call folder, not a later part (.merged) or a short call kept for a rejoin.
+            guard fm.fileExists(atPath: d.appendingPathComponent("meta.json").path),
+                  !fm.fileExists(atPath: d.appendingPathComponent(".merged").path),
+                  !fm.fileExists(atPath: d.appendingPathComponent(".short").path) else { continue }
+            out.append(entry(CallItem.item(d, live: live, autoProcess: autoProcess, filing: filing)))
+        }
+        return out
     }
 
     static func entry(_ call: CallItem) -> Entry {
-        func json(_ n: String) -> [String: Any] { CallMarkers.json(call.id.appendingPathComponent(n)) }
+        func json(_ n: String) -> [String: Any] {
+            // At most 2 MB, and not through a link (as CallUsage reads usage.jsonl).
+            let u = call.id.appendingPathComponent(n)
+            guard let v = try? u.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                  v.isRegularFile == true, v.isSymbolicLink != true, (v.fileSize ?? 0) <= 2_000_000 else { return [:] }
+            return CallMarkers.json(u)
+        }
         func rows(_ v: Any?) -> [[String: Any]] { ((v as? [Any]) ?? []).prefix(200).compactMap { $0 as? [String: Any] } }
         func text(_ v: Any?, _ max: Int) -> String {
             String(((v as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(max))
@@ -32,14 +54,21 @@ enum CallSearch {
         var e = Entry(call: call)
         e.oneLine = text(result["one_line"], 300)
         var people: [String] = []
-        for p in rows(notes["participants"]) + rows(meta["invitees"]) {
-            let name = text(p["name"], 100)
+        func add(_ name: String) {
             if !name.isEmpty, !people.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { people.append(name) }
         }
-        let guest = text(result["guest"], 200)
-        if !guest.isEmpty, !people.contains(where: { $0.caseInsensitiveCompare(guest) == .orderedSame }) { people.append(guest) }
+        // The notes' participants, then who meta.json names (the Contacts card, the invitees), then
+        // the guest. Someone known only by their email is found by it.
+        for p in rows(notes["participants"]) + rows(meta["invitees"]) {
+            let name = text(p["name"], 100)
+            add(name.isEmpty ? text(p["email"], 100) : name)
+        }
+        if let c = meta["contact"] as? [String: Any] { add(text(c["name"], 100)) }
+        add(text(result["guest"], 200))
         e.people = Array(people.prefix(50))
         e.subjects = rows(notes["subjects"]).map { text($0["title"], 200) }.filter { !$0.isEmpty }.prefix(50).map { $0 }
+        e.haystack = fold(([call.title, e.oneLine, call.callType.replacingOccurrences(of: "_", with: " ")]
+                           + e.people + e.subjects).joined(separator: " \u{2}"))
         return e
     }
 
@@ -56,10 +85,7 @@ enum CallSearch {
         return entries.filter { e in
             if type == noType { if !e.call.callType.isEmpty { return false } }
             else if !type.isEmpty, e.call.callType.caseInsensitiveCompare(type) != .orderedSame { return false }
-            guard !words.isEmpty else { return true }
-            let all = fold(([e.call.title, e.oneLine, e.call.callType.replacingOccurrences(of: "_", with: " ")]
-                            + e.people + e.subjects).joined(separator: " \u{2}"))
-            return words.allSatisfy { all.contains($0) }
+            return words.allSatisfy { e.haystack.contains($0) }
         }
     }
 
@@ -93,13 +119,17 @@ enum CallSearch {
 struct AllCallsView: View {
     @ObservedObject var model: MainModel
     @State private var entries: [CallSearch.Entry]?
+    @State private var types: [String] = []
     @State private var query = ""
     @State private var type = ""
     @State private var shown = 50
 
-    /// What makes the list read again: Home's newest calls changing (a new call, one filed) or a
-    /// type or place change starting or ending (on any call, an older one too).
-    private struct Reload: Equatable { let calls: [CallItem]; let refiling: Set<URL>; let elsewhere: Set<URL>; let folder: URL }
+    /// What makes the whole list read again: a call added or one of Home's newest changing, a type
+    /// or place change starting or ending, another recordings folder. Older rows on screen are read
+    /// again at each refresh of the window (refreshVisible), so their buttons stay true.
+    private struct Reload: Equatable { let calls: [URL]; let refiling: Set<URL>; let folder: URL }
+
+    private var found: [CallSearch.Entry] { CallSearch.filter(entries ?? [], query: query, type: type) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -108,13 +138,13 @@ struct AllCallsView: View {
                 Spacer()
                 Button { model.actions.openFolder() } label: { Label("Recordings folder", systemImage: "folder") }
             }
-            Note("Every call on this Mac. Search finds words in a call's title, summary, people and subjects.")
+            Note("Every call on this Mac. Search finds words in a call's title, summary, type, people and subjects.")
             HStack(spacing: 8) {
                 TextField("Search titles, people and subjects", text: $query)
                     .textFieldStyle(.roundedBorder)
                 Picker("Type", selection: $type) {
                     Text("All types").tag("")
-                    ForEach(CallSearch.types(model.typeChoices, entries ?? []), id: \.self) { t in
+                    ForEach(types, id: \.self) { t in
                         Text(verbatim: t.replacingOccurrences(of: "_", with: " ")).tag(t)
                     }
                     Text("No type").tag(CallSearch.noType)
@@ -122,7 +152,7 @@ struct AllCallsView: View {
                 .labelsHidden().fixedSize()
             }
             if let entries {
-                let found = CallSearch.filter(entries, query: query, type: type)
+                let found = self.found
                 if entries.isEmpty {
                     Card { Note("No calls yet. Your next call shows up here.") }
                 } else if found.isEmpty {
@@ -155,18 +185,74 @@ struct AllCallsView: View {
                 ProgressView().controlSize(.small)
             }
         }
-        .onChange(of: query) { _, _ in shown = 50 }
-        .onChange(of: type) { _, _ in shown = 50 }
-        .task(id: Reload(calls: model.calls, refiling: model.refiling, elsewhere: model.refilingElsewhere, folder: model.folder)) {
-            // Read off the main thread (a folder with years of calls); the list shown stays until then.
+        .onChange(of: query) { _, _ in shown = 50; watchVisible() }
+        .onChange(of: type) { _, _ in shown = 50; watchVisible() }
+        .onChange(of: shown) { _, _ in watchVisible() }
+        .onReceive(model.refreshed) { refreshVisible() }
+        .onDisappear { model.watchedCalls = [] }
+        .task(id: Reload(calls: model.calls.map(\.id), refiling: model.refiling.union(model.refilingElsewhere), folder: model.folder)) {
+            // Read off the main thread (a folder with years of calls); the list shown stays until
+            // then, and a read that is no longer wanted (the folder changed again) stops early.
             let root = model.folder
             let live = model.now.liveDir
             let isFiling = model.actions.isFiling
-            let auto = Config.peek().autoProcess
-            let read = await Task.detached(priority: .utility) {
-                CallSearch.load(root: root, live: live, autoProcess: auto, filing: isFiling)
-            }.value
-            if !Task.isCancelled { entries = read }
+            let stop = StopFlag()
+            let read = await withTaskCancellationHandler {
+                await Task.detached(priority: .utility) {
+                    CallSearch.load(root: root, live: live, autoProcess: Config.peek().autoProcess,
+                                    filing: isFiling, cancelled: { stop.isSet })
+                }.value
+            } onCancel: { stop.set() }
+            guard let read, !Task.isCancelled else { return }
+            entries = read
+            types = CallSearch.types(model.typeChoices, read)
+            // A type no call has any more (its last call changed): back to All types.
+            if !type.isEmpty, type != CallSearch.noType, !types.contains(type) { type = "" }
+            watchVisible()
         }
     }
+
+    /// The calls on screen: MainModel tells whether one is being changed from elsewhere (a notice,
+    /// the ready card), as it does for Home's.
+    private func watchVisible() {
+        model.watchedCalls = Set(found.prefix(shown).map(\.id))
+    }
+
+    /// Read the rows on screen again (at most `shown`): what happened to an older call since (filed,
+    /// its type changed, Team or Private answered, deleted in Finder) shows without reading every call.
+    private func refreshVisible() {
+        guard let entries else { return }
+        let ids = found.prefix(shown).map(\.id)
+        guard !ids.isEmpty else { return }
+        let live = model.now.liveDir
+        let isFiling = model.actions.isFiling
+        Task {
+            let fresh: [URL: CallSearch.Entry?] = await Task.detached(priority: .utility) {
+                let auto = Config.peek().autoProcess
+                var out: [URL: CallSearch.Entry?] = [:]
+                for d in ids {
+                    let fm = FileManager.default
+                    let gone = !fm.fileExists(atPath: d.appendingPathComponent("meta.json").path)
+                        || fm.fileExists(atPath: d.appendingPathComponent(".merged").path)
+                    out[d] = gone ? .some(nil) : CallSearch.entry(CallItem.item(d, live: live, autoProcess: auto, filing: isFiling))
+                }
+                return out
+            }.value
+            guard var now = self.entries, now.map(\.id) == entries.map(\.id) else { return }
+            var changed = false
+            for (d, e) in fresh {
+                guard let i = now.firstIndex(where: { $0.id == d }) else { continue }
+                if let e { if now[i] != e { now[i] = e; changed = true } } else { now.remove(at: i); changed = true }
+            }
+            if changed { self.entries = now }
+        }
+    }
+}
+
+/// Set once, read from any thread: tells a background read to stop.
+final class StopFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return on }
+    func set() { lock.lock(); on = true; lock.unlock() }
 }

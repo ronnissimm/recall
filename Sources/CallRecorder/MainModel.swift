@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import AVFoundation
 import EventKit
 import SwiftUI
@@ -119,6 +120,11 @@ final class MainModel: ObservableObject {
     /// calls being changed now.
     @Published var refileAsk: RefileAsk?
     @Published var refiling: Set<URL> = []
+    /// Calls the All calls page shows beyond Home's newest: watched for a change being made from
+    /// elsewhere (refilingElsewhere), as Home's are. Not published: the page sets it.
+    var watchedCalls: Set<URL> = []
+    /// Sent after each refresh has read the recordings folder: the All calls page reads its rows again.
+    let refreshed = PassthroughSubject<Void, Never>()
     /// Calls being changed now from somewhere else (the Ready card's Make private, a notice).
     @Published var refilingElsewhere: Set<URL> = []
     @Published var refileNote: [URL: String] = [:]
@@ -316,8 +322,9 @@ final class MainModel: ObservableObject {
                 refileNoteMark[c.id] = (at: mark.at, was: nowIs)
             }
         }
-        let elsewhere = Set(s.calls.map(\.id).filter { actions.isRefiling($0) && !refiling.contains($0) })
+        let elsewhere = Set(s.calls.map(\.id)).union(watchedCalls).filter { actions.isRefiling($0) && !refiling.contains($0) }
         if elsewhere != refilingElsewhere { refilingElsewhere = elsewhere }
+        refreshed.send()
         if s.calls != calls { calls = s.calls }
         if s.version != version { version = s.version }
         if s.canUpdate != canUpdate { canUpdate = s.canUpdate }

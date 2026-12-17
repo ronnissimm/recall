@@ -20,7 +20,7 @@ struct CallSearchTests {
         }
         let root = try folder(calls)
         defer { try? FileManager.default.removeItem(at: root) }
-        let all = CallSearch.load(root: root, live: nil, autoProcess: true, filing: { _ in false })
+        let all = try #require(CallSearch.load(root: root, live: nil, autoProcess: true, filing: { _ in false }))
         #expect(all.count == CallItem.shown + 5)
         #expect(all.first?.id.lastPathComponent == "2026-01-15_1000-meet")   // newest first
     }
@@ -37,7 +37,7 @@ struct CallSearchTests {
             (name: "2026-02-03_0900-meet", files: ["meta.json": "{}", ".filed": "", "result.json": #"{"title":"Untyped"}"#]),
         ])
         defer { try? FileManager.default.removeItem(at: root) }
-        let all = CallSearch.load(root: root, live: nil, autoProcess: true, filing: { _ in false })
+        let all = try #require(CallSearch.load(root: root, live: nil, autoProcess: true, filing: { _ in false }))
         func titles(_ q: String, _ t: String = "") -> [String] { CallSearch.filter(all, query: q, type: t).map(\.call.title) }
 
         #expect(titles("") == ["Untyped", "Pricing with Acme", "Quarterly update"])
@@ -56,6 +56,23 @@ struct CallSearchTests {
         #expect(CallSearch.reason(q, query: "bo") == "With Bo Lee")
         #expect(CallSearch.reason(q, query: "quarterly") == "")      // plain from the title
         #expect(CallSearch.types(["sales", "personal"], all) == ["sales", "personal", "investor"])
+    }
+
+    @Test func searchFindsEmailOnlyInviteesAndTheContactsCard() throws {
+        let root = try folder([(name: "2026-03-01_0900-call", files: [
+            "meta.json": #"{"contact":{"name":"Sam Ortiz"},"invitees":[{"name":"","email":"kim@example.org"}]}"#, ".filed": "",
+            "result.json": #"{"call_type":"sales","title":"Intro"}"#])])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let all = try #require(CallSearch.load(root: root, live: nil, autoProcess: true, filing: { _ in false }))
+        #expect(all.first?.people == ["kim@example.org", "Sam Ortiz"])
+        #expect(CallSearch.filter(all, query: "ortiz", type: "").count == 1)
+        #expect(CallSearch.filter(all, query: "kim example", type: "").count == 1)
+    }
+
+    @Test func aStoppedReadReturnsNothing() throws {
+        let root = try folder([(name: "2026-03-01_0900-call", files: ["meta.json": "{}"])])
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(CallSearch.load(root: root, live: nil, autoProcess: true, filing: { _ in false }, cancelled: { true }) == nil)
     }
 
     @Test func foldIgnoresPunctuationAndAccents() {
