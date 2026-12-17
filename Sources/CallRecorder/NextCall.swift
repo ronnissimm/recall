@@ -160,7 +160,11 @@ extension AppController {
         // Open already, by hand or by itself: not a second card.
         if let p = nextBriefPanel, p.isShown { return }
         // The brief shown by itself for a meeting with no link that started (not a recorded call's).
-        if let p = briefPanel, p.isShown, case .idle = state { return }
+        // Covered (hideBriefDetails): asking for it shows its details there.
+        if let p = briefPanel, p.isShown, case .idle = state {
+            if p.model.content.reveal != nil { p.model.onReveal() }
+            return
+        }
         let title = (j["title"] as? String).map { String($0.prefix(80)) } ?? "Brief"
         let sources = (j["sources"] as? [String]) ?? []
         let panel = PopupPanel.show(Self.briefCard(title: title, text: answer, sources: sources), countdown: config.briefSeconds)

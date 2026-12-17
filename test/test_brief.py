@@ -438,6 +438,11 @@ def test_brief_no_link_setting(tmp_path):
     assert cfg.check({"briefNoLink": "no"})
 
 
+def test_hide_brief_details_must_be_true_or_false():
+    assert cfg.check({"hideBriefDetails": True}) == []
+    assert cfg.check({"hideBriefDetails": "yes"}) == ["hideBriefDetails must be true or false"]
+
+
 def test_lookups_are_asked_for_first_when_the_role_is_unknown(tmp_path):
     b = brief.build({"attendees": [{"name": "Sam Park", "email": "sam@theirs.com"}]}, config(tmp_path), "Dana")
     assert "look them up first" in b["system"] and "look them up first" not in b["plain"]

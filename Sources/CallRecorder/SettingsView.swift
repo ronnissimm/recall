@@ -642,8 +642,6 @@ struct SettingRow<Control: View>: View {
 /// everything it reads about the guests.
 struct BeforeCallSettings: View {
     @ObservedObject var model: MainModel
-    @State private var hideDetails = Config.peek().hideBriefDetails
-    @State private var saveFailed = false
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             CalendarCard(model: model, list: model.integrations)
@@ -654,18 +652,13 @@ struct BeforeCallSettings: View {
                             hidden: ["google-calendar"])
             Card {
                 SettingRow(title: "Hide details in automatic briefs",
-                           detail: "New brief popups hide names and details until you click Show details. Briefs you open yourself and saved notes stay the same.") {
-                    Toggle("Hide details in automatic briefs", isOn: Binding(get: { hideDetails }, set: { value in
-                        saveFailed = !Config.set("hideBriefDetails", value)
-                        if !saveFailed {
-                            hideDetails = value
-                            model.actions.settingsChanged()
-                        }
-                    })).toggleStyle(.switch).labelsHidden().controlSize(.small)
+                           detail: model.switchNote["hide-brief-details"]
+                            ?? "A brief that pops up by itself says only that it's ready until you click Show details, so names stay off your screen. Briefs you open yourself, and the brief kept with the call, show as before.") {
+                    Toggle("Hide details in automatic briefs", isOn: Binding(get: { model.hideBriefDetails }, set: { model.setHideBriefDetails($0) }))
+                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                        .disabled(!(model.brief && model.briefSeconds > 0))
                 }
-                if saveFailed { Text("Couldn’t save the brief setting.").foregroundStyle(.orange) }
             }
-            .onAppear { hideDetails = Config.peek().hideBriefDetails }
         }
     }
 }

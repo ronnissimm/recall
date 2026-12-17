@@ -263,7 +263,11 @@ struct CardView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if c.reveal != nil {
-                Button("Show details") { model.onReveal() }.buttonStyle(.borderedProminent)
+                HStack {
+                    Spacer(minLength: 0)
+                    Button("Show details") { model.onReveal() }
+                        .buttonStyle(.borderedProminent).tint(c.kind.tint).controlSize(.regular)
+                }
             }
             if !c.actions.isEmpty || !c.more.isEmpty {
                 ViewThatFits(in: .horizontal) {
@@ -718,7 +722,8 @@ final class PopupPanel: NSPanel {
         guard !model.hovering, !model.kept else { return }
         model.remaining -= 1
         if model.remaining <= 0 {
-            let unseen = touched ? nil : onUnseen
+            // A covered brief (hideBriefDetails) never revealed wasn't seen, whatever the pointer did.
+            let unseen = touched && model.content.reveal == nil ? nil : onUnseen
             dismiss()
             unseen?()
         }

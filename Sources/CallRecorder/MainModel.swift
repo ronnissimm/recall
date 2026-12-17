@@ -35,6 +35,7 @@ final class MainModel: ObservableObject {
         var webLookup: Bool
         var briefLinkedIn: Bool
         var briefNoLink: Bool
+        var hideBriefDetails: Bool
         var recordingBadge: Bool
         var recordAskedCallsFromStart: Bool
         /// Names and words for transcription (transcriptionHints, vocabulary), and whether the notes
@@ -166,6 +167,9 @@ final class MainModel: ObservableObject {
     /// Briefs for meetings with no video link (`briefNoLink`), the same way.
     @Published var briefNoLink = false
     private var briefNoLinkSetAt = Date.distantPast
+    /// Automatic brief cards say only that the brief is ready until Show details (`hideBriefDetails`).
+    @Published var hideBriefDetails = false
+    private var hideBriefDetailsSetAt = Date.distantPast
     /// The corner REC badge while recording (`recordingBadge`): its switch is in Settings → Recording.
     @Published var recordingBadge = true
     private var recordingBadgeSetAt = Date.distantPast
@@ -297,7 +301,7 @@ final class MainModel: ObservableObject {
                         suggestions: TypeSuggestion.read().suggestions, followUpOpenIn: peek.followUpOpenIn,
                         emailStyle: style, emailStyleMailbox: styleBox, emailStylePeople: stylePeople, emailStyleOn: styleOn,
                         emailStyleLast: String(styleLast), emailStyleCanLearn: canLearn, ownStyle: own,
-                        webLookup: peek.webLookup, briefLinkedIn: peek.briefLinkedIn, briefNoLink: peek.briefNoLink, recordingBadge: peek.recordingBadge,
+                        webLookup: peek.webLookup, briefLinkedIn: peek.briefLinkedIn, briefNoLink: peek.briefNoLink, hideBriefDetails: peek.hideBriefDetails, recordingBadge: peek.recordingBadge,
                         recordAskedCallsFromStart: peek.recordAskedCallsFromStart,
                         transcriptionHints: hints, vocabulary: Array(words), rememberEarlierCalls: earlier, briefInNotes: briefNotes, keyFrames: shots, autoUpdate: autoUpdate,
                         configStamp: "\(changed) \(size)",
@@ -333,6 +337,7 @@ final class MainModel: ObservableObject {
         if Date().timeIntervalSince(webLookupSetAt) > 6, s.webLookup != webLookup { webLookup = s.webLookup }
         if Date().timeIntervalSince(briefLinkedInSetAt) > 6, s.briefLinkedIn != briefLinkedIn { briefLinkedIn = s.briefLinkedIn }
         if Date().timeIntervalSince(briefNoLinkSetAt) > 6, s.briefNoLink != briefNoLink { briefNoLink = s.briefNoLink }
+        if Date().timeIntervalSince(hideBriefDetailsSetAt) > 6, s.hideBriefDetails != hideBriefDetails { hideBriefDetails = s.hideBriefDetails }
         if Date().timeIntervalSince(recordingBadgeSetAt) > 6, s.recordingBadge != recordingBadge { recordingBadge = s.recordingBadge }
         if Date().timeIntervalSince(recordAskedCallsFromStartSetAt) > 6, s.recordAskedCallsFromStart != recordAskedCallsFromStart {
             recordAskedCallsFromStart = s.recordAskedCallsFromStart
@@ -909,6 +914,16 @@ final class MainModel: ObservableObject {
         switchNote["remember-earlier"] = nil
         rememberEarlierCallsSetAt = Date()
         rememberEarlierCalls = on
+    }
+
+    /// Hide details in automatic briefs: its switch in Settings → Before a call. Cards read the
+    /// config each time they show, so the next one follows it.
+    func setHideBriefDetails(_ on: Bool) {
+        guard Config.set("hideBriefDetails", on) else { switchNote["hide-brief-details"] = Self.couldNotSave; return }
+        switchNote["hide-brief-details"] = nil
+        hideBriefDetailsSetAt = Date()
+        hideBriefDetails = on
+        actions.settingsChanged()
     }
 
     func setBriefInNotes(_ on: Bool) {

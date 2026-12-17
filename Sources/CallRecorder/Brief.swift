@@ -158,6 +158,7 @@ extension AppController {
             briefProcess?.terminate()
             briefProcess = p
             briefToken = token
+            briefUncovered = false
             Log.call(dir, "brief: gathering (its steps: brief[\(p.processIdentifier)] in brief.log)")
         } catch {
             Log.error("brief: could not start: \(error)")
@@ -171,11 +172,14 @@ extension AppController {
         guard briefToken == token else { return }
         if j["skip"] as? Bool == true { Log.write("brief: skipped: no one to brief on, or a personal meeting (brief.log says which)"); return }
         let title = (j["title"] as? String).map { String($0.prefix(80)) } ?? "Brief"
-        // The same brief opened by hand (View brief) closes: one card for it.
+        // The same brief opened by hand (View brief) closes: one card for it, not covered since the
+        // owner asked to see it.
+        if nextBriefPanel?.isShown == true { briefUncovered = true }
         nextBriefPanel?.dismiss(); nextBriefPanel = nil
+        let hide = config.hideBriefDetails && !briefUncovered
         if j["preparing"] as? Bool == true {
             briefPanel?.dismiss()
-            let panel = PopupPanel.show(Self.automaticBriefCard(title: title, hideDetails: config.hideBriefDetails), countdown: nil)
+            let panel = PopupPanel.show(Self.automaticBriefCard(title: title, hideDetails: hide), countdown: nil)
             panel.hideFromScreenSharing()
             panel.process = briefProcess   // Close while it is working stops the helper too
             briefPanel = panel
@@ -187,7 +191,7 @@ extension AppController {
         // An error ("Claude took too long…") is shown briefly and not kept.
         guard j["ok"] as? Bool != false else {
             if let panel = briefPanel, panel.isShown {
-                let card = Self.automaticBriefCard(title: title, text: answer, problem: true, hideDetails: config.hideBriefDetails)
+                let card = Self.automaticBriefCard(title: title, text: answer, problem: true, hideDetails: hide)
                 panel.update(card, countdown: 15)
             }
             Log.warn("brief: not written: \(answer)")
@@ -196,7 +200,7 @@ extension AppController {
         let sources = (j["sources"] as? [String]) ?? []
         let text = answer + (sources.isEmpty ? "" : "\nChecked: " + sources.joined(separator: ", "))
         if let panel = briefPanel, panel.isShown {
-            let card = Self.automaticBriefCard(title: title, text: answer, sources: sources, hideDetails: config.hideBriefDetails)
+            let card = Self.automaticBriefCard(title: title, text: answer, sources: sources, hideDetails: hide)
             panel.update(card, countdown: config.briefSeconds)
         }
         Self.keepBrief(text, title: title, for: dir)
@@ -212,6 +216,7 @@ extension AppController {
             CallUsage.addBrief(j, from: ahead.file, to: dir)   // its tokens count for this call
             let token = UUID()
             briefToken = token
+            briefUncovered = false
             Log.call(dir, "brief: written ahead")
             if j["skip"] as? Bool == true { briefLine(j, dir: dir, token: token); return true }
             briefLine(["title": j["title"] ?? "Brief", "preparing": true], dir: dir, token: token)
@@ -221,6 +226,7 @@ extension AppController {
         guard briefAheadProcess != nil else { return false }
         let token = UUID()
         briefToken = token
+        briefUncovered = false
         briefLine(["title": "Brief", "preparing": true], dir: dir, token: token)
         // The longer wait is for the LinkedIn read, which only Claude Code does (brief.py).
         let until = Date().addingTimeInterval(config.briefLinkedIn && !AI.isOpenAI ? 280 : 220)
@@ -366,11 +372,13 @@ extension AppController {
     @discardableResult
     func showWritten(_ a: BriefAhead) -> Bool {
         guard let t = Self.aheadText(a) else { return false }
+        // Open by hand already (View brief): shown with its details, as the owner asked to see it.
+        let hide = config.hideBriefDetails && nextBriefPanel?.isShown != true
         nextBriefPanel?.dismiss(); nextBriefPanel = nil
         briefPanel?.dismiss()
         let key = a.key
         briefsAhead[key]?.unseen = false
-        let card = Self.automaticBriefCard(title: t.title, text: t.answer, sources: t.sources, hideDetails: config.hideBriefDetails)
+        let card = Self.automaticBriefCard(title: t.title, text: t.answer, sources: t.sources, hideDetails: hide)
         let panel = PopupPanel.show(card, countdown: config.briefSeconds,
                                     onUnseen: { [weak self] in self?.briefsAhead[key]?.unseen = true })
         panel.hideFromScreenSharing()
@@ -506,6 +514,8 @@ extension AppController {
             return briefCard(title: hideDetails ? "" : title, text: "Preparing your brief…")
         }
         guard hideDetails else { return briefCard(title: title, text: text, sources: sources, problem: problem) }
+        // An error has nothing private but the guest's name in its title: said at once, without it.
+        if problem { return briefCard(title: "Brief", text: text, problem: true) }
         var cover = CardContent(kind: problem ? .problem : .brief)
         cover.eyebrow = "Brief"
         cover.title = problem ? "Couldn’t prepare your brief" : "Your brief is ready"
