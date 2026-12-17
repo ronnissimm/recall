@@ -207,8 +207,10 @@ def test_a_cut_line_is_nowhere_in_the_copy(redo, conf, tmp_path):
             assert "merger" not in body and "is in" not in body, f
     assert sorted(os.listdir(os.path.join(w, "frames"))) == ["00-05.jpg", "00-45.jpg", "index.md"]
     a = open(os.path.join(w, "audio_analysis.md")).read()
-    assert "Speaking time" in a and "hello there" not in a   # 00:22 is in the cut line's time
-    assert "good to know" in open(os.path.join(w, "frames", "index.md")).read()
+    assert "Speaking time" in a and "hello there" not in a and '"' not in a   # 00:22 is in the cut line's time
+    index = open(os.path.join(w, "frames", "index.md")).read()
+    assert "Alex: **Speaker 1** saying [quote left out]" in index and '"' not in index
+    assert open(os.path.join(w, ".call-type")).read().strip() == "sales"   # filed as: not guessed again
     assert os.path.exists(os.path.join(w, redo.CUT))
     redo.copy_inputs(d, w, "")   # nothing cut: all of it, as it is
     assert "merger" in open(os.path.join(w, "audio_analysis.md")).read()
@@ -226,6 +228,7 @@ def test_keep_sends_the_new_notes_everywhere_again_and_keeps_names(redo, conf, t
     st = json.load(open(os.path.join(d, ".delivered.json")))
     assert all(v["ok"] is False and v["sent"] is True for v in st.values())
     assert open(os.path.join(d, ".redone")).read().strip() == "1"
+    assert open(os.path.join(d, ".call-type")).read().strip() == "sales"   # filed again as the same type
     assert json.load(open(os.path.join(d, "analysis", "speakers.json"))) == {"Speaker 2": "Maya"}
     for gone in ("keyframes.json", ".claude_started", ".deliver-failed-1", ".analysis-redo"):
         assert not os.path.exists(os.path.join(d, gone)), gone
@@ -242,3 +245,25 @@ def test_redo_tokens_count_and_old_copies_go(redo, conf, tmp_path, fake_claude, 
     os.utime(old, (1, 1))
     redo.discard(d)
     assert not os.path.exists(old) and not os.path.exists(redo.work(d))
+
+
+def test_stills_after_a_cut_last_line_stay_out(redo, conf, tmp_path):
+    d = cut_call(tmp_path)
+    open(os.path.join(d, "frames", "14-30.jpg"), "w").write("d")
+    w = str(tmp_path / "copy")
+    redo.copy_inputs(d, w, "[00:01] **Alex:** hello there\n\n[00:20] **Maya:** the merger is in March\n")
+    assert "14-30.jpg" not in os.listdir(os.path.join(w, "frames")) and "00-45.jpg" not in os.listdir(os.path.join(w, "frames"))
+
+
+def test_the_session_can_be_stopped_with_sigterm(redo, conf, tmp_path, monkeypatch, capsys):
+    """Stop reaches the session itself (not only by SIGKILL after a wait)."""
+    import ai
+    exe = tmp_path / "claude"
+    exe.write_text(f"#!{sys.executable}\nimport os, signal, sys\n"
+                   "blocked = signal.SIGTERM in signal.pthread_sigmask(signal.SIG_BLOCK, set())\n"
+                   "print(blocked); sys.exit(0)\n")
+    exe.chmod(0o755)
+    monkeypatch.setattr(ai, "path", lambda c: str(exe))
+    d = call(tmp_path)
+    redo.run(redo.cfg.load(), d, "claude", "", "")
+    assert open(os.path.join(redo.work(d), "output.json")).read().strip() == "False"

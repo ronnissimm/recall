@@ -153,6 +153,13 @@ def why_not(d):
     return ""
 
 
+def filed_type(d):
+    """The type the call was filed as (result.json), or ""."""
+    res = _json(os.path.join(d, "result.json"), None)
+    t = str(res.get("call_type") or "").strip() if isinstance(res, dict) else ""
+    return t if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", t) and t.casefold() != "unknown" else ""
+
+
 def config_for(c, which, model):
     """The settings the session runs with: the owner's, with this AI and model."""
     import codex_shim
@@ -183,7 +190,6 @@ def valid_model(m):
 
 TS = re.compile(r"^\[(\d{1,2}(?::\d\d){1,2})\] ")
 ANY_TS = re.compile(r"(?<![\d:])(\d{1,2}(?::\d\d){1,2})(?![\d:])")
-QUOTE = re.compile(r'"([^"\n]{3,})"')
 STILL = re.compile(r"^(\d{1,2}(?:-\d\d){1,2})\.(?:jpe?g|png)$")
 
 
@@ -202,7 +208,7 @@ def cut_ranges(orig, kept):
     out = []
     for i, (t, line) in enumerate(turns):
         if line not in have:
-            end = turns[i + 1][0] if i + 1 < len(turns) else t + 120
+            end = turns[i + 1][0] if i + 1 < len(turns) else float("inf")
             out.append((t, max(end, t + 1)))
     return out
 
@@ -211,17 +217,17 @@ def _in(t, ranges):
     return any(a <= t < b for a, b in ranges)
 
 
-def scrub(text, kept, ranges):
-    """text without its lines that quote something not in the kept transcript, or that are about
-    the time of a cut line."""
-    have = " ".join(kept.split())
+def scrub(text, ranges):
+    """text for a run on a cut transcript: without its lines about the time of a cut line, and with
+    nothing quoted (a quote can be from a cut line while the line is timed after it, as "replied
+    after 2 s to: ..." is): a line is cut off at its first double quote."""
     out = []
     for line in text.splitlines(keepends=True):
-        if any(" ".join(q.split()).strip(" .…") not in have for q in QUOTE.findall(line)):
-            continue
         m = ANY_TS.search(line)
         if m and _in(_secs(m.group(1)), ranges):
             continue
+        if '"' in line:
+            line = line[:line.index('"')].rstrip() + " [quote left out]\n"
         out.append(line)
     return "".join(out)
 
@@ -242,13 +248,16 @@ def copy_inputs(d, w, text):
     else:
         text = _read(os.path.join(d, util.LABELS_MD)) or _read(os.path.join(d, "transcript.md")) or ""
     util.atomic_write_bytes(os.path.join(w, "transcript.md"), text.encode("utf-8"), mode=0o600)
+    filed = filed_type(d)
+    if filed and not os.path.lexists(os.path.join(d, ".call-type")):   # the type it was filed as, as the filing had it
+        util.atomic_write_bytes(os.path.join(w, ".call-type"), (filed + "\n").encode(), mode=0o600)
     for name in COPIED + SCRUBBED + (() if cut else WHOLE_ONLY):
         src = os.path.join(d, name)
         if os.path.isfile(src) and not os.path.islink(src):
             if cut and name in SCRUBBED:
                 body = _read(src)
                 if body is not None:
-                    util.atomic_write_bytes(os.path.join(w, name), scrub(body, text, ranges).encode("utf-8"), mode=0o600)
+                    util.atomic_write_bytes(os.path.join(w, name), scrub(body, ranges).encode("utf-8"), mode=0o600)
             else:
                 shutil.copyfile(src, os.path.join(w, name))
     frames = os.path.join(d, "frames")
@@ -267,7 +276,7 @@ def copy_inputs(d, w, text):
         if index is not None:
             if cut:
                 gone = {e.name for e in os.scandir(frames) if e.name not in left and e.name != "index.md"}
-                index = "".join(line for line in scrub(index, text, ranges).splitlines(keepends=True)
+                index = "".join(line for line in scrub(index, ranges).splitlines(keepends=True)
                                 if not any(g in line for g in gone))
             util.atomic_write_bytes(os.path.join(w, "frames", "index.md"), index.encode("utf-8"), mode=0o600)
     os.makedirs(os.path.join(w, "analysis"), mode=0o700)
@@ -348,7 +357,9 @@ def run(c, d, which, model, text):
             signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
             try:
                 box["p"] = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                            cwd=w, env=senv, start_new_session=True)
+                                            cwd=w, env=senv, start_new_session=True,
+                                            # the session itself takes SIGTERM as usual
+                                            preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM}))
             finally:
                 signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
             try:
@@ -443,6 +454,10 @@ def keep(c, d, which=""):
         if old and (os.path.exists(os.path.join(w, CUT)) or not _speakers(os.path.join(staged, "speakers.json"))):
             util.atomic_write_json(os.path.join(staged, "speakers.json"), old, indent=1, ensure_ascii=False)
         pid = refile.page_id(d)
+        # Filed again as the same type: not guessed again from the new notes (refile.py keeps .call-type).
+        filed = filed_type(d)
+        if filed and not os.path.lexists(os.path.join(d, ".call-type")):
+            util.atomic_write_bytes(os.path.join(d, ".call-type"), (filed + "\n").encode(), mode=0o600)
         import merge_parts
         # Folders, Apple Notes and webhooks get the new version: their rolling-notes blocks come
         # out, and each is marked to be written (a webhook: sent, as "call.updated") again.
@@ -503,7 +518,12 @@ def main(argv):
         text = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
         return run(c, os.path.abspath(argv[1]), argv[2], argv[3].strip() if len(argv) == 4 else "", text)
     if len(argv) in (2, 3) and argv[0] == "keep":
-        return keep(c, os.path.abspath(argv[1]), argv[2] if len(argv) == 3 else "")
+        try:
+            return keep(c, os.path.abspath(argv[1]), argv[2] if len(argv) == 3 else "")
+        except Exception as e:   # part way: not "nothing was changed" (exit 1)
+            print(f"failed: {type(e).__name__}: {e}"[:300])
+            log(os.path.abspath(argv[1]), f"keeping the new notes failed part way: {type(e).__name__}")
+            return EXIT_FAILED
     if len(argv) == 2 and argv[0] == "discard":
         return discard(os.path.abspath(argv[1]))
     print(__doc__, file=sys.stderr)

@@ -257,7 +257,7 @@ struct RedoSheet: View {
             } else {
                 try? pipe.fileHandleForWriting.close()
             }
-            let r = Pipeline.run(script: "redo.py", args: args, timeout: 2800, stdin: pipe.fileHandleForReading,
+            let r = Pipeline.run(script: "redo.py", args: args, timeout: 3000, stdin: pipe.fileHandleForReading,
                                  started: { p in run.started(p) })
             DispatchQueue.main.async {
                 guard running === run, stage == .running else { return }   // stopped meanwhile
