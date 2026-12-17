@@ -745,6 +745,25 @@ def _learn(c, d, p, t):
         log(d, f"couldn't remember the type for later calls: {e}")
 
 
+def reset_to_file_again(d, notfiled=False):
+    """The call folder as before its filing, so process.sh files it again from the start (the type
+    the owner chose, .call-type, and their Team/Private answer, .share-decision, stay). Also redo.py."""
+    _rm(d, ".filed", "result.json", ".asking", "ask.json", ".guess-place", ".deliver-pending", ".skipped", "call.json", PAGE_FILE,
+        ".was-waiting", ".deferred", ".other-mac.json", "waiting.json", ".auth-error",
+        ".needs-setup", ".needs-setup-told", util.PERSONAL_DECISION, util.PERSONAL_REMARKS, "personal.json",
+        ".send-answers.json", ".send-ask.json",
+        *[f".failed-{n}" for n in range(1, 10)], *[f".waiting-{n}" for n in range(1, 13)])
+    if notfiled:
+        _rm(d, ".claude_started")
+    # The sessions read the transcript with its voice labels again (the names go with speakers.json,
+    # and come back into transcript.md once filed).
+    util.restore_labels(d)
+    _parts_try_again(d)
+    # The owner asked for it now: no stepping back for other Macs first (process.sh skips
+    # its first-attempt delay when this is there).
+    util.atomic_write_bytes(os.path.join(d, ".deferred"), b"0\n", mode=0o600)
+
+
 def _parts_try_again(d):
     """The owner asked for the call to be filed again: a later part (a rejoin) that failed to
     transcribe three times, and is left out since, gets its tries back (merge_parts.py counts them
@@ -773,20 +792,7 @@ def _run(c, d, t, choice, p, r):
         # Filed again from the start with the owner's type (build_prompt.type_override).
         _keep_choice(c, d, t, choice)
         tidy_destinations(c, d, dests)
-        _rm(d, ".filed", "result.json", ".asking", "ask.json", ".guess-place", ".deliver-pending", ".skipped", "call.json", PAGE_FILE,
-            ".was-waiting", ".deferred", ".other-mac.json", "waiting.json", ".auth-error",
-            ".needs-setup", ".needs-setup-told", util.PERSONAL_DECISION, util.PERSONAL_REMARKS, "personal.json",
-            ".send-answers.json", ".send-ask.json",
-            *[f".failed-{n}" for n in range(1, 10)], *[f".waiting-{n}" for n in range(1, 13)])
-        if p["from"]["kind"] == "notfiled":
-            _rm(d, ".claude_started")
-        # The sessions read the transcript with its voice labels again (the names go with speakers.json,
-        # and come back into transcript.md once filed).
-        util.restore_labels(d)
-        _parts_try_again(d)
-        # The owner asked for it now: no stepping back for other Macs first (process.sh skips
-        # its first-attempt delay when this is there).
-        util.atomic_write_bytes(os.path.join(d, ".deferred"), b"0\n", mode=0o600)
+        reset_to_file_again(d, notfiled=p["from"]["kind"] == "notfiled")
         _learn(c, d, p, t)
         log(d, f"type {old} → {t}: filing it again ({p['to']['label']})")
         print(f"filing it again as {bp_label(t)}")

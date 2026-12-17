@@ -602,6 +602,19 @@ extension AppController {
         }
     }
 
+    // MARK: Redo with another AI (RedoSheet)
+
+    /// redo.py keep put the new notes in and reset the folder (exit 30, as a change of type that
+    /// files again): file it now. A question about it that was waiting is answered by this.
+    func fileAgainAfterRedo(_ dir: URL) {
+        Log.call(dir, "new notes kept: filing it again from the start")
+        clearNotification(Self.noteID("share", dir))
+        clearNotification(Self.noteID("filing", dir))
+        askCards.removeValue(forKey: dir.path)?.dismiss()
+        processor.enqueue(dir)
+        refreshIcon()
+    }
+
     // MARK: changing a call's type (Home → Recent calls → its … menu)
 
     /// pipeline/refile.py run: moves or trashes its Notion page, or files it again, so the call is

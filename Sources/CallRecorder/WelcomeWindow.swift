@@ -35,6 +35,8 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
         /// Change a call's type (and so where it is filed): pipeline/refile.py run. The answer comes
         /// back on the main thread: done (true) and a line to show.
         var refile: (URL, String, String?, @escaping (Bool, String) -> Void) -> Void
+        /// Redo with another AI kept the new notes (redo.py keep reset the folder): file it again now.
+        var fileAgain: (URL) -> Void
         var checkUpdates: () -> Void
         /// Ask macOS for Screen Recording, the Microphone, Notifications and the calendars (once).
         var askPermissions: () -> Void

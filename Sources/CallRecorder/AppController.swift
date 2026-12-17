@@ -309,6 +309,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         retry: { [weak self] d in self?.retry(dir: d) },
         decide: { [weak self] d, choice in self?.decide(d, choice) },
         refile: { [weak self] d, t, choice, done in self?.refile(d, t, choice, done: done) },
+        fileAgain: { [weak self] d in self?.fileAgainAfterRedo(d) },
         checkUpdates: { [weak self] in self?.checkUpdates() },
         askPermissions: { [weak self] in self?.askPermissions() },
         askCalendar: { [weak self] in
