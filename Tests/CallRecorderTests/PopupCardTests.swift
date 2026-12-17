@@ -74,19 +74,19 @@ import Foundation
         #expect(pending.title.isEmpty)
         #expect(pending.body == "Preparing your brief…")
         #expect(pending.reveal == nil)
-        for problem in [false, true] {
-            let cover = AppController.automaticBriefCard(title: "Guest", text: "Private text", sources: ["Source"],
-                                                         problem: problem, hideDetails: true)
-            #expect(cover.title == (problem ? "Couldn’t prepare your brief" : "Your brief is ready"))
-            #expect(cover.body.isEmpty && cover.footer.isEmpty && cover.subtitle.isEmpty)
-            let reveal = try #require(cover.reveal)
-            let details = reveal()
-            #expect(details.title == "Guest")
-            #expect(details.body == "Private text")
-            #expect(details.footer == "Checked: Source")
-            #expect(details.scrolls == !problem)
-            #expect(details.reveal == nil)
-        }
+        let cover = AppController.automaticBriefCard(title: "Guest", text: "Private text", sources: ["Source"], hideDetails: true)
+        #expect(cover.title == "Your brief is ready")
+        #expect(cover.body.isEmpty && cover.footer.isEmpty && cover.subtitle.isEmpty)
+        let reveal = try #require(cover.reveal)
+        let details = reveal()
+        #expect(details.title == "Guest")
+        #expect(details.body == "Private text")
+        #expect(details.footer == "Checked: Source")
+        #expect(details.scrolls)
+        #expect(details.reveal == nil)
+        // An error is said at once, without the guest's name.
+        let problem = AppController.automaticBriefCard(title: "Guest", text: "Claude took too long", problem: true, hideDetails: true)
+        #expect(problem.title == "Brief" && problem.body == "Claude took too long" && problem.reveal == nil)
     }
 
     @Test func automaticBriefShowsDetailsByDefault() {

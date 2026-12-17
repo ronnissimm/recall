@@ -158,7 +158,6 @@ extension AppController {
             briefProcess?.terminate()
             briefProcess = p
             briefToken = token
-            briefUncovered = false
             Log.call(dir, "brief: gathering (its steps: brief[\(p.processIdentifier)] in brief.log)")
         } catch {
             Log.error("brief: could not start: \(error)")
@@ -172,11 +171,10 @@ extension AppController {
         guard briefToken == token else { return }
         if j["skip"] as? Bool == true { Log.write("brief: skipped: no one to brief on, or a personal meeting (brief.log says which)"); return }
         let title = (j["title"] as? String).map { String($0.prefix(80)) } ?? "Brief"
-        // The same brief opened by hand (View brief) closes: one card for it, not covered since the
-        // owner asked to see it.
-        if nextBriefPanel?.isShown == true { briefUncovered = true }
+        // The same brief opened by hand (View brief) closes: one card for it. Covered all the same
+        // when hideBriefDetails is on (it may be another meeting's): Show details is one click.
         nextBriefPanel?.dismiss(); nextBriefPanel = nil
-        let hide = config.hideBriefDetails && !briefUncovered
+        let hide = config.hideBriefDetails
         if j["preparing"] as? Bool == true {
             briefPanel?.dismiss()
             let panel = PopupPanel.show(Self.automaticBriefCard(title: title, hideDetails: hide), countdown: nil)
@@ -216,7 +214,6 @@ extension AppController {
             CallUsage.addBrief(j, from: ahead.file, to: dir)   // its tokens count for this call
             let token = UUID()
             briefToken = token
-            briefUncovered = false
             Log.call(dir, "brief: written ahead")
             if j["skip"] as? Bool == true { briefLine(j, dir: dir, token: token); return true }
             briefLine(["title": j["title"] ?? "Brief", "preparing": true], dir: dir, token: token)
@@ -226,7 +223,6 @@ extension AppController {
         guard briefAheadProcess != nil else { return false }
         let token = UUID()
         briefToken = token
-        briefUncovered = false
         briefLine(["title": "Brief", "preparing": true], dir: dir, token: token)
         // The longer wait is for the LinkedIn read, which only Claude Code does (brief.py).
         let until = Date().addingTimeInterval(config.briefLinkedIn && !AI.isOpenAI ? 280 : 220)
@@ -372,8 +368,8 @@ extension AppController {
     @discardableResult
     func showWritten(_ a: BriefAhead) -> Bool {
         guard let t = Self.aheadText(a) else { return false }
-        // Open by hand already (View brief): shown with its details, as the owner asked to see it.
-        let hide = config.hideBriefDetails && nextBriefPanel?.isShown != true
+        // This same brief open by hand already (View brief): shown with its details, as the owner asked.
+        let hide = config.hideBriefDetails && !(nextBriefPanel?.isShown == true && nextBriefKey == a.key)
         nextBriefPanel?.dismiss(); nextBriefPanel = nil
         briefPanel?.dismiss()
         let key = a.key
@@ -516,10 +512,10 @@ extension AppController {
         guard hideDetails else { return briefCard(title: title, text: text, sources: sources, problem: problem) }
         // An error has nothing private but the guest's name in its title: said at once, without it.
         if problem { return briefCard(title: "Brief", text: text, problem: true) }
-        var cover = CardContent(kind: problem ? .problem : .brief)
+        var cover = CardContent(kind: .brief)
         cover.eyebrow = "Brief"
-        cover.title = problem ? "Couldn’t prepare your brief" : "Your brief is ready"
-        cover.reveal = { briefCard(title: title, text: text, sources: sources, problem: problem) }
+        cover.title = "Your brief is ready"
+        cover.reveal = { briefCard(title: title, text: text, sources: sources) }
         return cover
     }
 

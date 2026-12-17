@@ -170,6 +170,7 @@ extension AppController {
         let panel = PopupPanel.show(Self.briefCard(title: title, text: answer, sources: sources), countdown: config.briefSeconds)
         panel.hideFromScreenSharing()
         nextBriefPanel = panel
+        nextBriefKey = a.key
         Log.write("brief: the next meeting's brief opened from Home or the menu")
     }
 
