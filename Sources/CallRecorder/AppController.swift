@@ -178,7 +178,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         let build = (try? String(contentsOf: Config.supportDir.appendingPathComponent("version"), encoding: .utf8))
             .map { String($0.prefix(12)).trimmingCharacters(in: .whitespacesAndNewlines) } ?? "unknown"
         Log.write("CallRecorder starting (pid \(getpid()); build \(build); macOS \(ProcessInfo.processInfo.operatingSystemVersionString))")
-        LiveSession.removeFeedFile()   // a call's lines left by a quit or crash during a recording
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         // Through the run loop, never from inside a main-queue block: terminate waits in a nested run
@@ -227,6 +226,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         try? FileManager.default.createDirectory(at: config.recordingsURL, withIntermediateDirectories: true)
         // Audio copies a live Explain / Summarize left behind when the app last stopped mid-answer.
         try? FileManager.default.removeItem(at: Config.supportDir.appendingPathComponent("explain"))
+        LiveSession.removeFeedFile()   // a call's lines left by a quit or crash during a recording
         UNUserNotificationCenter.current().delegate = self
         clearStaleRecordingNotices()
         clearNotification(Self.askNoteID)   // a question from before a restart is gone with it

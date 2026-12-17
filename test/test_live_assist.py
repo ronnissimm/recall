@@ -148,10 +148,13 @@ def test_sigterm_during_close_keeps_the_end_line(tmp_path):
         import runpy; runpy.run_path({str(Path(live.__file__))!r}, run_name='__main__')
     """)
     env = dict(os.environ, HOME=str(home), CALLREC_CONFIG=str(tmp_path / "none.json"))
-    for _ in range(5):
+    import time
+    for delay in (0, 0.00002, 0.00005) * 8:
         p = subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
         assert p.stdout.readline()   # ready
         p.stdin.close()
+        if delay:
+            time.sleep(delay)
         p.send_signal(signal.SIGTERM)
         p.wait(20)
         feed = home / "Library" / "Application Support" / "CallRecorder" / "live" / "feed.jsonl"

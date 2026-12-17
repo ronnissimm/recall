@@ -15,6 +15,8 @@ extension AppController {
         guard !busy, case .recording(_, let recorder, let dir, _) = state else { return }
         let session = liveSession(recorder: recorder, dir: dir)
         session.setFeeding(!session.feeding)
+        // Paused: what was fed so far goes now, not after the call (a private call's start).
+        if !session.feeding { LiveSession.removeFeedFile() }
         Log.write(session.feeding ? "live feed resumed for this call" : "live feed paused for this call")
     }
 
@@ -56,6 +58,7 @@ extension AppController {
         let c = Config.peek()
         if !c.liveFeed {
             s.setFeeding(false)
+            LiveSession.removeFeedFile()
             Log.write("live feed turned off in Settings: stopped for this call")
         } else if c.liveFeedCommand != s.program {
             s.restartFeed()

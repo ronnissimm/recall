@@ -212,7 +212,20 @@ def stream_audio(source, speech, emit, feed=None):
                 feed.line(turn)
 
 
+_stopping = False
+
+
+def _on_term(*_):
+    """The app closes stdin, then sends SIGTERM. Raise at most once, and only while main's try can
+    still catch it: once shutting down, nothing may cut the end line (or the program's last lines) short."""
+    global _stopping
+    if not _stopping:
+        _stopping = True
+        raise SystemExit(0)
+
+
 def main(argv):
+    global _stopping
     lock = threading.Lock()
 
     def emit(event):
@@ -222,28 +235,33 @@ def main(argv):
     feed = None
     try:
         if argv[:1] == ["--feed"] and len(argv) == 2:
-            feed = Feed(os.path.basename(argv[1]), feed_command(cfg.load()), emit=emit)
+            c = cfg.load()
+            command = feed_command(c)
+            if command is None and isinstance(c.get("liveFeedCommand"), str) and c["liveFeedCommand"].strip():
+                emit({"kind": "program-failed"})   # set, but moved, not executable or not a full path
+            feed = Feed(os.path.basename(argv[1]), command, emit=emit)
         elif argv:
             raise ValueError("Usage: live_assist.py [--feed <call folder name>]")
         from live_speech import Speech
         stream_audio(sys.stdin.buffer, Speech(), emit, feed)
+        _stopping = True
     except (BrokenPipeError, KeyboardInterrupt, SystemExit):
+        _stopping = True
         return 0
     except Exception:
+        _stopping = True
         try:
             emit({"kind": "error"})
         except BrokenPipeError:
             pass
         return 1
     finally:
-        # The app closes stdin, then sends SIGTERM: once shutting down, a SIGTERM must not cut the
-        # end line (or the program's last lines) short. close() is bounded by END_WAIT.
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        _stopping = True   # (see _on_term)
         if feed:
             feed.close()
     return 0
 
 
 if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGTERM, _on_term)
     sys.exit(main(sys.argv[1:]))
