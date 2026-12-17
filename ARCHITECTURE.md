@@ -23,7 +23,7 @@ A menu-bar app with no windows of its own besides its main window (`WelcomeWindo
 | `Processor.swift` | Runs `pipeline/process.sh` for a recorded call, with retries. |
 | `Pipeline.swift`, `PipelineExit.swift` | Where the pipeline's Python and scripts are (the installed copy, or the source tree under `swift run`), and the exit codes of `process.sh` and `refile.py run` by name (`test/test_exit_codes.py` keeps the numbers equal). |
 | `CallState.swift` | A call's state from the marker files in its folder (`CallState`, `CallMarkers`) and Home's `CallItem`: Home, the menu, the sign-in and the start-up resume read a call the same way. |
-| `LivePanel.swift`, `LiveFeed.swift` | Opt-in preview from new samples in each audio ring. Closing it stops the worker and clears the display. |
+| `LivePanel.swift`, `LiveFeed.swift` | Live lines from new samples in each audio ring: one worker per recording while the Live transcript panel is open or the live feed is on. Closing the panel clears it; the recording stopping ends both. |
 | `LiveTranscriber.swift` | Runs `pipeline/live_transcribe.py` while a call is recorded; stopped before the files are finished. |
 | `Filing.swift`, `ClaudeSignIn.swift`, `Notifications.swift`, `StatusMenu.swift`, `Explain.swift` | Extensions of `AppController`, one per concern. |
 | `Config.swift` | `config.json` merged over the defaults key by key (`callApps` entry by entry); the file holds only what differs. |
@@ -87,7 +87,7 @@ flowchart LR
 | `process.sh` | The steps, the per-call lock, the two Claude sessions side by side (one time limit, copies the analysis files in), exit codes the app understands (17 = waiting for the other Mac, try again later). |
 | `transcribe.py`, `vad.py`, `speakers.py`, `voice_lines.py` | Local Whisper, minus the lines it invents over room noise (loudness check + Silero VAD); who said each line (voice prints, signed lines shared through the team database); after filing, `speakers.py learn-call` learns voices named on two days that agree and makes the owner's print from the mic. |
 | `vocab.py` | The names and words Whisper is given on every 30-second window so it spells them right: the invite's people and Contacts card, then the owner's `vocabulary`, their name and teammates. |
-| `live_assist.py`, `live_speech.py`, `live_decision.py` | The preview reads PCM from stdin, transcribes locally and returns JSON lines. A separate thread applies rules or a user-selected local Clef decision model. It never files a result or executes a decision. |
+| `live_assist.py`, `live_speech.py` | Reads PCM from stdin, transcribes at each pause on this Mac and returns JSON lines to the panel; with `--feed`, also writes them to `live/feed.jsonl` and the owner's `liveFeedCommand`. Never writes to the call folder or sends anything. |
 | `live_transcribe.py` | Whisper during the call (started by `LiveTranscriber.swift` with the recording), cached in `.live/`; `transcribe.py` reuses it and transcribes only the rest. |
 | `audio_features.py`, `frames.py` | Delivery measurements and screen stills for the coaching feedback. |
 | `keyframes.py` | The key screenshots the session chose (`keyframes.json`), taken again from the video at full width for Notion (uploaded by `notion_guard.py`) and the other destinations. |

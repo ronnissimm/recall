@@ -10,6 +10,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     let processor = Processor()
     let live = LiveTranscriber()
     let livePanel = LivePanel()
+    /// This recording's live lines (LivePanel.swift): for the panel and the live feed. nil when neither runs.
+    var liveLines: LiveSession?
     var timer: Timer?
 
     enum State { case idle, recording(DetectedCall?, Recorder, URL, Date) }
@@ -960,6 +962,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                 }
                 self.state = .recording(call, rec, dir, now)
                 if self.config.liveTranscription { self.live.start(dir: dir) }
+                self.startLiveFeedIfOn(recorder: rec, dir: dir)
                 self.startBrief(dir: dir, rec: rec, call: call)
                 self.writeMeta(dir: dir, call: call, started: now, ended: nil, offsets: [:])
                 self.notify(call.map { "● Recording this \($0.service) call" } ?? "● Recording",
@@ -1049,7 +1052,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         // "Recording…" is over: with the Alerts style it would stay on screen after the call.
         clearNotification(Self.noteID("recording", dir))
         // The live transcription stops before the files are finished and trimmed; what it did is kept.
-        livePanel.close()
+        endLive()
         live.stop()
         stopBrief()
         Task { @MainActor in

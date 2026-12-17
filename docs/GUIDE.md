@@ -188,7 +188,15 @@ During a recording choose **Live transcript** in the menu. The floating preview 
 
 Whisper works at pauses or after six seconds of continuous speech. It can lag while the model loads or another job uses Whisper. If it falls more than 15 seconds behind, the panel reports a gap and resumes with the latest second. Closing the panel clears the preview, including any unfinished utterance. The existing recording and final transcript continue independently.
 
-**Show labels** reveals provisional assessments from English keyword rules. They never start a search or carry out a task. To try a decision model, install Cloudflare Clef Flash in LM Studio as `cloudflare_clef-flash` (GGUF), start its local server on port 1234, then choose **Use Clef**. Confirming clears the panel and sends new turns plus up to a minute of recent context to the local server for this session. The server may log them. If assessment fails, transcription can continue. A slow classifier skips older queued turns and the panel reports how many. Closing the window or stopping the recording ends the session.
+Closing the window or stopping the recording ends it.
+
+### Live feed for your own tools
+
+Turn on **Settings → Recording → Live feed for your own tools** (`liveFeed`, off by default) to build live tools of your own: a prompter, a note-taker, an agent that follows the meeting. While a call records, each line said is transcribed on this Mac and written to `~/Library/Application Support/CallRecorder/live/feed.jsonl` (only you can read it; it starts empty for each call and is deleted about 30 seconds after the recording stops). **Choose program…** (`liveFeedCommand`, a full path) also starts your program once per call and gives it the same lines on its input. Call Recorder never sends them anywhere; what your program does with them is up to you.
+
+Each line is one JSON object: `{"kind": "start", "call", "at"}` first, then `{"kind": "line", "track": "mic" | "system", "start", "end", "text", "at"}` for each thing said (`start` and `end` in seconds since the feed began; `mic` is you and anyone in the room with you, `system` is everyone on the call), `{"kind": "gap", "track"}` when transcription fell behind and skipped audio, and `{"kind": "end", "at"}`. A program that reads too slowly gets `{"kind": "skipped", "lines": N}` instead of the oldest lines, and never holds up transcription. Try it with `tail -f ~/Library/Application\ Support/CallRecorder/live/feed.jsonl`.
+
+Whether a call is personal is only known after it, and live lines can't be checked for personal remarks first, so for a private call choose **Pause the live feed for this call** in the menu (the setting stays on for the next call). The feed runs its own Whisper at each pause, so with it on the Mac works harder during calls.
 
 ## Updates
 

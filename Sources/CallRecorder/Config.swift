@@ -280,6 +280,10 @@ struct Config: Codable {
     var recordingBadge = true
     /// Transcribe while the call is recorded (in the background, gently), so filing starts sooner.
     var liveTranscription = true
+    /// Live feed (LiveSession, live_assist.py --feed): while recording, each line said goes to a file
+    /// on this Mac (live/feed.jsonl) and to liveFeedCommand, the owner's own program, if set. Never sent anywhere.
+    var liveFeed = false
+    var liveFeedCommand = ""
     /// Run transcription + Claude automatically after each call.
     var autoProcess = true
     /// Delete screen.mp4 this many days after the call was filed (0 = keep forever).

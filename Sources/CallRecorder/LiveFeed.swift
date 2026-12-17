@@ -3,14 +3,14 @@ import Foundation
 
 /// Start and stop on the main thread. Each invocation owns its own pipes and cursors.
 final class LiveFeed {
-    private let makeProcess: (String) -> Process
+    private let makeProcess: ([String]) -> Process
     private var current: Session?
 
-    init(makeProcess: @escaping (String) -> Process = { Pipeline.process("live_assist.py", [$0]) }) {
+    init(makeProcess: @escaping ([String]) -> Process = { Pipeline.process("live_assist.py", $0) }) {
         self.makeProcess = makeProcess
     }
 
-    func start(mic: AudioRing, system: AudioRing, mode: String,
+    func start(mic: AudioRing, system: AudioRing, arguments: [String],
                onLine: @escaping (Data) -> Void, onExit: @escaping () -> Void) {
         stop()
         let session = Session(mic: mic, system: system)
@@ -18,7 +18,7 @@ final class LiveFeed {
         let make = makeProcess
         session.queue.async { [weak self, weak session] in
             guard let session, !session.stopped else { return }
-            session.run(make(mode)) { [weak self, weak session] data in
+            session.run(make(arguments)) { [weak self, weak session] data in
                 DispatchQueue.main.sync {
                     guard let self, let session, self.current === session else { return }
                     if let data { onLine(data) }

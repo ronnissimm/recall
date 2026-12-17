@@ -54,7 +54,7 @@ import Testing
         mic.appendMono([0, 0])
         system.appendMono([0])
         var events: [String] = []
-        feed.start(mic: mic, system: system, mode: "test", onLine: {
+        feed.start(mic: mic, system: system, arguments: [], onLine: {
             #expect(Thread.isMainThread)
             events.append(String(decoding: $0, as: UTF8.self))
         }, onExit: {
@@ -74,7 +74,7 @@ import Testing
         defer { feed.stop() }
         let mic = AudioRing(seconds: 1)
         var exited = false
-        feed.start(mic: mic, system: AudioRing(seconds: 1), mode: "test", onLine: { _ in
+        feed.start(mic: mic, system: AudioRing(seconds: 1), arguments: [], onLine: { _ in
             mic.appendMono([1])
         }, onExit: { exited = true })
         let deadline = ContinuousClock.now + .seconds(10)
@@ -88,7 +88,7 @@ import Testing
         let feed = LiveFeed { _ in process }
         defer { feed.stop() }
         var events: [String] = []
-        feed.start(mic: AudioRing(seconds: 1), system: AudioRing(seconds: 1), mode: "test", onLine: {
+        feed.start(mic: AudioRing(seconds: 1), system: AudioRing(seconds: 1), arguments: [], onLine: {
             events.append(String(decoding: $0, as: UTF8.self))
             feed.stop()
         }, onExit: { events.append("exit") })

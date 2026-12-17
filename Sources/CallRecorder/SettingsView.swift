@@ -734,6 +734,8 @@ struct RecordingSettings: View {
                         .toggleStyle(.switch).labelsHidden().controlSize(.small)
                 }
                 Divider()
+                LiveFeedRow(model: model)
+                Divider()
                 SettingRow(title: "Show in Dock",
                            detail: "Call Recorder in the Dock and Command-Tab, besides the menu bar. Closing the window keeps the recorder running.") {
                     Toggle("", isOn: $showInDock)
@@ -961,5 +963,59 @@ struct CalendarLinksView: View {
                 Text(model.linkNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// The live feed (LivePanel.swift, live_assist.py --feed): each line said while recording goes to a
+/// file on this Mac and to the owner's own program, so they can build live tools of their own.
+struct LiveFeedRow: View {
+    @ObservedObject var model: MainModel
+    @State private var on = false
+    @State private var command = ""
+    @State private var note: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SettingRow(title: "Live feed for your own tools",
+                       detail: note ?? "While a call records, each line said (transcribed on this Mac) is written to ~/Library/Application Support/CallRecorder/live/feed.jsonl, and given to your program if you choose one. Nothing is sent anywhere by Call Recorder; what your program does with it is up to you. Lines can't be checked for personal remarks first, so pause it from the menu bar for a private call. Off by default.") {
+                Toggle("", isOn: Binding(get: { on }, set: { v in if save(["liveFeed": v]) { on = v } }))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.small)
+            }
+            if on {
+                HStack {
+                    Text(command.isEmpty ? "No program: the file only" : (command as NSString).abbreviatingWithTildeInPath)
+                        .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    if !command.isEmpty { Button("Remove") { if save(["liveFeedCommand": ""]) { command = "" } } }
+                    Button("Choose program…", action: choose)
+                }
+            }
+        }
+        .onAppear {
+            let c = Config.peek()
+            on = c.liveFeed
+            command = c.liveFeedCommand
+        }
+    }
+
+    private func save(_ values: [String: Any]) -> Bool {
+        guard Config.setMany(values) else { note = MainModel.couldNotSave; return false }
+        note = nil
+        model.actions.settingsChanged()
+        return true
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a program that reads the live lines (JSON, one per line) on its input"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard FileManager.default.isExecutableFile(atPath: url.path) else {
+            note = "That file can't be run. Make it executable (chmod +x) and choose it again."
+            return
+        }
+        if save(["liveFeedCommand": url.path]) { command = url.path }
     }
 }

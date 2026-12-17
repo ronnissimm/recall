@@ -307,13 +307,16 @@ def check(c):
     strs = ("ownerName", "recordingsDir", "notionCallsURL", "notionCallsDatabase", "privateNotionURL",
             "privateNotionDatabase", "aboutUs", "feedbackHeading", "explainModel", "claudePath",
             "callLanguage", "outputLanguage", "whisperModel", "codexPath", "openaiModel", "openaiFastModel",
-            "filingModel", "openaiFilingModel", "localModel", "localServer", "feedbackRepo")
+            "filingModel", "openaiFilingModel", "localModel", "localServer", "feedbackRepo", "liveFeedCommand")
     for k in strs:
         if k in c and not isinstance(c[k], str):
             out.append(f"{k} must be text")
     fr = c.get("feedbackRepo")
     if isinstance(fr, str) and fr.strip() and not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$", fr.strip()):
         out.append('feedbackRepo must be a GitHub repo as "owner/name"')
+    lf = c.get("liveFeedCommand")
+    if isinstance(lf, str) and lf.strip() and not os.path.isabs(os.path.expanduser(lf.strip())):
+        out.append("liveFeedCommand must be the full path of a program on this Mac (like ~/bin/on-live-line)")
     ls = c.get("localServer")
     if isinstance(ls, str) and ls.strip() and ls.strip().lower() not in ("ollama", "lmstudio") \
             and not re.match(r"^https?://[^\s/@]+(/\S*)?$", ls.strip()):
@@ -549,7 +552,7 @@ def check(c):
         if not (u and u.scheme.lower() in ("https", "webcal") and u.hostname and not u.username and not u.password
                 and port is None and not re.search(r"\s", v.strip())):
             out.append(f"calendarLinks item {i} is not an https:// or webcal:// calendar address (the secret iCal or ICS link)")
-    for k in ("recordScreen", "recordOnlyCallApp", "autoProcess", "shareVoicePrint", "liveTranscription", "recordingBadge", "parallelFiling", "webLookup", "joinPopup", "calendarConnector", "brief", "briefNotion", "briefEmail", "briefLinkedIn", "briefNoLink", "followUpLearnStyle", "rememberEarlierCalls", "briefInNotes", "followUpGmailDraft", "transcriptionHints", "recordAskedCallsFromStart", "keyFrames", "localVision", "autoUpdate"):
+    for k in ("recordScreen", "recordOnlyCallApp", "autoProcess", "shareVoicePrint", "liveTranscription", "recordingBadge", "parallelFiling", "webLookup", "joinPopup", "calendarConnector", "brief", "briefNotion", "briefEmail", "briefLinkedIn", "briefNoLink", "followUpLearnStyle", "rememberEarlierCalls", "briefInNotes", "followUpGmailDraft", "transcriptionHints", "recordAskedCallsFromStart", "keyFrames", "localVision", "autoUpdate", "liveFeed"):
         if k in c and not isinstance(c[k], bool):
             out.append(f"{k} must be true or false")
     return out
