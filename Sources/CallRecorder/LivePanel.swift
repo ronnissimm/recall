@@ -16,7 +16,7 @@ extension AppController {
         let session = liveSession(recorder: recorder, dir: dir)
         session.setFeeding(!session.feeding)
         // Paused: what was fed so far goes now, not after the call (a private call's start).
-        if !session.feeding { LiveSession.removeFeedFile() }
+        if !session.feeding { LiveSession.removeFeedFileSoon() }
         Log.write(session.feeding ? "live feed resumed for this call" : "live feed paused for this call")
     }
 
@@ -54,13 +54,13 @@ extension AppController {
 
     /// The setting turned off during a recording stops its feed now; a new program takes over now.
     func liveFeedSettingChanged() {
-        guard let s = liveLines, s.feeding else { return }
+        guard let s = liveLines, s.everFed else { return }
         let c = Config.peek()
         if !c.liveFeed {
+            if s.feeding { Log.write("live feed turned off in Settings: stopped for this call") }
             s.setFeeding(false)
-            LiveSession.removeFeedFile()
-            Log.write("live feed turned off in Settings: stopped for this call")
-        } else if c.liveFeedCommand != s.program {
+            if FileManager.default.fileExists(atPath: LiveSession.feedFile.path) { LiveSession.removeFeedFileSoon() }
+        } else if s.feeding, c.liveFeedCommand != s.program {
             s.restartFeed()
             Log.write("live feed program changed: restarted for this call")
         }
@@ -107,7 +107,16 @@ final class LiveSession: ObservableObject {
     static var feedFile: URL { Config.supportDir.appendingPathComponent("live/feed.jsonl") }
     /// Recordings whose feed ended: the delayed delete removes only the last one's file.
     static var endings = 0
+    /// Feeds started (each makes a new file): a delayed delete never takes a newer feed's file.
+    static var feedStarts = 0
     static func removeFeedFile() { try? FileManager.default.removeItem(at: feedFile) }
+    /// After a pause: a moment for the stopped worker's end line, unless a new feed started meanwhile.
+    static func removeFeedFileSoon() {
+        let started = feedStarts
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            if feedStarts == started { removeFeedFile() }
+        }
+    }
 
     struct Turn: Identifiable {
         let id: Int
@@ -195,7 +204,7 @@ final class LiveSession: ObservableObject {
         runningFeed = feeding
         stopped = false
         workerStarted = Date()
-        if feeding { program = Config.peek().liveFeedCommand }
+        if feeding { program = Config.peek().liveFeedCommand; Self.feedStarts += 1 }
         status = "Starting local transcription"
         feed.start(mic: mic, system: system, arguments: feeding ? ["--feed", call] : [],
                    onLine: { [weak self] in self?.receive($0) },
