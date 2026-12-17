@@ -50,6 +50,9 @@ struct HomeView: View {
             HStack {
                 Text("Recent calls").font(.title3.bold())
                 Spacer()
+                if model.calls.count >= CallItem.shown {
+                    Button { model.page = .calls } label: { Label("All calls", systemImage: "magnifyingglass") }
+                }
                 Button { model.actions.openFolder() } label: { Label("Recordings folder", systemImage: "folder") }
             }
             if model.calls.isEmpty {

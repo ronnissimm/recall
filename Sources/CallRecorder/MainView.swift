@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// A row of the window's sidebar: Home, or one part of Settings.
+/// A row of the window's sidebar: Home, All calls, or one part of Settings.
 enum SidebarItem: Hashable {
     case home
+    case calls
     case settings(SettingsSection)
 }
 
@@ -16,17 +17,25 @@ struct MainView: View {
                 FirstRunView(model: model)
             } else {
                 NavigationSplitView {
-                    // Home, then the four parts of Settings, each its own row (not tabs on the page).
+                    // Home, All calls, then the parts of Settings, each its own row (not tabs on the page).
                     List(selection: Binding<SidebarItem?>(
-                        get: { model.page == .home ? .home : .settings(model.settingsSection) },
+                        get: {
+                            switch model.page {
+                            case .home: return .home
+                            case .calls: return .calls
+                            case .settings: return .settings(model.settingsSection)
+                            }
+                        },
                         set: { item in
                             switch item {
                             case .home: model.page = .home
+                            case .calls: model.page = .calls
                             case .settings(let s): model.settingsSection = s; model.page = .settings
                             case nil: break
                             }
                         })) {
                         Label("Home", systemImage: "house").tag(SidebarItem.home)
+                        Label("All calls", systemImage: "magnifyingglass").tag(SidebarItem.calls)
                         Section {
                             ForEach(SettingsSection.allCases) { s in
                                 Label(s.title, systemImage: s.icon)
@@ -50,6 +59,7 @@ struct MainView: View {
                         Group {
                             switch model.page {
                             case .home: HomeView(model: model)
+                            case .calls: AllCallsView(model: model)
                             case .settings: SettingsPage(model: model)
                             }
                         }
