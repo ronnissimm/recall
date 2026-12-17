@@ -17,6 +17,9 @@ struct SpeakerNames {
         let sample: [String]
         /// The name in the field: the owner's fix, else the filed name, else "".
         var name: String
+        /// How many turns of the transcript are this voice's: a voice that says little is easy to
+        /// tell from one that runs the call.
+        var turns = 0
     }
 
     private struct Turn: Decodable { let speaker: String; let text: String }
@@ -29,8 +32,10 @@ struct SpeakerNames {
         let filed = strings(dir.appendingPathComponent("speakers.json"))
         let fixes = strings(dir.appendingPathComponent(fileName))
         var order: [String] = []
+        var counts: [String: Int] = [:]
         var samples: [String: [String]] = [:]
         for t in turns where !t.speaker.isEmpty {
+            counts[t.speaker, default: 0] += 1
             if samples[t.speaker] == nil { order.append(t.speaker) }
             let line = t.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !line.isEmpty, samples[t.speaker, default: []].count < 2 {
@@ -44,9 +49,13 @@ struct SpeakerNames {
             let given = fixes[label].map(clean)
             // A fix equal to its label means "no name" (the field shows empty).
             let name = given.map { $0 == label ? "" : $0 } ?? (f == label ? "" : f)
-            return Voice(id: label, filed: f == label ? "" : f, sample: samples[label] ?? [], name: name)
+            return Voice(id: label, filed: f == label ? "" : f, sample: samples[label] ?? [], name: name,
+                         turns: counts[label, default: 0])
         }
     }
+
+    /// "1 turn", "12 turns": beside each voice's label.
+    static func turnsText(_ n: Int) -> String { n == 1 ? "1 turn" : "\(n) turns" }
 
     /// The fixes to save: only the voices whose name differs from what the filing gave. An empty
     /// field for a voice the filing named means "no name" (its label is shown).
@@ -116,7 +125,11 @@ struct SpeakerNamesSheet: View {
                             ForEach(voices.indices, id: \.self) { i in
                                 HStack(alignment: .top, spacing: 12) {
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(verbatim: voices[i].id).font(.headline)
+                                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                            Text(verbatim: voices[i].id).font(.headline)
+                                            Text(SpeakerNames.turnsText(voices[i].turns))
+                                                .font(.callout).foregroundStyle(.secondary)
+                                        }
                                         ForEach(voices[i].sample, id: \.self) { line in
                                             Text(verbatim: "“\(line)”").font(.callout).foregroundStyle(.secondary)
                                                 .fixedSize(horizontal: false, vertical: true)

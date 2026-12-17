@@ -22,6 +22,9 @@ struct SpeakerNamesTests {
         #expect(voices[1].name == "Dana Cohen" && voices[1].sample == ["yes", "two"])
         #expect(voices[2].name == "" && voices[2].filed == "Bo Lee")   // the owner took the name away
         #expect(voices[0].name == "" && voices[0].filed == "")
+        // Every turn counts, not only the two sampled lines.
+        #expect(voices.map(\.turns) == [1, 3, 1])
+        #expect(SpeakerNames.turnsText(1) == "1 turn" && SpeakerNames.turnsText(3) == "3 turns")
     }
 
     @Test func onlyChangedNamesAreSaved() {
