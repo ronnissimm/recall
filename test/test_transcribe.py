@@ -96,6 +96,19 @@ def test_the_speaker_model_and_the_installer_use_the_pinned_revisions():
     import os
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     sp = open(os.path.join(root, "pipeline", "speakers.py")).read()
-    assert "revision=model_pins.revision(model_pins.SPEAKER)" in sp and 'source="speechbrain/' not in sp
+    assert "fetch_config=FetchConfig(revision=model_pins.revision(model_pins.SPEAKER))" in sp
+    assert 'source="speechbrain/' not in sp and ", revision=" not in sp.split("def model()")[1].split("return _model")[0]
     sh = open(os.path.join(root, "scripts", "install.sh")).read()
     assert 'model_pins.py" warm' in sh and "snapshot_download('mlx-community" not in sh
+
+
+def test_speechbrain_takes_the_revision_the_way_speakers_passes_it():
+    """Where speechbrain is installed (a Mac's own environment): from_hparams has fetch_config and
+    no revision of its own, and FetchConfig has revision. A bare revision= fails only at load."""
+    import inspect
+    pytest = __import__("pytest")
+    pytest.importorskip("speechbrain")
+    from speechbrain.inference.speaker import EncoderClassifier
+    from speechbrain.utils.fetching import FetchConfig
+    assert "fetch_config" in inspect.signature(EncoderClassifier.from_hparams).parameters
+    assert FetchConfig(revision="0" * 40).revision == "0" * 40
