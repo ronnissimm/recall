@@ -226,7 +226,7 @@ def test_build_script_parses_and_never_pushes_before_yes():
     assert subprocess.run(["bash", "-n", path]).returncode == 0
     s = open(path).read()
     yes = s.index('ask_yes "Type yes to send it:"')
-    for sends in ("git push -q", "gh repo fork --remote", "gh pr create --repo", "commit -q -m"):
+    for sends in ("g push -q", "gh repo fork --remote", "gh pr create --repo", "commit -q -m"):
         assert s.index(sends) > yes, sends
 
 
@@ -311,3 +311,39 @@ def test_the_bug_review_runs_on_the_strongest_model_and_only_reads():
     assert feedback.review_agent("")["bug-reviewer"]["model"] == "opus"
     s = open(os.path.join(ROOT, "scripts", "build-feature.sh")).read()
     assert '${AGENTS:+--agents "$AGENTS"}' in s and "bug-reviewer subagent" in s
+
+
+def test_build_script_stops_when_the_ai_touched_gits_settings_or_hooks(tmp_path):
+    """The script's own git commands run outside the AI's sandbox: a hook or setting the AI wrote
+    into the clone's .git would run with them, so any change there stops the script."""
+    import re
+    s = open(os.path.join(ROOT, "scripts", "build-feature.sh")).read()
+    fn = s[s.index("git_state() {"):s.index("GIT_STATE=")]
+    before, after = s.split("# 4. The owner sees the change, then decides.")
+    assert 'GIT_STATE="$(git_state)"' in before and before.index("GIT_STATE=") < before.index('"$BIN" --settings')
+    # Checked before the first git command after the AI, and every one of those runs without hooks.
+    assert after.index('[ "$(git_state)" = "$GIT_STATE" ] || stop') < after.index("g reset")
+    assert not re.search(r"(?m)(^|[;{|&(]\s*)git ", after), "a git command after the AI that isn't through g"
+    assert "core.hooksPath=/dev/null" in fn and "core.fsmonitor=false" in fn
+    repo = tmp_path / "clone"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+
+    def state():
+        return subprocess.run(["/bin/bash", "-c", fn + "\ngit_state"], cwd=repo, capture_output=True, text=True, check=True).stdout
+    start = state()
+    (repo / "new.py").write_text("x = 1\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    assert state() == start                                 # work in the clone changes nothing here
+    changes = []
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\ntouch /tmp/x\n")
+    changes.append(state())
+    hook.unlink()
+    assert state() == start
+    with open(repo / ".git" / "config", "a") as f:
+        f.write("[core]\n\tfsmonitor = /tmp/run-me\n")
+    changes.append(state())
+    (repo / ".git" / "info").mkdir(exist_ok=True)
+    (repo / ".git" / "info" / "attributes").write_text("* filter=x\n")
+    changes.append(state())
+    assert start not in changes and len(set(changes)) == 3

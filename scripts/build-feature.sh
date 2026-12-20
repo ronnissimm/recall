@@ -18,6 +18,10 @@
 #   app's settings and its logs denied by name; Codex runs in its workspace-write sandbox with no
 #   network and no way to ask for more. Neither gets the owner's MCP servers, connectors or apps
 #   (Notion, Gmail…), and neither may push or use gh: this script does that, after the owner's yes.
+# - The clone's .git/config and .git/hooks are read before the AI starts and again when it ends: if
+#   either changed, nothing more runs (this script's own git commands run outside the AI's sandbox,
+#   and a hook or a setting written there would run with them). Those commands also run with hooks
+#   and the file-system monitor off.
 # - Whatever the AI committed itself is folded back into the one change the owner sees and the scan
 #   reads; the commit is made as the owner's GitHub account's private noreply address.
 # - Before the yes, the change's added lines are scanned (pipeline/feedback.py scan) for email
@@ -107,6 +111,23 @@ if [ "$WHAT" = bug ]; then
   say "they are never posted to GitHub, and the copies are deleted at the end."
 fi
 
+# git_state: what in the clone's .git can make a git command run a program (its config, a
+# worktree's config, the hooks, the attributes that name filters), as one hash. Read before the AI
+# starts and after it ends (see the top of this file).
+git_state() {
+  { for f in .git/config .git/config.worktree .git/info/attributes; do
+      [ -L "$f" ] && echo "link $f"
+      [ -f "$f" ] && shasum -a 256 "$f"
+    done
+    [ -L .git/hooks ] && echo "link .git/hooks"
+    find .git/hooks -print 2>/dev/null | LC_ALL=C sort
+    find .git/hooks -type f -exec shasum -a 256 {} + 2>/dev/null | LC_ALL=C sort
+  } | shasum -a 256 | cut -d' ' -f1
+}
+# g: git for this script's own steps once the AI has run: no hooks, no file-system monitor program.
+g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+GIT_STATE="$(git_state)"
+
 # 3. The owner's AI builds it, tests it, and reviews its own change.
 IDEA_TEXT="$("$PY" -c 'import json,sys; j=json.load(open(sys.argv[1])); print("# "+str(j.get("title",""))+"\n\n"+str(j.get("body","")))' "$IDEA")"
 if [ "$WHAT" = bug ]; then
@@ -168,21 +189,23 @@ fi
 
 # 4. The owner sees the change, then decides.
 cd "$WORK" || exit 1
+# Before any git command of this script's own: nothing the AI did may have reached git's settings or hooks.
+[ "$(git_state)" = "$GIT_STATE" ] || stop "$AI changed git's own settings or hooks in $WORK/.git (config, hooks or attributes), which could run a program outside its sandbox. Nothing was run or sent. Delete $WORK and start again."
 # Anything the AI committed itself comes back into the one change shown, scanned and sent.
-git reset -q --soft "$START"
-git add -A
-if git diff --cached --quiet; then stop "$AI made no change, so there is nothing to send. The clone stays in $WORK."; fi
+g reset -q --soft "$START"
+g add -A
+if g diff --cached --quiet; then stop "$AI made no change, so there is nothing to send. The clone stays in $WORK."; fi
 clear 2>/dev/null || true
 say "What $AI changed:"
-git --no-pager diff --cached --stat
+g --no-pager diff --cached --stat
 say ""
 if [ -f "$NOTES" ]; then say "Its notes ($NOTES):"; say "-----"; tr -d '\000-\010\013-\037\177' < "$NOTES" | head -80; say "-----"; fi
 say ""
 printf 'Read the whole change now? (y/n) '; read -r a
-case "$a" in y|Y|yes) git --no-pager diff --cached --color=always | less -R ;; esac
+case "$a" in y|Y|yes) g --no-pager diff --cached --color=always | less -R ;; esac
 # Everything that would be published: the change, its notes and the idea's text.
 DIFF="$WORK/.git/callrec-change.diff"
-{ git diff --cached --text; printf '+%s\n' "$TITLE" "$BRANCH"; [ -f "$NOTES" ] && sed 's/^/+/' "$NOTES"
+{ g diff --cached --text; printf '+%s\n' "$TITLE" "$BRANCH"; [ -f "$NOTES" ] && sed 's/^/+/' "$NOTES"
   "$PY" -c 'import json,sys; print(str(json.load(open(sys.argv[1])).get("body","")))' "$IDEA" | sed 's/^/+/'; } > "$DIFF"
 if ! FOUND="$("$PY" "$PIPE/feedback.py" scan "$DIFF" ${REF:+"$REF"})"; then
   say ""
@@ -202,11 +225,11 @@ ask_yes "Type yes to send it:" || stop "Nothing was sent. The clone stays in $WO
 
 # 5. Commit as the owner's GitHub account (its private noreply address), fork, push, open.
 PRTITLE="$(head -1 "$NOTES" 2>/dev/null | sed 's/^#* *//' | cut -c1-80)"; PRTITLE="${PRTITLE:-$TITLE}"
-git -c user.name="$LOGIN" -c user.email="$EMAIL" -c commit.gpgsign=false commit -q -m "$PRTITLE" -m "$([ "$WHAT" = bug ] && echo "Found and fixed with $AI from a bug reported in Call Recorder (Report a bug → Fix it myself)." || echo "Built with $AI from an idea filed in Call Recorder (Suggest a feature → Build it myself).")" || stop "git commit failed."
+g -c user.name="$LOGIN" -c user.email="$EMAIL" -c commit.gpgsign=false commit -q -m "$PRTITLE" -m "$([ "$WHAT" = bug ] && echo "Found and fixed with $AI from a bug reported in Call Recorder (Report a bug → Fix it myself)." || echo "Built with $AI from an idea filed in Call Recorder (Suggest a feature → Build it myself).")" || stop "git commit failed."
 # In the clone (its origin is $REPO): gh refuses --remote together with a repo argument.
-gh repo fork --remote --remote-name fork >/dev/null 2>&1 || git remote get-url fork >/dev/null 2>&1 \
+gh repo fork --remote --remote-name fork >/dev/null 2>&1 || g remote get-url fork >/dev/null 2>&1 \
   || stop "Couldn't fork $REPO to $LOGIN. Nothing was sent; the change is committed in $WORK."
-git push -q -u fork "$BRANCH" || stop "Couldn't push to your fork. Nothing was opened; the change is committed in $WORK."
+g push -q -u fork "$BRANCH" || stop "Couldn't push to your fork. Nothing was opened; the change is committed in $WORK."
 BODY="$WORK/.git/callrec-pr.md"
 {
   "$PY" -c 'import json,sys; print(str(json.load(open(sys.argv[1])).get("body","")))' "$IDEA"
