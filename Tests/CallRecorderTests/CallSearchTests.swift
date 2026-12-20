@@ -13,6 +13,25 @@ struct CallSearchTests {
         return root
     }
 
+    @Test func skipsLinkedCallFoldersOnLoadAndRefresh() throws {
+        let fm = FileManager.default
+        let root = try folder([(name: "original", files: ["meta.json": "{}"])])
+        defer { try? fm.removeItem(at: root) }
+        let external = try folder([(name: "outside", files: ["meta.json": "{}", "notes.json": #"{"subjects":[{"title":"External"}]}"#])])
+        defer { try? fm.removeItem(at: external) }
+        let target = external.appendingPathComponent("outside")
+        try fm.createSymbolicLink(at: root.appendingPathComponent("linked"), withDestinationURL: target)
+
+        let rows = try #require(CallSearch.load(root: root, live: nil, autoProcess: true, filing: { _ in false }))
+        #expect(rows.map { $0.id.lastPathComponent } == ["original"])
+
+        let visible = try #require(rows.first { $0.id.lastPathComponent == "original" })
+        try fm.moveItem(at: visible.id, to: external.appendingPathComponent("moved"))
+        try fm.createSymbolicLink(atPath: visible.id.path, withDestinationPath: target.path)
+        #expect(CallSearch.readCall(visible.id, refreshing: true, live: nil,
+                                    autoProcess: true, filing: { _ in false }) == nil)
+    }
+
     @Test func loadsEveryCallNotOnlyHomesNewest() throws {
         let calls = (0..<(CallItem.shown + 5)).map { i in
             (name: String(format: "2026-01-%02d_1000-meet", i + 1),

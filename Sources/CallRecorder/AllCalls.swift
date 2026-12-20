@@ -29,16 +29,26 @@ enum CallSearch {
         for n in names {
             if cancelled() { return nil }
             let d = root.appendingPathComponent(n, isDirectory: true)
-            // As CallItem.load: a call folder, not a later part (.merged) or a short call kept for a rejoin.
-            guard fm.fileExists(atPath: d.appendingPathComponent("meta.json").path),
-                  !fm.fileExists(atPath: d.appendingPathComponent(".merged").path),
-                  !fm.fileExists(atPath: d.appendingPathComponent(".short").path) else { continue }
-            out.append(entry(CallItem.item(d, live: live, autoProcess: autoProcess, filing: filing)))
+            if let row = readCall(d, refreshing: false, live: live, autoProcess: autoProcess, filing: filing) {
+                out.append(row)
+            }
         }
         return out
     }
 
-    static func entry(_ call: CallItem) -> Entry {
+    static func readCall(_ d: URL, refreshing: Bool, live: URL?, autoProcess: Bool,
+                         filing: (URL) -> Bool) -> Entry? {
+        let fm = FileManager.default
+        // Check the directory itself before probing children, even for a previously visible row.
+        guard let attributes = try? fm.attributesOfItem(atPath: d.path),
+              attributes[.type] as? FileAttributeType == .typeDirectory,
+              fm.fileExists(atPath: d.appendingPathComponent("meta.json").path),
+              !fm.fileExists(atPath: d.appendingPathComponent(".merged").path),
+              refreshing || !fm.fileExists(atPath: d.appendingPathComponent(".short").path) else { return nil }
+        return entry(CallItem.item(d, live: live, autoProcess: autoProcess, filing: filing))
+    }
+
+    private static func entry(_ call: CallItem) -> Entry {
         func json(_ n: String) -> [String: Any] {
             // At most 2 MB, and not through a link (as CallUsage reads usage.jsonl).
             let u = call.id.appendingPathComponent(n)
@@ -242,10 +252,9 @@ struct AllCallsView: View {
                 let auto = Config.peek().autoProcess
                 var out: [URL: CallSearch.Entry?] = [:]
                 for d in ids {
-                    let fm = FileManager.default
-                    let gone = !fm.fileExists(atPath: d.appendingPathComponent("meta.json").path)
-                        || fm.fileExists(atPath: d.appendingPathComponent(".merged").path)
-                    out[d] = gone ? .some(nil) : CallSearch.entry(CallItem.item(d, live: live, autoProcess: auto, filing: isFiling))
+                    let row = CallSearch.readCall(d, refreshing: true, live: live,
+                                                  autoProcess: auto, filing: isFiling)
+                    out.updateValue(row, forKey: d) // Keep nil so the stale row is removed.
                 }
                 return out
             }.value
