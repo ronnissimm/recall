@@ -31,6 +31,28 @@ NO_AUDIO = 3   # exit code: no audio track could be read (trying again can't hel
 MODEL = (os.environ.get("CALLREC_WHISPER_MODEL") or cfg.load().get("whisperModel")
          or "mlx-community/whisper-large-v3-turbo")
 
+_model_ref = None
+
+
+def model_ref():
+    """What to give MLX as the model: the copy already on this Mac when there is one (a folder), so a
+    call's transcription asks Hugging Face nothing and never takes a changed model by itself; the
+    repository's name only when it has not been downloaded yet (the first use, or a new whisperModel)."""
+    global _model_ref
+    if _model_ref is None:
+        ref = MODEL
+        if not os.path.isdir(os.path.expanduser(MODEL)):
+            try:
+                from huggingface_hub import snapshot_download
+                path = snapshot_download(MODEL, local_files_only=True)
+                if os.path.isfile(os.path.join(path, "config.json")) and any(
+                        os.path.isfile(os.path.join(path, n)) for n in ("weights.safetensors", "weights.npz")):
+                    ref = path
+            except Exception:
+                ref = MODEL
+        _model_ref = ref
+    return _model_ref
+
 
 def settings_language():
     """callLanguage in settings: "auto" (default) or a Whisper language code such as "he" or "en"."""
@@ -52,7 +74,7 @@ def detect_language(audio):
         clip = audio[st:st + win]
         if float(np.abs(clip).max()) < 0.01:
             continue
-        r = mlx_whisper.transcribe(clip, path_or_hf_repo=MODEL, language=None, verbose=None,
+        r = mlx_whisper.transcribe(clip, path_or_hf_repo=model_ref(), language=None, verbose=None,
                                    condition_on_previous_text=False, no_speech_threshold=0.6)
         lang = r.get("language")
         speech = sum(len(s["text"].strip()) for s in r.get("segments", []))
@@ -158,7 +180,7 @@ def run_whisper(audio, language):
 def _whisper(mlx_whisper, audio, language):
     return mlx_whisper.transcribe(
         audio,
-        path_or_hf_repo=MODEL,
+        path_or_hf_repo=model_ref(),
         language=language,
         task="transcribe",  # never translate: Hebrew stays Hebrew, English terms inside it stay English
         condition_on_previous_text=False,  # stops whisper looping on long silences

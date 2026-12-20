@@ -1083,3 +1083,21 @@ def test_no_key_screenshots_for_a_text_model(monkeypatch):
     assert not keyframes.enabled({"aiProvider": "openai", "localModel": "q"})
     assert keyframes.enabled({"aiProvider": "openai", "localModel": "q", "localVision": True})
     assert keyframes.enabled({"aiProvider": "claude", "localModel": "q"})   # not in use with Claude
+
+
+def test_a_local_model_server_far_away_needs_https():
+    """Plain http carries the call's text readable: fine to this Mac or the owner's own network, never across the internet."""
+    import cfg
+    import util
+    for ok in ("http://localhost:11434/v1", "http://127.0.0.1:8080/v1", "http://[::1]:1234/v1", "http://192.168.1.20:11434/v1",
+               "http://10.0.0.5/v1", "http://172.20.1.1/v1", "http://100.100.1.2:11434/v1", "http://studio.local:1234/v1",
+               "http://gpu-box:11434/v1", "https://models.example.com/v1", "https://203.0.113.9/v1"):
+        assert util.plain_http_ok(ok), ok
+        assert codex_shim.local({"localModel": "q", "localServer": ok})["url"] == ok
+        assert not any("localServer" in x for x in cfg.check({"aiProvider": "openai", "localModel": "q", "localServer": ok})), ok
+    for bad in ("http://models.example.com/v1", "http://93.184.216.34:8080/v1", "http://8.8.8.8/v1", "http://[2606:4700::1111]/v1",
+                "http://172.32.0.1/v1", "http://localhost.example.com/v1"):
+        assert not util.plain_http_ok(bad), bad
+        c = {"aiProvider": "openai", "localModel": "q", "localServer": bad}
+        assert codex_shim.local(c) is None and "https://" in codex_shim.local_problem(c)   # never OpenAI instead
+        assert any("localServer" in x and "https://" in x for x in cfg.check(c)), bad

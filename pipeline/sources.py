@@ -3,7 +3,9 @@
 without a conversation: a tool server of your own (an MCP server, like a CRM's, a contacts or
 messages archive) and your own program (briefCommand).
 
-  sources.py add <name> --command "<program and its arguments>" [--env KEY=VALUE ...]
+  sources.py add <name> --command "<program and its arguments>" [--env KEY=VALUE ...] [--env-stdin]
+                        (--env-stdin: more KEY=VALUE lines on stdin, one a line: the app gives
+                        keys this way, so they are on no command line while the tools are looked for)
   sources.py add <name> --url <https://…>
                         adds the MCP server to the AI you use (`claude mcp add --scope user`, or
                         `codex mcp add`), then looks for its read-only tools (discover_tools.py scan),
@@ -264,7 +266,7 @@ def main(argv):
         r = remove(argv[1])
         print(json.dumps(r, ensure_ascii=False))
         return 0 if r["ok"] else 1
-    if len(argv) >= 4 and argv[0] == "add":
+    if len(argv) >= 4 and argv[0] == "add":   # (name, then at least --url/--command and its value)
         name, rest = argv[1], argv[2:]
         command = url = None
         env = []
@@ -278,6 +280,10 @@ def main(argv):
                 except ValueError:
                     print(json.dumps({"ok": False, "message": "The command has an unclosed quote.", "tools": []}))
                     return 1
+            elif rest[i] == "--env-stdin":
+                env += [l.strip() for l in sys.stdin.read().splitlines() if l.strip()]
+                i += 1
+                continue
             elif rest[i] == "--env" and i + 1 < len(rest):
                 env.append(rest[i + 1])
             else:

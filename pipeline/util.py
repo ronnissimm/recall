@@ -281,3 +281,29 @@ def left_out_times(d, c=None):
         if isinstance(t, str) and re.fullmatch(r"\d{1,3}:\d{2}(:\d{2})?", t.strip()):
             out.add(t.strip())
     return out
+
+
+def plain_http_ok(url):
+    """Whether an http:// address (no TLS) is one a call's text may go to: this Mac, or a machine on
+    the owner's own network (a private or link-local address, a .local name or a bare host name).
+    Anything further away needs https: the transcript would cross the internet readable. An https
+    address is always fine here."""
+    import ipaddress
+    import urllib.parse
+    try:
+        u = urllib.parse.urlsplit(url.strip())
+        host = (u.hostname or "").lower()
+    except (ValueError, AttributeError):
+        return False
+    if u.scheme == "https":
+        return bool(host)
+    if u.scheme != "http" or not host:
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        # A name: this Mac, one on the local network (Bonjour), or a bare name the local network resolves.
+        return host == "localhost" or host.endswith(".local") or "." not in host
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    # (100.64.0.0/10: carrier-grade and VPN-mesh addresses, never routed on the internet)
+    return ip.is_loopback or ip.is_private or ip.is_link_local or ip in ipaddress.ip_network("100.64.0.0/10")

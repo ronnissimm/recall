@@ -45,3 +45,32 @@ def test_main_fails_only_when_no_track_could_be_read(tmp_path, monkeypatch):
         transcribe.main()
     assert e.value.code == transcribe.NO_AUDIO
     assert not (tmp_path / "transcript.md").exists()
+
+
+def test_the_model_on_this_mac_is_used_without_asking_hugging_face(tmp_path, monkeypatch):
+    """Once downloaded, MLX gets the model's folder: no request to Hugging Face for every call, and a
+    model changed there is never taken by itself. Not downloaded yet: the name, so the first use fetches it."""
+    import sys
+    import types
+    snap = tmp_path / "snap"
+    snap.mkdir()
+    (snap / "config.json").write_text("{}")
+    (snap / "weights.safetensors").write_bytes(b"x")
+    asked = []
+
+    def snapshot_download(repo, local_files_only=False):
+        asked.append((repo, local_files_only))
+        if not snap.exists():
+            raise FileNotFoundError(repo)
+        return str(snap)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(snapshot_download=snapshot_download))
+    monkeypatch.setattr(transcribe, "MODEL", "acme/whisper")
+    monkeypatch.setattr(transcribe, "_model_ref", None)
+    assert transcribe.model_ref() == str(snap) and asked == [("acme/whisper", True)]
+    assert transcribe.model_ref() == str(snap) and len(asked) == 1          # looked up once a run
+    monkeypatch.setattr(transcribe, "_model_ref", None)
+    (snap / "weights.safetensors").unlink()                                 # a download cut short
+    assert transcribe.model_ref() == "acme/whisper"
+    monkeypatch.setattr(transcribe, "_model_ref", None)
+    monkeypatch.setattr(transcribe, "MODEL", str(tmp_path))                  # a folder of the owner's own
+    assert transcribe.model_ref() == str(tmp_path)

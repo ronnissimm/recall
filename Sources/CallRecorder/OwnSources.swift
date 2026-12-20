@@ -110,12 +110,22 @@ struct OwnSourcesView: View {
     private func add() {
         let n = name.trimmingCharacters(in: .whitespaces), t = target.trimmingCharacters(in: .whitespaces)
         var args = ["add", n] + (byURL ? ["--url", t] : ["--command", t])
-        if !byURL { for e in Self.envLines(envText) { args += ["--env", e] } }
+        // Keys go on the script's input, never on its command line (any program on the Mac can read
+        // that while it runs, and it runs for as long as the new server's tools are looked for).
+        let keys = byURL ? [] : Self.envLines(envText)
+        if !keys.isEmpty { args.append("--env-stdin") }
         working = true
         note = "Adding \(n) and looking at its tools…"
         noteOK = true
         DispatchQueue.global(qos: .userInitiated).async {
-            let r = Pipeline.run(script: "sources.py", args: args, timeout: 300)
+            let pipe = Pipe()
+            signal(SIGPIPE, SIG_IGN)   // a script gone before it read: the write fails instead of ending the app
+            let r = Pipeline.run(script: "sources.py", args: args, timeout: 300, stdin: pipe.fileHandleForReading) { _ in
+                // (a few short lines: far under the pipe's buffer, so this never waits on the script)
+                try? pipe.fileHandleForReading.close()
+                try? pipe.fileHandleForWriting.write(contentsOf: Data((keys.joined(separator: "\n") + "\n").utf8))
+                try? pipe.fileHandleForWriting.close()
+            }
             let j = r.flatMap { try? JSONSerialization.jsonObject(with: $0.out) as? [String: Any] }
             DispatchQueue.main.async {
                 working = false

@@ -128,3 +128,17 @@ def test_short_secret_hides_the_cli_words(src, tmp_path, monkeypatch):
 def test_target_keeps_keys_out(src):
     assert src.target(["npx", "srv", "--api-key", "sk-1"], None) == "npx …"
     assert src.target(None, "https://h.example/mcp?key=abc") == "https://h.example/mcp"
+
+
+def test_keys_can_come_on_stdin_not_the_command_line(src, monkeypatch, capsys):
+    """The app gives API keys on the script's input: its command line is readable by any program on
+    the Mac for as long as it runs (and it runs while the new server's tools are looked for)."""
+    import io
+    got = {}
+    monkeypatch.setattr(src, "add", lambda name, command, url, env: got.update(name=name, command=command, env=env) or {"ok": True})
+    monkeypatch.setattr(sys, "stdin", io.StringIO("API_KEY=s3cret\n\n  OTHER=two words \n"))
+    assert src.main(["add", "crm", "--command", "npx -y @acme/crm", "--env", "A=1", "--env-stdin"]) == 0
+    assert got == {"name": "crm", "command": ["npx", "-y", "@acme/crm"], "env": ["A=1", "API_KEY=s3cret", "OTHER=two words"]}
+    capsys.readouterr()
+    swift = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Sources", "CallRecorder", "OwnSources.swift")).read()
+    assert '"--env-stdin"' in swift and '"--env", e' not in swift

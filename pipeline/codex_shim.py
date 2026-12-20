@@ -999,7 +999,11 @@ def local_requested(c):
 def local_server(c):
     """The server's address from "localServer" (default Ollama's), or None when it isn't one."""
     server = cfg_text(c, "localServer") or "ollama"
-    return LOCAL_SERVERS.get(server.lower()) or (server.rstrip("/") if LOCAL_URL.match(server) else None)
+    if server.lower() in LOCAL_SERVERS:
+        return LOCAL_SERVERS[server.lower()]
+    # Without TLS only to this Mac or the owner's own network: never a call's text across the internet in the clear.
+    import util
+    return server.rstrip("/") if LOCAL_URL.match(server) and util.plain_http_ok(server) else None
 
 
 TASKS = ("analysis", "filing", "refile", "explain", "summarize")
@@ -1041,7 +1045,8 @@ def local_problem(c):
     if cloud is not None and not (isinstance(cloud, list) and all(t in TASKS for t in cloud)):
         return "Check the tasks sent to OpenAI in Settings → AI → Local model."
     if local_requested(c) and not local_server(c):
-        return ("localServer isn't a server address: use \"ollama\", \"lmstudio\" or http://host:port/v1 "
+        return ("localServer isn't a server address this can use: \"ollama\", \"lmstudio\", http://host:port/v1 for "
+                "a server on this Mac or your own network, or https:// for one further away "
                 "(Settings → AI → Local model)")
     return ""
 

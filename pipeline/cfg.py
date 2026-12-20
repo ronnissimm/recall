@@ -321,6 +321,9 @@ def check(c):
     if isinstance(ls, str) and ls.strip() and ls.strip().lower() not in ("ollama", "lmstudio") \
             and not re.match(r"^https?://[^\s/@]+(/\S*)?$", ls.strip()):
         out.append('localServer must be "ollama", "lmstudio" or the server\'s http:// address (like http://localhost:8080/v1, no user:password@)')
+    elif isinstance(ls, str) and ls.strip().lower().startswith("http://") and not util.plain_http_ok(ls):
+        out.append("localServer: an http:// address is only for a server on this Mac or your own network; "
+                   "one further away needs https:// (the call's text would cross the internet unencrypted)")
     tm = c.get("localTaskModels") or None   # null or {}: none
     if tm is not None and not (isinstance(tm, dict) and all(
             k in ("analysis", "filing", "refile", "explain", "summarize") and isinstance(v, str)
