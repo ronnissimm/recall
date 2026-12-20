@@ -70,7 +70,9 @@ OFF = ("shell_tool", "unified_exec", "apps", "plugins", "remote_plugin", "browse
        # Questions and messages to the owner from inside a session (the message_user tools).
        "default_mode_request_user_input", "send_message_to_user_async",
        # MCP tools named without mcp__: every hook matcher here would miss them.
-       "non_prefixed_mcp_tool_names")
+       "non_prefixed_mcp_tool_names",
+       # Skills read from the Mac, and a search tool put in front of the session's own (0.179).
+       "host_skills_read", "pathless_host_skills", "prefer_search_mcp")
 REQUIRED = ("shell_tool", "hooks")
 FILE_TOOLS = {"Read": ("read_file", "list_files", "search_files"), "Glob": ("list_files",), "Grep": ("search_files",),
               "Write": ("write_file",), "Edit": ("edit_file", "write_file")}
@@ -182,8 +184,9 @@ def codex_version(codex, env):
 
 # The newest Codex the guards were run against end to end (test_codex.py's e2e tests; CI installs
 # exactly this one). Every guard rests on how Codex treats hooks and on which tools of its own it
-# offers, and both change between releases (0.177 added the message_user tools).
-TESTED_TO = (0, 177)
+# offers, and both change between releases (0.177 added the message_user tools). On a newer Codex a
+# session whose guards Codex itself runs is not started (untested_problem).
+TESTED_TO = (0, 179)
 
 
 def newer_file():
@@ -194,8 +197,8 @@ def newer_file():
 def note_newer(v):
     """Says once per Codex version, on stderr (the run's log), that this Codex is newer than the one
     the guards were tested with, and keeps that in Support/setup/codex-untested.json (removed again
-    on a tested Codex). The session still runs: an update of Codex must not stop every call from
-    being filed. Returns the line it printed, or ""."""
+    on a tested Codex). A session that needs no guard run by Codex still runs; one that does is
+    stopped by build() (untested_problem). Returns the line it printed, or ""."""
     path = newer_file()
     try:
         if v is None or v <= TESTED_TO:
@@ -217,9 +220,37 @@ def note_newer(v):
     except OSError:
         return ""
     line = (f"codex-claude: Codex {this} is newer than the newest one Call Recorder's guards were tested with "
-            f"({tested}). Sessions still run; update Call Recorder when a newer version is out.")
+            f"({tested}). Sessions that write to Notion or Gmail, or read them under a guard, wait until Call "
+            "Recorder is updated.")
     print(line, file=sys.stderr)
     return line
+
+
+def guarded(p):
+    """The session has tools of the owner's servers or apps that only a guard holds back, and Codex
+    is what runs that guard (a PreToolUse hook through hook_gate.py). callrec_mcp.py runs the file
+    and web-search guards itself, whatever Codex does: a session with only those is not one."""
+    return bool(p.get("use")) and any(
+        "hook_gate.py" in x.get("command", "") and "--only" not in shlex.split(x.get("command", ""))
+        for h in (p.get("hooks") or {}).get("PreToolUse", []) for x in h.get("hooks", []))
+
+
+def untested_problem(v, p, c):
+    """Why this session must not start on this Codex ("" when it may). Every guard Codex runs rests on
+    how that Codex treats hooks: it runs a call whose hook it drops, can't read or misses by name, and
+    that has changed between releases. So on a Codex newer than TESTED_TO (or one that doesn't say its
+    version) a guarded session is refused, and the call waits; the owner can say otherwise
+    (allowUntestedCodex, in the settings file only)."""
+    if not guarded(p) or (v is not None and v <= TESTED_TO):
+        return ""
+    if isinstance(c, dict) and c.get("allowUntestedCodex") is True:
+        return ""
+    this = "%d.%d" % v if v else "of an unknown version"
+    return (f"Codex {this} is newer than the newest one Call Recorder's guards were tested with (%d.%d), so this "
+            "step, which writes to or reads your Notion or mail under a guard, was not started. Update Call "
+            "Recorder (Settings → AI and updates → Check now); if there is no update yet, install the tested "
+            "Codex (npm install -g @openai/codex@%d.%d), or set allowUntestedCodex to true in the settings file "
+            "to run without that assurance." % (*TESTED_TO, *TESTED_TO))
 
 
 def feature_args(have, apps=False):
@@ -1189,6 +1220,10 @@ def build(o, codex, env, interactive, work):
     tables = server_tables(p, servers, spec_path, interactive)
     v = codex_version(codex, env)
     note_newer(v)
+    if not interactive:
+        problem = untested_problem(v, p, c)
+        if problem:
+            raise SystemExit("codex-claude: " + problem)
     if any("--must-allow" in x.get("command", "") for h in p["hooks"].get("PreToolUse", []) for x in h["hooks"]):
         if v is None or v < REWRITES_FROM:
             raise SystemExit("This Codex is too old for this part of Call Recorder (its guards can't set a tool's input): "

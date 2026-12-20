@@ -1083,3 +1083,36 @@ def test_no_key_screenshots_for_a_text_model(monkeypatch):
     assert not keyframes.enabled({"aiProvider": "openai", "localModel": "q"})
     assert keyframes.enabled({"aiProvider": "openai", "localModel": "q", "localVision": True})
     assert keyframes.enabled({"aiProvider": "claude", "localModel": "q"})   # not in use with Claude
+
+
+def _plan(guard=True, use=True):
+    hooks = [codex_shim.REFUSE_BUILTINS, codex_shim.only_known(["mcp__notion__notion_fetch"])]
+    if guard:
+        hooks.append({"matcher": "^mcp__notion__notion_create_pages$",
+                      "hooks": [{"type": "command", "command": codex_shim.gate("python3 guard.py", "/tmp/names.json")}]})
+    return {"use": {"notion": {"notion-create-pages"}} if use else {}, "hooks": {"PreToolUse": hooks}}
+
+
+def test_a_guarded_session_does_not_start_on_an_untested_codex():
+    """Codex runs the guards as hooks, and how it treats hooks changes between releases: on a Codex
+    newer than the tested one a session that only a guard holds back is refused, not run unguarded."""
+    newer = (codex_shim.TESTED_TO[0], codex_shim.TESTED_TO[1] + 1)
+    assert codex_shim.guarded(_plan()) and not codex_shim.guarded(_plan(guard=False)) and not codex_shim.guarded(_plan(use=False))
+    assert codex_shim.untested_problem(codex_shim.TESTED_TO, _plan(), {}) == ""
+    assert codex_shim.untested_problem((0, 1), _plan(), {}) == ""
+    why = codex_shim.untested_problem(newer, _plan(), {})
+    assert "%d.%d" % newer in why and "@%d.%d" % codex_shim.TESTED_TO in why and "allowUntestedCodex" in why
+    assert codex_shim.untested_problem(None, _plan(), {})                       # a Codex that doesn't say: refused too
+    # A session with no guard run by Codex (file tools only, or no tool at all) runs on any Codex.
+    assert codex_shim.untested_problem(newer, _plan(guard=False), {}) == ""
+    assert codex_shim.untested_problem(newer, _plan(use=False), {}) == ""
+    # Only the owner's own true turns it off.
+    assert codex_shim.untested_problem(newer, _plan(), {"allowUntestedCodex": True}) == ""
+    for v in ("true", 1, "yes"):
+        assert codex_shim.untested_problem(newer, _plan(), {"allowUntestedCodex": v})
+
+
+def test_a_profile_cannot_allow_an_untested_codex():
+    sh = open(os.path.join(os.path.dirname(HERE), "scripts", "install.sh")).read()
+    skip = sh[sh.index("SKIP = ("):sh.index("skipped = sorted")]
+    assert '"allowUntestedCodex"' in skip
