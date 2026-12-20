@@ -1,6 +1,35 @@
 import AppKit
 import EventKit
 
+/// Pending text belongs to one occurrence, even for recurring meetings with a reused join link.
+final class BriefContext: ObservableObject {
+    static let shared = BriefContext()
+    @Published private var pending: [String: (Date, String, String)] = [:]
+
+    func text(for call: NextCall, provider: String) -> String {
+        guard let (start, ai, text) = pending[call.key], start == call.start, ai == provider else { return "" }
+        return text
+    }
+
+    func save(_ text: String, for call: NextCall, provider: String) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        pending[call.key] = clean.isEmpty ? nil : (call.start, provider, clean)
+    }
+
+    func expire(at now: Date) {
+        for (key, item) in pending where item.0 <= now { pending[key] = nil }
+    }
+
+    func text(for meeting: MeetingJoin.Soon, provider: String) -> String? {
+        guard let start = meeting.start, let item = pending[meeting.key], item.0 == start else { return nil }
+        return item.1 == provider ? item.2 : nil
+    }
+
+    func started(_ meeting: MeetingJoin.Soon) {
+        if pending[meeting.key]?.0 == meeting.start { pending[meeting.key] = nil }
+    }
+}
+
 /// The brief: when a call starts recording, a card in the top-right corner says who it is with,
 /// what their company does, why the meeting was set, what was said last time, what is still open on
 /// both sides and what to raise, in short sections. The app finds
@@ -276,6 +305,7 @@ extension AppController {
     /// folder (brief/ahead) and is shown when Join is pressed, when the meeting's recording starts or
     /// at its start (showUnrecorded); it is deleted once the meeting is over.
     func prepareBriefs() {
+        BriefContext.shared.expire(at: Date())
         showUnrecorded()
         guard Date().timeIntervalSince(briefAheadLook) >= 30 else { return }
         briefAheadLook = Date()
@@ -403,6 +433,10 @@ extension AppController {
         let id = UUID().uuidString
         let inURL = work.appendingPathComponent("\(id).json"), out = ahead.appendingPathComponent("\(id).json")
         var input = m.input
+        let provider = AI.name
+        if let text = BriefContext.shared.text(for: m, provider: provider) {
+            input["briefContext"] = ["provider": provider, "text": text]
+        }
         if case .recording = state { input["recording"] = true }   // no Chrome tab during a call
         guard let data = try? JSONSerialization.data(withJSONObject: input),
               PrivateFile.write(data, to: inURL) else { return }
@@ -438,6 +472,7 @@ extension AppController {
         }
         do {
             try p.run()
+            BriefContext.shared.started(m)
             briefAheadProcess = p
             briefsAhead[key] = BriefAhead(key: key, file: out, end: m.end, ids: m.ids, start: m.start, linked: m.linked)
             Log.write("brief ahead: writing for a meeting that ends \(m.end) (its steps: brief[\(p.processIdentifier)] in brief.log)")

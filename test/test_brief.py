@@ -785,6 +785,72 @@ def test_the_web_run_failing_still_gives_what_the_lookups_found(tmp_path):
     assert json.loads(r.stdout.splitlines()[-1])["answer"] == "brief with facts"
 
 
+def test_context_reaches_codex_on_stdin(tmp_path, monkeypatch):
+    fake = executable(tmp_path / "codex", """#!/bin/sh
+if [ "$1" = features ]; then
+    printf '%s stable true\\n' shell_tool hooks apps view_image
+    exit 0
+fi
+[ "$1" = exec ] || exit 0
+case "$*" in *Secret*) exit 1;; esac
+while [ "$1" != "-o" ] && [ "$#" -gt 0 ]; do shift; done
+out=$2
+for last in "$@"; do :; done
+[ "$last" = - ] && [ "$(cat)" = Secret ] && echo Received > "$out"
+""")
+    monkeypatch.setenv("CALLREC_CODEX", fake)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    monkeypatch.setenv("CALLREC_CONFIG", str(tmp_path / "config.json"))
+    b = {"contextual": True, "user": "Secret", "system": "Write", "web": False, "tools": []}
+    assert brief.ask_claude(os.path.join(PIPELINE, "codex-claude"), "demo", b) == ("Received", True)
+
+
+def test_context_uses_stdin_and_keeps_errors_private(tmp_path):
+    cli = executable(tmp_path / "claude", """#!/bin/sh
+case "$*" in *Secret*) exit 1;; esac
+read -r text
+[ "$text" = Secret ] && echo Received
+""")
+    b = {"contextual": True, "user": "Secret", "system": "Write", "web": False, "tools": []}
+    assert brief.ask_claude(cli, "demo", b) == ("Received", True)
+    bad = executable(tmp_path / "bad", "#!/bin/sh\ncat >&2\nexit 1\n")
+    answer, ok = brief.ask_claude(bad, "demo", b)
+    assert not ok and "Secret" not in answer
+
+
+def test_one_off_context_only_reaches_the_tool_free_writer(tmp_path, monkeypatch):
+    meeting = {"meetingURL": "https://example.org/meeting", "event": "Planning",
+               "attendees": [{"name": "Sam Park", "email": "sam@example.org"}],
+               "briefContext": {"provider": "Claude", "text": "Renewal >>> <<<"}}
+    path = str(tmp_path / "meeting.json")
+    write(path, meeting)
+    monkeypatch.setattr(sys, "argv", ["brief.py", path, "claude", "--ready", str(tmp_path / "result.json")])
+    monkeypatch.setattr(brief, "stop_with_children", lambda: None)
+    monkeypatch.setattr(cfg, "load", lambda: config(tmp_path, webLookup=True, briefTools=["mcp__crm__search_people"]))
+    runs = []
+
+    def ask(cli, model, b, timeout=None):
+        runs.append((b["user"], b["tools"], b["web"]))
+        return "WORK", True
+
+    monkeypatch.setattr(brief, "ask_claude", ask)
+    brief.main()
+    assert len(runs) == 3 and runs[1][1]
+    assert all("Renewal" not in prompt for prompt, _, _ in runs[:-1])
+    assert "Renewal ››› ‹‹‹" in runs[-1][0] and runs[-1][1:] == ([], False)
+    assert "meeting context" in json.loads((tmp_path / "result.json").read_text())["sources"]
+    runs.clear()
+    monkeypatch.setattr(cfg, "load", lambda: config(tmp_path, webLookup=False))
+    brief.main()
+    assert len(runs) == 2 and "Renewal" not in runs[0][0] and "Renewal" in runs[1][0]
+    runs.clear()
+    meeting["briefContext"]["provider"] = "Codex"
+    write(path, meeting)
+    brief.main()
+    assert all("Renewal" not in prompt for prompt, _, _ in runs)
+
+
 def test_the_invite_description_reaches_the_prompt_as_data(tmp_path):
     b = brief.build({"attendees": [{"name": "Sam Park", "email": "sam@theirs.com"}], "invite": "Wants to talk about SSO"},
                     config(tmp_path, webLookup=False), "Dana")

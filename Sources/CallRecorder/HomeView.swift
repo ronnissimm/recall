@@ -45,7 +45,7 @@ struct HomeView: View {
                 ConnectedLine(model: model, list: model.integrations)
             }
 
-            if let next = model.nextCall { NextCallCard(model: model, next: next) }
+            if let next = model.nextCall { NextCallCard(model: model, next: next).id("\(next.key)|\(next.start.timeIntervalSince1970)") }
 
             HStack {
                 Text("Recent calls").font(.title3.bold())
@@ -356,6 +356,10 @@ struct CallRow: View {
 struct NextCallCard: View {
     @ObservedObject var model: MainModel
     let next: NextCall
+    @ObservedObject private var context = BriefContext.shared
+    @State private var editing = false
+    @State private var draft = ""
+    @State private var provider = ""
 
     var body: some View {
         Card {
@@ -379,6 +383,32 @@ struct NextCallCard: View {
                     }
                 }
                 Spacer(minLength: 8)
+                if case .later(let minutes) = next.brief, minutes > 0, next.start > Date() {
+                    Button(context.text(for: next, provider: AI.name).isEmpty ? "Add context…" : "Edit context…") {
+                        provider = AI.name
+                        draft = context.text(for: next, provider: provider)
+                        editing = true
+                    }
+                    .sheet(isPresented: $editing, onDismiss: { draft = "" }) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Context for this brief").font(.headline)
+                            Text(verbatim: next.title)
+                            Text("The next scheduled brief will send this text to \(provider) for this meeting only. The result may appear in filed notes. Web search is off for this brief.")
+                            TextEditor(text: $draft).frame(height: 135).border(Color.secondary.opacity(0.3))
+                            Text("Clear the text to remove it. Pending text expires at the meeting start or when you quit.").font(.caption)
+                            HStack {
+                                Spacer()
+                                Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
+                                Button("Save") {
+                                    guard provider == AI.name, next.start > Date() else { editing = false; return }
+                                    context.save(draft, for: next, provider: provider)
+                                    editing = false
+                                }.keyboardShortcut(.defaultAction)
+                                .disabled(provider != AI.name)
+                            }
+                        }.padding().frame(width: 440)
+                    }
+                }
                 if next.brief == .ready {
                     Button("View brief") { model.actions.showNextBrief() }
                         .help("Opens the brief in its card in the corner, left out of screen sharing. It also opens by itself when the call starts.")

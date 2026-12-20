@@ -12,6 +12,24 @@ import Foundation
                          ids: ["\(start.timeIntervalSince1970) x"], start: start, linked: !link.isEmpty)
     }
 
+    @MainActor @Test func briefContextIsUsedOnceForTheChosenOccurrenceAndProvider() throws {
+        let store = BriefContext()
+        let start = Date().addingTimeInterval(600)
+        let meeting = soon("event", start: start)
+        let card = try #require(NextCall.first([meeting]))
+        store.save("  Renewal  ", for: card, provider: "Codex")
+        #expect(store.text(for: soon("other", start: start), provider: "Codex") == nil)
+        #expect(store.text(for: soon("event", start: start.addingTimeInterval(86400)), provider: "Codex") == nil)
+        #expect(store.text(for: meeting, provider: "Codex") == "Renewal")
+        store.started(meeting)
+        #expect(store.text(for: meeting, provider: "Codex") == nil)
+        store.save("Renewal", for: card, provider: "Claude")
+        #expect(store.text(for: meeting, provider: "Codex") == nil)
+        store.save("Renewal", for: card, provider: "Claude")
+        store.expire(at: start)
+        #expect(store.text(for: meeting, provider: "Claude") == nil)
+    }
+
     @Test func theNextCallIsTheFirstByStartWithItsLinkAndPeople() {
         let now = Date()
         let list = [soon("late", start: now.addingTimeInterval(7200), title: "Later"),
