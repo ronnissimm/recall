@@ -95,6 +95,6 @@ Maintainers whose key is in `scripts/release-signers` (and pinned on the Macs, s
 2. `scripts/sign-release.sh` signs a `release/<date>-<time>-<sha>` tag for `origin/main` and pushes it. It refuses uncommitted changes and a `HEAD` that isn't `origin/main`, shows every commit since the last release that verifies (signed by your key or one pinned on your Mac: a `release/*` tag anyone pushed doesn't count), with terminal control characters taken out, and signs only once you say you have read them (pull only what you have read: anyone who can push can add a commit), and checks the tag the same way the Macs will.
 3. Macs install it within about 3 hours, while idle. Watch `~/Library/Logs/CallRecorder/update.log` on one.
 
-If `requirements.txt` changed, every Mac reinstalls its Python packages on that update, so test the new pins on a clean venv first.
+If `requirements.txt` changed, make `requirements.lock` again (the command is in its first lines; `test/test_requirements.py` checks the two agree): the installer installs only from the lock, with every file's hash checked. Every Mac reinstalls its Python packages on that update, so test the new lock on a clean venv first, on a Mac.
 
 Repo settings the docs count on, which a new GitHub repo doesn't have until someone turns them on: private vulnerability reporting (SECURITY.md sends reporters there), secret scanning with push protection, a ruleset on `main` (no force-push) and on `refs/tags/release/*` (no update or delete), and approval required before workflows run on pull requests from forks.

@@ -1,8 +1,8 @@
-# Python packages for the pipeline's venv (~/Library/Application Support/CallRecorder/venv).
-# install.sh installs these, and again whenever this file changes (also on automatic updates).
-# Pinned to the versions the maintainers run. To move one, change it here, test, and release.
-# Only these direct packages are pinned: the packages they depend on (mlx, numba, ...) and pip itself
-# come in at whatever version pip picks. They need Python 3.12 or newer (install.sh sees to it).
+# Python packages for the pipeline's venv (~/Library/Application Support/CallRecorder/venv): the
+# ones we choose, at the versions the maintainers run. install.sh does not install from this file
+# but from requirements.lock, which is made from it and adds every package these depend on, each
+# file with its hash. To move one: change it here, make requirements.lock again (its first lines say
+# how), test on a clean venv, and release. They need Python 3.12 or newer (install.sh sees to it).
 mlx-whisper==0.4.3
 av==19.0.2
 pillow==13.0.0
