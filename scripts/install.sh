@@ -408,7 +408,8 @@ PYEOF
 warm_model() {
   [ $UPDATE = 0 ] || return 0
   echo "• warming up the Whisper model (first run downloads ~1.5 GB)"
-  "$SUPPORT/venv/bin/python" -c "from huggingface_hub import snapshot_download; snapshot_download('mlx-community/whisper-large-v3-turbo')" >/dev/null
+  # (at its pinned revision: pipeline/model_pins.py; -B: nothing written into the source copy)
+  "$SUPPORT/venv/bin/python" -B "$SRC/pipeline/model_pins.py" warm >/dev/null
 }
 
 # 2. Build the app bundle and sign it with the local identity, next to the installed one ($APP.new).

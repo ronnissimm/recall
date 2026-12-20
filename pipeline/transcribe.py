@@ -35,22 +35,12 @@ _model_ref = None
 
 
 def model_ref():
-    """What to give MLX as the model: the copy already on this Mac when there is one (a folder), so a
-    call's transcription asks Hugging Face nothing and never takes a changed model by itself; the
-    repository's name only when it has not been downloaded yet (the first use, or a new whisperModel)."""
+    """What to give MLX as the model (model_pins.whisper_ref): the copy on this Mac, at the pinned
+    revision for the model we choose. Looked up once a run."""
     global _model_ref
     if _model_ref is None:
-        ref = MODEL
-        if not os.path.isdir(os.path.expanduser(MODEL)):
-            try:
-                from huggingface_hub import snapshot_download
-                path = snapshot_download(MODEL, local_files_only=True)
-                if os.path.isfile(os.path.join(path, "config.json")) and any(
-                        os.path.isfile(os.path.join(path, n)) for n in ("weights.safetensors", "weights.npz")):
-                    ref = path
-            except Exception:
-                ref = MODEL
-        _model_ref = ref
+        import model_pins
+        _model_ref = model_pins.whisper_ref(MODEL)
     return _model_ref
 
 

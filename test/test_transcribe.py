@@ -48,29 +48,54 @@ def test_main_fails_only_when_no_track_could_be_read(tmp_path, monkeypatch):
 
 
 def test_the_model_on_this_mac_is_used_without_asking_hugging_face(tmp_path, monkeypatch):
-    """Once downloaded, MLX gets the model's folder: no request to Hugging Face for every call, and a
-    model changed there is never taken by itself. Not downloaded yet: the name, so the first use fetches it."""
+    """Once downloaded, MLX gets the model's folder: no request to Hugging Face for every call. The
+    model we choose is asked for at its pinned revision only; the owner's own model isn't pinned."""
     import sys
     import types
+    import model_pins
     snap = tmp_path / "snap"
     snap.mkdir()
     (snap / "config.json").write_text("{}")
     (snap / "weights.safetensors").write_bytes(b"x")
-    asked = []
+    asked, have = [], {"pinned": True, "other": True, "online": True}
 
-    def snapshot_download(repo, local_files_only=False):
-        asked.append((repo, local_files_only))
-        if not snap.exists():
+    def snapshot_download(repo, revision=None, local_files_only=False):
+        asked.append((repo, revision, local_files_only))
+        if not local_files_only and not have["online"]:
+            raise OSError("offline")
+        if local_files_only and not have["pinned" if revision else "other"]:
             raise FileNotFoundError(repo)
         return str(snap)
     monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(snapshot_download=snapshot_download))
+    pin = model_pins.REVISIONS[model_pins.WHISPER]
+    assert all(len(v) == 40 and set(v) <= set("0123456789abcdef") for v in model_pins.REVISIONS.values())
+    assert model_pins.revision(model_pins.SPEAKER) and model_pins.revision("acme/whisper") is None
+    # The pinned copy is here: one local lookup, nothing over the network.
+    assert model_pins.whisper_ref(model_pins.WHISPER) == str(snap) and asked == [(model_pins.WHISPER, pin, True)]
+    # Not here: downloaded at the pinned revision, never "the newest".
+    asked.clear(); have["pinned"] = False
+    assert model_pins.whisper_ref(model_pins.WHISPER) == str(snap)
+    assert asked == [(model_pins.WHISPER, pin, True), (model_pins.WHISPER, pin, False)]
+    # Offline with another copy on the Mac: that copy (plain weights), still no unpinned download.
+    asked.clear(); have["online"] = False
+    assert model_pins.whisper_ref(model_pins.WHISPER) == str(snap) and all(r == pin or local for _, r, local in asked)
+    have["other"] = False
+    assert model_pins.whisper_ref(model_pins.WHISPER) == model_pins.WHISPER
+    # The owner's own model: the copy on this Mac, else its name (the first use fetches it).
+    asked.clear(); have.update(other=True)
+    assert model_pins.whisper_ref("acme/whisper") == str(snap) and asked == [("acme/whisper", None, True)]
+    assert model_pins.whisper_ref(str(tmp_path)) == str(tmp_path)          # a folder of the owner's own
+    # transcribe.py looks it up once a run.
     monkeypatch.setattr(transcribe, "MODEL", "acme/whisper")
     monkeypatch.setattr(transcribe, "_model_ref", None)
-    assert transcribe.model_ref() == str(snap) and asked == [("acme/whisper", True)]
-    assert transcribe.model_ref() == str(snap) and len(asked) == 1          # looked up once a run
-    monkeypatch.setattr(transcribe, "_model_ref", None)
-    (snap / "weights.safetensors").unlink()                                 # a download cut short
-    assert transcribe.model_ref() == "acme/whisper"
-    monkeypatch.setattr(transcribe, "_model_ref", None)
-    monkeypatch.setattr(transcribe, "MODEL", str(tmp_path))                  # a folder of the owner's own
-    assert transcribe.model_ref() == str(tmp_path)
+    asked.clear()
+    assert transcribe.model_ref() == str(snap) and transcribe.model_ref() == str(snap) and len(asked) == 1
+
+
+def test_the_speaker_model_and_the_installer_use_the_pinned_revisions():
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sp = open(os.path.join(root, "pipeline", "speakers.py")).read()
+    assert "revision=model_pins.revision(model_pins.SPEAKER)" in sp and 'source="speechbrain/' not in sp
+    sh = open(os.path.join(root, "scripts", "install.sh")).read()
+    assert 'model_pins.py" warm' in sh and "snapshot_download('mlx-community" not in sh

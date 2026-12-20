@@ -89,6 +89,7 @@ flowchart LR
 | `transcribe.py`, `vad.py`, `speakers.py`, `voice_lines.py` | Local Whisper, minus the lines it invents over room noise (loudness check + Silero VAD); who said each line (voice prints, signed lines shared through the team database); after filing, `speakers.py learn-call` learns voices named on two days that agree and makes the owner's print from the mic. |
 | `vocab.py` | The names and words Whisper is given on every 30-second window so it spells them right: the invite's people and Contacts card, then the owner's `vocabulary`, their name and teammates. |
 | `live_assist.py`, `live_speech.py` | Reads PCM from stdin, transcribes at each pause on this Mac and returns JSON lines to the panel; with `--feed`, also writes them to `live/feed.jsonl` and the owner's `liveFeedCommand`. Never writes to the call folder or sends anything. |
+| `model_pins.py` | The exact revision of the Whisper and speaker models that `transcribe.py`, `speakers.py` and the installer load, so a changed model on Hugging Face is never picked up on its own. |
 | `live_transcribe.py` | Whisper during the call (started by `LiveTranscriber.swift` with the recording), cached in `.live/`; `transcribe.py` reuses it and transcribes only the rest. |
 | `audio_features.py`, `frames.py` | Delivery measurements and screen stills for the coaching feedback. |
 | `keyframes.py` | The key screenshots the session chose (`keyframes.json`), taken again from the video at full width for Notion (uploaded by `notion_guard.py`) and the other destinations. |
