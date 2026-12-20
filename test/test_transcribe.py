@@ -103,12 +103,14 @@ def test_the_speaker_model_and_the_installer_use_the_pinned_revisions():
 
 
 def test_speechbrain_takes_the_revision_the_way_speakers_passes_it():
-    """Where speechbrain is installed (a Mac's own environment): from_hparams has fetch_config and
+    """Where speechbrain is installed (a Mac's own environment): its loader has fetch_config and
     no revision of its own, and FetchConfig has revision. A bare revision= fails only at load."""
     import inspect
     pytest = __import__("pytest")
     pytest.importorskip("speechbrain")
-    from speechbrain.inference.speaker import EncoderClassifier
+    from speechbrain.inference.interfaces import pretrained_from_hparams
     from speechbrain.utils.fetching import FetchConfig
-    assert "fetch_config" in inspect.signature(EncoderClassifier.from_hparams).parameters
+    # (EncoderClassifier.from_hparams hands its keyword arguments to this one.)
+    takes = inspect.signature(pretrained_from_hparams).parameters
+    assert "fetch_config" in takes and "revision" not in takes
     assert FetchConfig(revision="0" * 40).revision == "0" * 40
