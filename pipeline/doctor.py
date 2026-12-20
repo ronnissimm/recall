@@ -449,8 +449,12 @@ def codex_untested(c):
         return ""
     if not (isinstance(this, str) and isinstance(tested, str) and re.fullmatch(r"\d+\.\d+", this) and re.fullmatch(r"\d+\.\d+", tested)):
         return ""
+    if c.get("allowUntestedCodex") is True:
+        return (f"warning: Codex {this} is newer than the newest one Call Recorder's guards were tested with ({tested}). "
+                "Calls are still filed because allowUntestedCodex is on; a tool a newer Codex adds may not be held back")
     return (f"warning: Codex {this} is newer than the newest one Call Recorder's guards were tested with ({tested}). "
-            "Calls are still filed; a tool a newer Codex adds may not be held back until Call Recorder is updated")
+            "Filing to Notion and Gmail drafts wait until Call Recorder is updated (Check now), "
+            f"or until the tested Codex is installed: npm install -g @openai/codex@{tested}")
 
 
 def notes_shortcut_check(c):

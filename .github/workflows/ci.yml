@@ -49,7 +49,7 @@ jobs:
         # the two the same), so that a Codex release doesn't turn every pull request red. To move
         # to a newer one: run these tests with it, fix what it changed, then raise both.
         run: |
-          if command -v npm >/dev/null && npm install -g -q @openai/codex@0.177 >/dev/null 2>&1 && command -v codex >/dev/null; then
+          if command -v npm >/dev/null && npm install -g -q @openai/codex@0.179 >/dev/null 2>&1 && command -v codex >/dev/null; then
             CODEX_TEST_BIN="$(command -v codex)" "$RUNNER_TEMP/venv/bin/python" -m pytest test/test_codex.py -q -k e2e
           elif [ "$GITHUB_EVENT_NAME" = push ]; then
             # On main these tests must run: they are the only ones that drive the real Codex CLI.

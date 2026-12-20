@@ -351,7 +351,7 @@ if profile:
             "briefEmail", "briefNotion", "briefLinkedIn", "webLookup", "calendarConnector", "shareVoicePrint",
             "voicePrints", "linkedinConnections", "deleteVideoAfterDays", "personalCalls", "liveFeed", "liveFeedCommand",
             # which AI server reads the calls, and where Build it myself sends a change
-            "localModel", "localServer", "localTaskModels", "localCloudTasks", "localVision", "feedbackRepo")
+            "localModel", "localServer", "localTaskModels", "localCloudTasks", "localVision", "feedbackRepo", "allowUntestedCodex")
     skipped = sorted(k for k in shared if k in SKIP)
     for k in skipped:
         shared.pop(k)
