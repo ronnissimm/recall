@@ -275,6 +275,7 @@ extension AppController {
             try? fm.removeItem(at: a.file)
             briefsAhead[k] = nil
         }
+        briefAheadRetried = briefAheadRetried.filter { $0.value.addingTimeInterval(600) >= now }
         // Left from before a restart (or the brief turned off since): ahead briefs for meetings that
         // are over, and inputs of helpers that never finished. Done even with the brief off.
         func sweep(_ dir: URL, olderThan age: TimeInterval) {
@@ -409,6 +410,18 @@ extension AppController {
                 if self.briefAheadProcess === proc { self.briefAheadProcess = nil }
                 self.briefsAhead[key]?.done = true
                 if proc.terminationStatus != 0 { Log.error("brief ahead: brief.py exited \(proc.terminationStatus) (its steps and error: brief.log)") }
+                // Not written (brief.py failed, Claude took too long or didn't answer): written once
+                // more at the next look (30 s), so it is still ready for Join and the meeting's start
+                // rather than only once the recording starts.
+                if let a = self.briefsAhead[key],
+                   Self.retryAhead(usable: proc.terminationStatus == 0 && Self.readAhead(a.file) != nil,
+                                   triedAgain: self.briefAheadRetried[key] != nil, shown: a.shown, end: a.end, now: Date()) {
+                    self.briefAheadRetried[key] = a.end
+                    try? FileManager.default.removeItem(at: a.file)
+                    self.briefsAhead[key] = nil
+                    self.briefAheadLook = .distantPast
+                    Log.warn("brief ahead: not written; trying once more")
+                }
             }
         }
         do {
@@ -421,6 +434,13 @@ extension AppController {
             try? errors?.close()
             try? fm.removeItem(at: inURL)
         }
+    }
+
+    /// Whether a brief written ahead that came out with nothing to show is written once more: not
+    /// after a second try, not once its card was shown (a recording took it over) and not once the
+    /// meeting is over.
+    static func retryAhead(usable: Bool, triedAgain: Bool, shown: Bool, end: Date, now: Date) -> Bool {
+        !usable && !triedAgain && !shown && now < end
     }
 
     /// The app is quitting: stop both helpers (they would go on alone and leave their files behind).

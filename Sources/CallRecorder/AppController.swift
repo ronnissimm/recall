@@ -164,6 +164,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     var briefsAhead: [String: BriefAhead] = [:]
     var briefAheadProcess: Process?
     var briefAheadLook = Date.distantPast
+    /// Meetings whose brief written ahead failed once and was started again (retryAhead), with each
+    /// meeting's end: one more try only, never a loop.
+    var briefAheadRetried: [String: Date] = [:]
     /// The next meeting with someone else on it, for Home and the menu (NextCall.swift), read every 30 s.
     var nextCallFound: NextCall?
     var nextCallLook = Date.distantPast

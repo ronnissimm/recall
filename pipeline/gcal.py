@@ -125,7 +125,10 @@ def answers(stream):
             j = json.loads(line)
         except ValueError:
             continue
-        content = (j.get("message") or {}).get("content") if isinstance(j, dict) else None
+        if not isinstance(j, dict):
+            continue
+        msg = j.get("message")   # a dict on assistant/user lines; some event lines carry a plain string
+        content = msg.get("content") if isinstance(msg, dict) else None
         for c in content if isinstance(content, list) else []:
             if not isinstance(c, dict):
                 continue

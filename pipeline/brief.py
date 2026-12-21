@@ -1532,7 +1532,7 @@ def ask_claude(claude, model, b, timeout=None):
         except subprocess.TimeoutExpired as e:
             if tools or web:
                 out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-                trace("lookups that ran before the time ran out: " + (tool_report(out) or "none"))
+                trace("lookups that ran before the time ran out: " + lookups_line(out))
             trace(f"{AI_NAME} run timed out after {most:.0f} s ({len(tools)} tool(s), web {'on' if web else 'off'})")
             return f"{AI_NAME} took too long to write the brief.", False
     try:
@@ -1545,7 +1545,7 @@ def ask_claude(claude, model, b, timeout=None):
     if (tools or web) and last_result(r.stdout) is r.stdout and STREAM_EVENT.search(r.stdout or ""):
         answer, failed = "", True   # a stream with no result line: never show the raw steps as the brief
     if tools or web:
-        trace("lookups that ran: " + (tool_report(r.stdout) or "none"))
+        trace("lookups that ran: " + lookups_line(r.stdout))
     trace(f"{AI_NAME} run exited {r.returncode}{' (failed)' if failed else ''} after {time.monotonic() - began:.0f} s "
           f"({len(tools)} tool(s), web {'on' if web else 'off'}{', Chrome' if chrome else ''}; {len(answer or '')} characters back)")
     if r.returncode != 0 or failed or not answer:
@@ -1589,6 +1589,15 @@ def tool_short(name):
     return clip(name, 40)
 
 
+def lookups_line(out):
+    """tool_report for brief.log, which must never stop a brief: an output line in a shape it doesn't
+    know costs only this log line."""
+    try:
+        return tool_report(out) or "none"
+    except Exception as e:
+        return f"couldn't be read ({type(e).__name__})"
+
+
 def tool_report(out):
     """Which tools a run called, how often, how much text came back and how many calls failed or were
     refused, from its stream-json output: "notion/notion-search ×2 (3.1k chars), WebSearch ×3 (1 refused)".
@@ -1599,7 +1608,10 @@ def tool_report(out):
             j = json.loads(line)
         except ValueError:
             continue
-        content = (j.get("message") or {}).get("content") if isinstance(j, dict) else None
+        if not isinstance(j, dict):
+            continue
+        msg = j.get("message")   # a dict on assistant/user lines; some event lines carry a plain string
+        content = msg.get("content") if isinstance(msg, dict) else None
         for c in content if isinstance(content, list) else []:
             if not isinstance(c, dict):
                 continue

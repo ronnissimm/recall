@@ -1090,6 +1090,25 @@ def test_tool_report_names_counts_and_sizes_never_what_came_back():
     assert json.loads(brief.last_result("noise\n" + out))["result"] == "ok"
 
 
+def test_tool_report_skips_event_lines_whose_message_is_text():
+    # Some stream-json lines carry "message" as a plain string: they once crashed the whole brief.
+    lines = [{"type": "system", "subtype": "notice", "message": "Retrying in 2 s"}, "just a string", [1, 2],
+             {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "1", "name": "WebSearch", "input": {}}]}},
+             {"type": "user", "message": "odd"},
+             {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": "abc"}]}}]
+    out = "\n".join(json.dumps(x) for x in lines)
+    assert brief.tool_report(out) == "WebSearch ×1 (3 chars)"
+    assert brief.lookups_line(out) == "WebSearch ×1 (3 chars)"
+    assert brief.lookups_line("") == "none"
+
+
+def test_lookups_line_never_raises(monkeypatch):
+    def boom(out):
+        raise KeyError("x")
+    monkeypatch.setattr(brief, "tool_report", boom)
+    assert brief.lookups_line("anything") == "couldn't be read (KeyError)"
+
+
 def test_companies_counts_each_company_once():
     people = [{"name": "A B", "email": "a@acme.com", "company": "Acme"}, {"name": "C D", "email": "c@acme.com", "company": "acme"},
               {"name": "E F", "email": "e@gmail.com"}, {"name": "G H", "email": "g@globex.example"}]

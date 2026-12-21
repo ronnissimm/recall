@@ -133,7 +133,8 @@ def view_url(stream, inp=None):
             continue
         if not isinstance(ev, dict) or ev.get("type") not in ("assistant", "user"):
             continue
-        for part in ((ev.get("message") or {}).get("content") or []):
+        msg = ev.get("message")
+        for part in (msg.get("content") or []) if isinstance(msg, dict) else []:
             if ev["type"] == "assistant":
                 if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == TOOL \
                         and (inp is None or part.get("input") == inp):
