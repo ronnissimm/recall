@@ -18,6 +18,7 @@ def call(tmp_path, turns, invitees=None, md_extra=""):
     m = {"ownerName": OWNER, "startedAt": "2026-01-02T10:30:00Z"}
     if invitees is not None:
         m["invitees"] = invitees
+        m["ownerDomains"] = ["ours.io"]
     (d / "meta.json").write_text(json.dumps(m))
     tj = {"languages": {"mic": "en"}, "segments": [dict(t) for t in turns], "turns": [dict(t) for t in turns]}
     (d / "transcript.json").write_text(json.dumps(tj))
@@ -45,6 +46,15 @@ def asking(monkeypatch, line, seen=None):
     monkeypatch.setattr(ts, "ask", ask)
 
 
+def test_owners_own_domain_is_not_a_guest_and_unknown_side_trims_nothing():
+    inv = [{"name": "Rina Bar", "email": "rina@ours.io"}, {"name": "Dana Cohen", "email": "dana@acme.com"}]
+    assert [g["email"] for g in ts.guests({"invitees": inv, "ownerDomains": ["ours.io"]}, {})] == ["dana@acme.com"]
+    assert [g["email"] for g in ts.guests({"invitees": inv, "ownerDomains": ["gmail.com"]}, {})] == ["rina@ours.io", "dana@acme.com"]
+    # An older app that didn't say whose domain is the owner's, and no teammates: nothing is cut.
+    assert ts.guests({"invitees": inv}, {}) == []
+    assert [g["email"] for g in ts.guests({"invitees": inv}, {"teammates": ["Rina Bar <rina@ours.io>"]})] == ["dana@acme.com"]
+
+
 def test_guests_leave_out_owner_and_teammates():
     m = {"ownerName": OWNER, "invitees": [
         {"name": "Dana Cohen", "email": "dana@acme.com"}, {"name": "Alex Kim", "email": "alex@ours.io"},
@@ -60,7 +70,7 @@ def test_no_invite_or_only_teammates_cuts_nothing(tmp_path, monkeypatch):
     asking(monkeypatch, 4, seen)
     d = call(tmp_path, BANTER)   # no invitees (WhatsApp, no event)
     assert ts.decide(str(d), "/bin/true", {}, ts.people.meta(str(d)), json.loads((d / "transcript.json").read_text()))[0] is None
-    m = {"ownerName": OWNER, "invitees": [{"name": "Alex Kim", "email": "alex@ours.io"}]}
+    m = {"ownerName": OWNER, "invitees": [{"name": "Alex Kim", "email": "alex@ours.io"}], "ownerDomains": []}
     assert ts.decide(str(d), "/bin/true", {"teammates": ["alex@ours.io"]}, m, {"turns": BANTER})[0] is None
     assert seen == []   # the AI isn't asked
 
@@ -68,7 +78,7 @@ def test_no_invite_or_only_teammates_cuts_nothing(tmp_path, monkeypatch):
 def test_cut_at_the_line_the_ai_names(tmp_path, monkeypatch):
     seen = []
     asking(monkeypatch, 4, seen)
-    m = {"ownerName": OWNER, "invitees": GUEST}
+    m = {"ownerName": OWNER, "invitees": GUEST, "ownerDomains": ["ours.io"]}
     cut, why, final = ts.decide("", "/bin/true", {}, m, {"turns": BANTER})
     assert (cut, final) == (130.0, True)
     assert seen[0][0].startswith("1. [00:00] Sam Lee: Did you see the game?")
@@ -77,15 +87,15 @@ def test_cut_at_the_line_the_ai_names(tmp_path, monkeypatch):
 @pytest.mark.parametrize("line", [1, 0, -3, 99, "4", None])
 def test_no_cut_for_first_line_or_a_bad_answer(monkeypatch, line):
     asking(monkeypatch, line if isinstance(line, int) else 1)
-    cut, _, final = ts.decide("", "/bin/true", {}, {"ownerName": OWNER, "invitees": GUEST}, {"turns": BANTER})
+    cut, _, final = ts.decide("", "/bin/true", {}, {"ownerName": OWNER, "invitees": GUEST, "ownerDomains": ["ours.io"]}, {"turns": BANTER})
     assert cut is None and final
 
 
 def test_no_answer_is_not_final(monkeypatch):
     asking(monkeypatch, None)
-    cut, _, final = ts.decide("", "/bin/true", {}, {"ownerName": OWNER, "invitees": GUEST}, {"turns": BANTER})
+    cut, _, final = ts.decide("", "/bin/true", {}, {"ownerName": OWNER, "invitees": GUEST, "ownerDomains": ["ours.io"]}, {"turns": BANTER})
     assert cut is None and not final
-    cut, _, final = ts.decide("", "", {}, {"ownerName": OWNER, "invitees": GUEST}, {"turns": BANTER})
+    cut, _, final = ts.decide("", "", {}, {"ownerName": OWNER, "invitees": GUEST, "ownerDomains": ["ours.io"]}, {"turns": BANTER})
     assert cut is None and not final   # no AI installed: asked again later
 
 
@@ -93,10 +103,32 @@ def test_never_past_a_line_the_guests_own_voice_said(monkeypatch):
     rows = [dict(t) for t in BANTER]
     rows[3]["speaker"] = "Dana Cohen"   # her voice print
     asking(monkeypatch, 6)               # a transcript that talks the AI into cutting more
-    cut, _, _ = ts.decide("", "/bin/true", {}, {"ownerName": OWNER, "invitees": GUEST}, {"turns": rows})
+    cut, _, _ = ts.decide("", "/bin/true", {}, {"ownerName": OWNER, "invitees": GUEST, "ownerDomains": ["ours.io"]}, {"turns": rows})
     assert cut == 130.0
     rows[0]["speaker"] = "Dana"          # first name alone counts too
-    assert ts.decide("", "/bin/true", {}, {"ownerName": OWNER, "invitees": GUEST}, {"turns": rows})[0] is None
+    assert ts.decide("", "/bin/true", {}, {"ownerName": OWNER, "invitees": GUEST, "ownerDomains": ["ours.io"]}, {"turns": rows})[0] is None
+
+
+def test_never_past_the_first_line_of_the_last_new_voice(monkeypatch):
+    asking(monkeypatch, 6)   # the AI talked into cutting the guest's own pitch at line 6
+    m = {"ownerName": OWNER, "invitees": GUEST, "ownerDomains": ["ours.io"]}
+    assert ts.decide("", "/bin/true", {}, m, {"turns": BANTER})[0] == 130.0   # Speaker 2 first speaks at line 4
+
+
+def test_cut_copies_a_rejoin_or_refiling_rebuilds_from(tmp_path):
+    d = call(tmp_path, BANTER, GUEST)
+    for name in (".transcript-labels.md", ".transcript-own.md"):
+        (d / name).write_text((d / "transcript.md").read_text().replace("Speaker 2", "Dana Cohen"))
+    (d / ".transcript-own.json").write_text((d / "transcript.json").read_text())
+    assert ts.apply(str(d), 130.0)
+    for name in ("transcript.md", ".transcript-labels.md", ".transcript-own.md"):
+        t = (d / name).read_text()
+        assert "game" not in t and t.count(ts.NOTE) == 1, name
+    assert json.loads((d / ".transcript-own.json").read_text())["turns"][0]["start"] == 130.0
+    # Run again (the copies cut already, transcript.md too): nothing changes.
+    before = {n: (d / n).read_text() for n in (".transcript-labels.md", ".transcript-own.md", ".transcript-own.json")}
+    assert not ts.apply(str(d), 130.0)
+    assert before == {n: (d / n).read_text() for n in before}
 
 
 def test_a_teammates_first_name_is_not_the_guest():
@@ -106,7 +138,7 @@ def test_a_teammates_first_name_is_not_the_guest():
 
 
 def test_limits_on_the_cut(monkeypatch):
-    m = {"ownerName": OWNER, "invitees": GUEST}
+    m = {"ownerName": OWNER, "invitees": GUEST, "ownerDomains": ["ours.io"]}
     asking(monkeypatch, 2)
     early = turns((0, OWNER, "hi"), (10, "Speaker 1", "hello"), (600, OWNER, "bye"))
     assert ts.decide("", "/bin/true", {}, m, {"turns": early})[0] is None          # under MIN_CUT
@@ -197,6 +229,13 @@ def test_ask_runs_with_no_tools_and_reads_the_json(tmp_path, monkeypatch):
     assert ts.ask("/x/claude", OWNER, [], GUEST, [], str(tmp_path)) is None
     monkeypatch.setattr(ts.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 0, '{"result": "line four"}', ""))
     assert ts.ask("/x/claude", OWNER, [], GUEST, [], str(tmp_path)) == 1
+    # A warning line before the result is fine; no result object at all is no answer (asked again).
+    out = 'warning: x\n' + json.dumps({"type": "result", "result": '{"line": 3}'})
+    monkeypatch.setattr(ts.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 0, out, ""))
+    assert ts.ask("/x/claude", OWNER, [], GUEST, [], str(tmp_path)) == 3
+    for bad in ("not json", json.dumps({"result": None}), json.dumps({"result": "x", "is_error": True})):
+        monkeypatch.setattr(ts.subprocess, "run", lambda args, bad=bad, **kw: subprocess.CompletedProcess(args, 0, bad, ""))
+        assert ts.ask("/x/claude", OWNER, [], GUEST, [], str(tmp_path)) is None, bad
 
 
 def test_sessions_may_not_read_the_untrimmed_transcript():

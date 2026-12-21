@@ -77,11 +77,18 @@ def _mail(s):
 
 def guests(m, c):
     """The invitees from outside: [{name, email}], not the owner, not a `teammates` entry (by address
-    or full name) and not at a teammate's company domain (a public mailbox says nothing)."""
+    or full name) and not at the owner's or a teammate's company domain (a public mailbox says
+    nothing)."""
     tm = [t for t in (c.get("teammates") if isinstance(c.get("teammates"), list) else []) if isinstance(t, str)]
     mails = {_mail(t) for t in tm} - {""}
     names = {norm(re.sub(r"<[^>]*>|" + people.EMAIL.pattern, " ", t)) for t in tm} - {""}
-    domains = {x.rpartition("@")[2] for x in mails} - people.PUBLIC_MAIL
+    # The owner's own company (the domains of their addresses on the invite, which the app writes as
+    # meta.json `ownerDomains`) and the teammates' companies: anyone there is a colleague.
+    own = m.get("ownerDomains")
+    if not isinstance(own, list) and not mails and not names:
+        return []   # an app version that didn't say, and no teammates: colleagues can't be told apart
+    own = {x.strip().lower() for x in own if isinstance(x, str)} if isinstance(own, list) else set()
+    domains = ({x.rpartition("@")[2] for x in mails} | own) - people.PUBLIC_MAIL - {""}
     owner = norm(m.get("ownerName"))
     out = []
     for i in people.invitees("", m, older=False):
@@ -150,9 +157,20 @@ def ask(claude, owner, lines, gs, mates, call_dir):
     if r.returncode != 0:
         print(f"no answer about where the meeting starts (exit {r.returncode}): nothing left out")
         return None
+    res = None
+    for line in reversed((r.stdout or "").strip().splitlines()):   # the result object, past any warning line
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(j, dict) and "result" in j:
+            res = j
+            break
+    if res is None or res.get("is_error") or not isinstance(res.get("result"), str):
+        print("no answer about where the meeting starts (no result): nothing left out")
+        return None
+    m = re.search(r"\{[^{}]*\}", res["result"])
     try:
-        text = json.loads(r.stdout).get("result", "")
-        m = re.search(r"\{[^{}]*\}", text)
         n = json.loads(m.group(0)).get("line") if m else None
     except (ValueError, AttributeError):
         n = None
@@ -194,6 +212,14 @@ def decide(d, claude, c, m, tj):
     k = n - 1
     if first_guest is not None and k > first_guest:
         k = first_guest
+    # The guest joining brings a voice not heard before: never past the first line of the last voice
+    # to turn up (a transcript can't talk the AI into cutting the meeting itself).
+    firsts = {}
+    for i, t in enumerate(window):
+        who = " ".join(str(t.get("speaker") or "").split())
+        if who and who != owner:
+            firsts.setdefault(who, i)
+    k = min(k, max(firsts.values(), default=0))
     cut = float(window[k]["start"])
     if k == 0 or cut < MIN_CUT:
         return None, "less than half a minute before the guest", True
@@ -206,48 +232,85 @@ def note(cut):
     return f"{NOTE}the first {max(1, round(cut / 60))} min, 00:00 to {fmt(cut)}, before the guest joined.)"
 
 
-def apply(d, cut):
-    """Cuts transcript.md and transcript.json at `cut` (seconds), once: the head part's leading turns
-    before it go, everything from the first turn at or after it stays as it is. Returns whether
-    anything was cut."""
-    md_path, js_path = os.path.join(d, "transcript.md"), os.path.join(d, "transcript.json")
-    if os.path.islink(md_path) or os.path.islink(js_path):
-        return False
-    try:
-        with open(md_path, encoding="utf-8") as f:
-            md = f.read()
-    except OSError:
-        return False
-    tj = util.read_json(js_path, {})
+def _cut_md(md, cut):
+    """`md` without its leading turns before `cut`, with the note line in their place; None when
+    there is nothing to cut or it was cut already."""
     paras = md.split("\n\n")
     if any(p.startswith(NOTE) for p in paras):
-        return False   # cut already (a retry, or a rejoin's head part that was cut before)
+        return None   # cut already (a retry, or a rejoin's head part that was cut before)
     first = next((i for i, p in enumerate(paras) if TURN.match(p)), None)
     if first is None:
-        return False
+        return None
     k = first
     while k < len(paras):
         mt = TURN.match(paras[k])
-        if not mt:
+        if not mt or seconds(mt) >= int(cut):
             break   # anything that isn't a turn (a part's line) stays, and so does all after it
-        if seconds(mt) >= int(cut):
-            break
         k += 1
-    if k == first:
+    return "\n\n".join(paras[:first] + [note(cut)] + paras[k:]) if k > first else None
+
+
+def _cut_json(tj, cut):
+    """`tj` without the head part's segments and turns before `cut`; None when nothing goes."""
+    if not isinstance(tj, dict) or not tj or tj.get("trimmedUntil") is not None:
+        return None
+    out, gone = dict(tj), False
+    for key in ("segments", "turns"):
+        if isinstance(tj.get(key), list):
+            out[key] = [x for x in tj[key] if not (isinstance(x, dict) and "part" not in x and isinstance(x.get("start"), (int, float))
+                                                  and x["start"] < cut)]
+            gone = gone or len(out[key]) != len(tj[key])
+    if not gone:
+        return None
+    out["trimmedUntil"] = cut
+    return out
+
+
+def _read(path):
+    if os.path.islink(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+# Other copies of the head's transcript a later step builds the call's transcript from again: the
+# labelled one (deliver.py name-transcript) and the head's own (merge_parts.py assemble), cut the
+# same way so a rejoin or a filing again never brings the talk back.
+COPIES = ((util.LABELS_MD, None), (".transcript-own.md", ".transcript-own.json"))
+
+
+def apply(d, cut):
+    """Cuts transcript.md and transcript.json (and the copies above) at `cut` (seconds), once: the
+    head part's leading turns before it go, everything from the first turn at or after it stays as
+    it is. Returns whether transcript.md was cut."""
+    md_path, js_path = os.path.join(d, "transcript.md"), os.path.join(d, "transcript.json")
+    md = _read(md_path)
+    if md is None or os.path.islink(js_path):
+        return False
+    tj = util.read_json(js_path, {})
+    out = _cut_md(md, cut)
+    for name_md, name_js in COPIES:
+        cmd = _read(os.path.join(d, name_md))
+        new = _cut_md(cmd, cut) if cmd is not None else None
+        if new is not None:
+            util.atomic_write_bytes(os.path.join(d, name_md), new.encode("utf-8"), mode=0o600)
+        if name_js and not os.path.islink(os.path.join(d, name_js)):
+            cj = _cut_json(util.read_json(os.path.join(d, name_js), {}), cut)
+            if cj is not None:
+                util.atomic_write_json(os.path.join(d, name_js), cj, indent=1, ensure_ascii=False)
+    if out is None:
         return False
     # The transcript as it was, once (never overwritten by a later, already cut one).
     if not os.path.exists(os.path.join(d, FULL_MD)):
         util.atomic_write_bytes(os.path.join(d, FULL_MD), md.encode("utf-8"), mode=0o600)
     if isinstance(tj, dict) and tj and not os.path.exists(os.path.join(d, FULL_JSON)):
         util.atomic_write_json(os.path.join(d, FULL_JSON), tj, indent=1, ensure_ascii=False)
-    out = "\n\n".join(paras[:first] + [note(cut)] + paras[k:])
-    if isinstance(tj, dict) and tj:
-        for key in ("segments", "turns"):
-            if isinstance(tj.get(key), list):
-                tj[key] = [x for x in tj[key] if not (isinstance(x, dict) and "part" not in x
-                                                     and isinstance(x.get("start"), (int, float)) and int(x["start"]) < int(cut))]
-        tj["trimmedUntil"] = cut
-        util.atomic_write_json(js_path, tj, indent=1, ensure_ascii=False)
+    cj = _cut_json(tj, cut)
+    if cj is not None:
+        util.atomic_write_json(js_path, cj, indent=1, ensure_ascii=False)
     util.atomic_write_bytes(md_path, out.encode("utf-8"), mode=0o600)
     return True
 

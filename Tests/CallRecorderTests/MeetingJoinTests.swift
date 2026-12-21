@@ -103,6 +103,16 @@ import EventKit
                                                  ["name": "", "email": "second@example.org"]])
     }
 
+    // meta.json's "ownerDomains": the domains of the owner's own addresses on the invite, lowercased.
+    @Test func ownerDomainsForTheCallFolder() {
+        let people: [[String: Any]] = [["name": "Owner", "email": "Owner@Example.com", "me": true],
+                                       ["name": "Owner again", "email": "o@example.com", "me": true],
+                                       ["name": "Guest One", "email": "Guest.One@Example.ORG", "me": false],
+                                       ["name": "No Address", "email": "", "me": true]]
+        #expect(MeetingJoin.ownerDomains(people) == ["example.com"])
+        #expect(MeetingJoin.ownerDomains([["name": "Guest", "email": "g@x.org", "me": false]]).isEmpty)
+    }
+
     @Test func trimsPunctuationAroundTheLink() {
         let l = MeetingLink.find(in: ["Link: <https://meet.google.com/abc-defg-hij>.", "(https://zoom.us/j/123)"])
         #expect(l?.url.absoluteString == "https://meet.google.com/abc-defg-hij")

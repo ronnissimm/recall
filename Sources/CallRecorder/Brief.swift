@@ -98,6 +98,7 @@ extension AppController {
                 } else if !self.currentInvitees.isEmpty || !self.currentEventTitle.isEmpty || !self.currentEventKey.isEmpty {
                     Log.write("calendar: with its address, the call matches no event: its guests and title are taken back")
                     self.currentInvitees = []
+                    self.currentOwnerDomains = []
                     self.currentEventTitle = ""
                     self.currentEventKey = ""
                     self.currentEventIDs = []

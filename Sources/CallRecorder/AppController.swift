@@ -92,6 +92,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     var currentContact: [String: Any]?
     /// The people on the calendar event the call matched (meta.json's "invitees"), once known.
     var currentInvitees: [[String: String]] = []
+    /// The domains of the owner's own addresses on that event (meta.json's "ownerDomains").
+    var currentOwnerDomains: [String] = []
     /// That event's title, once known: the call's title in meta.json instead of a window title or an address.
     var currentEventTitle = ""
     /// That event's own key (MeetingJoin.key), once known: meta.json's "eventKey", so a rejoin of the
@@ -922,6 +924,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                 self.currentMeetingURL = ""
                 self.currentContact = nil
                 self.currentInvitees = []
+                self.currentOwnerDomains = []
                 self.currentEventTitle = ""
                 self.currentEventKey = ""
                 self.currentEventIDs = []

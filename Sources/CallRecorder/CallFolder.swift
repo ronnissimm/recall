@@ -103,6 +103,7 @@ extension AppController {
         // Always written, empty when no event matched: the pipeline then trusts no one as invited,
         // rather than falling back to the attendees a filing session wrote after reading the call.
         m["invitees"] = currentInvitees
+        m["ownerDomains"] = currentOwnerDomains
         if let ended {
             m["endedAt"] = iso.string(from: ended)
             m["durationSeconds"] = Int(ended.timeIntervalSince(started))
@@ -139,6 +140,7 @@ extension AppController {
                    ids: Set<String> = [], linked: Bool = false, end: Date? = nil) {
         guard case .recording(_, let r, _, _) = state, r === rec else { return }
         let invitees = MeetingJoin.invitees(people)
+        let own = MeetingJoin.ownerDomains(people)
         let t = CallTitle.clean(title)
         if !key.isEmpty { currentEventEnd = end }
         if !key.isEmpty && (key != currentEventKey || ids != currentEventIDs || linked != currentEventLinked) {
@@ -149,14 +151,17 @@ extension AppController {
             linkEarlierPart(rec)   // the same meeting rejoined: one call
         }
         if replace {
-            guard invitees != currentInvitees || t != currentEventTitle else { return }
+            guard invitees != currentInvitees || t != currentEventTitle || own != currentOwnerDomains else { return }
             currentInvitees = invitees
+            currentOwnerDomains = own
             currentEventTitle = t
             rewriteMeta(for: rec)
             return
         }
-        guard (!invitees.isEmpty && invitees != currentInvitees) || (!t.isEmpty && t != currentEventTitle) else { return }
+        guard (!invitees.isEmpty && invitees != currentInvitees) || (!t.isEmpty && t != currentEventTitle)
+                || (!own.isEmpty && own != currentOwnerDomains) else { return }
         if !invitees.isEmpty { currentInvitees = invitees }
+        if !own.isEmpty { currentOwnerDomains = own }
         if !t.isEmpty { currentEventTitle = t }
         rewriteMeta(for: rec)
     }

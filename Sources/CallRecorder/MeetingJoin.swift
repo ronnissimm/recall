@@ -613,6 +613,19 @@ final class MeetingJoin {
         }
     }
 
+    /// The domains of the owner's own addresses on the invite (meta.json's "ownerDomains"): anyone
+    /// else at one of them is a colleague, not a guest (pipeline/trim_start.py).
+    static func ownerDomains(_ people: [[String: Any]]) -> [String] {
+        var out: [String] = []
+        for p in people where (p["me"] as? Bool) == true {
+            let mail = ((p["email"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard let at = mail.lastIndex(of: "@") else { continue }
+            let d = String(mail[mail.index(after: at)...])
+            if !d.isEmpty, !out.contains(d) { out.append(String(d.prefix(120))) }
+        }
+        return out
+    }
+
     /// Due from `lead` before the start until lateBy after it.
     static func isDue(start: Date, now: Date, lead: TimeInterval) -> Bool {
         let until = start.timeIntervalSince(now)
