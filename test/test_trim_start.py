@@ -50,8 +50,9 @@ def test_owners_own_domain_is_not_a_guest_and_unknown_side_trims_nothing():
     inv = [{"name": "Rina Bar", "email": "rina@ours.io"}, {"name": "Dana Cohen", "email": "dana@acme.com"}]
     assert [g["email"] for g in ts.guests({"invitees": inv, "ownerDomains": ["ours.io"]}, {})] == ["dana@acme.com"]
     assert [g["email"] for g in ts.guests({"invitees": inv, "ownerDomains": ["gmail.com"]}, {})] == ["rina@ours.io", "dana@acme.com"]
-    # An older app that didn't say whose domain is the owner's, and no teammates: nothing is cut.
+    # The owner's address unknown (an older app, or not on the invite), and no teammates: nothing is cut.
     assert ts.guests({"invitees": inv}, {}) == []
+    assert ts.guests({"invitees": inv, "ownerDomains": []}, {}) == []
     assert [g["email"] for g in ts.guests({"invitees": inv}, {"teammates": ["Rina Bar <rina@ours.io>"]})] == ["dana@acme.com"]
 
 
@@ -113,6 +114,21 @@ def test_never_past_the_first_line_of_the_last_new_voice(monkeypatch):
     asking(monkeypatch, 6)   # the AI talked into cutting the guest's own pitch at line 6
     m = {"ownerName": OWNER, "invitees": GUEST, "ownerDomains": ["ours.io"]}
     assert ts.decide("", "/bin/true", {}, m, {"turns": BANTER})[0] == 130.0   # Speaker 2 first speaks at line 4
+
+
+def test_a_later_new_voice_does_not_lift_the_cap(monkeypatch):
+    rows = BANTER[:6] + turns((400, "Speaker 3", "I'm from Acme too")) + BANTER[6:]
+    asking(monkeypatch, 7)
+    m = {"ownerName": OWNER, "invitees": GUEST, "ownerDomains": ["ours.io"]}
+    assert ts.decide("", "/bin/true", {}, m, {"turns": rows})[0] == 130.0
+
+
+def test_audio_analysis_made_before_the_cut_is_made_again(tmp_path):
+    d = call(tmp_path, BANTER, GUEST)
+    (d / ".audio").write_text("")
+    (d / "audio_analysis.md").write_text("talk ratio from the banter")
+    assert ts.apply(str(d), 130.0)
+    assert not (d / ".audio").exists() and not (d / "audio_analysis.md").exists()
 
 
 def test_cut_copies_a_rejoin_or_refiling_rebuilds_from(tmp_path):

@@ -85,9 +85,9 @@ def guests(m, c):
     # The owner's own company (the domains of their addresses on the invite, which the app writes as
     # meta.json `ownerDomains`) and the teammates' companies: anyone there is a colleague.
     own = m.get("ownerDomains")
-    if not isinstance(own, list) and not mails and not names:
-        return []   # an app version that didn't say, and no teammates: colleagues can't be told apart
-    own = {x.strip().lower() for x in own if isinstance(x, str)} if isinstance(own, list) else set()
+    own = {x.strip().lower() for x in own if isinstance(x, str) and x.strip()} if isinstance(own, list) else set()
+    if not own and not mails and not names:
+        return []   # the owner's address unknown and no teammates: colleagues can't be told apart
     domains = ({x.rpartition("@")[2] for x in mails} | own) - people.PUBLIC_MAIL - {""}
     owner = norm(m.get("ownerName"))
     out = []
@@ -212,14 +212,17 @@ def decide(d, claude, c, m, tj):
     k = n - 1
     if first_guest is not None and k > first_guest:
         k = first_guest
-    # The guest joining brings a voice not heard before: never past the first line of the last voice
-    # to turn up (a transcript can't talk the AI into cutting the meeting itself).
-    firsts = {}
+    # The guest joining brings a voice not heard before: never past the first line of the first voice
+    # to turn up after MIN_CUT (a transcript can't talk the AI into cutting the meeting itself).
+    seen, new = set(), None
     for i, t in enumerate(window):
         who = " ".join(str(t.get("speaker") or "").split())
-        if who and who != owner:
-            firsts.setdefault(who, i)
-    k = min(k, max(firsts.values(), default=0))
+        if who and who != owner and who not in seen:
+            seen.add(who)
+            if t["start"] >= MIN_CUT:
+                new = i
+                break
+    k = min(k, new if new is not None else 0)
     cut = float(window[k]["start"])
     if k == 0 or cut < MIN_CUT:
         return None, "less than half a minute before the guest", True
@@ -312,6 +315,13 @@ def apply(d, cut):
     if cj is not None:
         util.atomic_write_json(js_path, cj, indent=1, ensure_ascii=False)
     util.atomic_write_bytes(md_path, out.encode("utf-8"), mode=0o600)
+    # Measured on the whole transcript before (a cut decided on a later run): measured again.
+    if os.path.exists(os.path.join(d, ".audio")):
+        for f in (".audio", "audio_analysis.md"):
+            try:
+                os.remove(os.path.join(d, f))
+            except OSError:
+                pass
     return True
 
 
