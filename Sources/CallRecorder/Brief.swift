@@ -225,7 +225,10 @@ extension AppController {
         briefToken = token
         briefLine(["title": "Brief", "preparing": true], dir: dir, token: token)
         // The longer wait is for the LinkedIn read, which only Claude Code does (brief.py).
-        let until = Date().addingTimeInterval(config.briefLinkedIn && !AI.isOpenAI ? 280 : 220)
+        // A second try (retryAhead) is waited on 90 s at most: if it fails too, the call's own brief
+        // is written then rather than after the whole budget.
+        let until = Date().addingTimeInterval(briefAheadRetried[ahead.key] != nil ? 90
+                                              : config.briefLinkedIn && !AI.isOpenAI ? 280 : 220)
         func wait() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 guard let self, self.briefToken == token else { return }
@@ -275,7 +278,7 @@ extension AppController {
             try? fm.removeItem(at: a.file)
             briefsAhead[k] = nil
         }
-        briefAheadRetried = briefAheadRetried.filter { $0.value.addingTimeInterval(600) >= now }
+        briefAheadRetried = briefAheadRetried.filter { $0.value.end.addingTimeInterval(600) >= now }
         // Left from before a restart (or the brief turned off since): ahead briefs for meetings that
         // are over, and inputs of helpers that never finished. Done even with the brief off.
         func sweep(_ dir: URL, olderThan age: TimeInterval) {
@@ -413,10 +416,13 @@ extension AppController {
                 // Not written (brief.py failed, Claude took too long or didn't answer): written once
                 // more at the next look (30 s), so it is still ready for Join and the meeting's start
                 // rather than only once the recording starts.
-                if let a = self.briefsAhead[key],
+                // Not when it was stopped (the app quitting).
+                if let a = self.briefsAhead[key], proc.terminationReason == .exit,
                    Self.retryAhead(usable: proc.terminationStatus == 0 && Self.readAhead(a.file) != nil,
-                                   triedAgain: self.briefAheadRetried[key] != nil, shown: a.shown, end: a.end, now: Date()) {
-                    self.briefAheadRetried[key] = a.end
+                                   triedAgain: self.briefAheadRetried[key] != nil
+                                       || self.briefAheadRetried.values.contains { !$0.ids.isDisjoint(with: a.ids) },
+                                   shown: a.shown, start: a.start, now: Date()) {
+                    self.briefAheadRetried[key] = (a.end, a.ids)
                     try? FileManager.default.removeItem(at: a.file)
                     self.briefsAhead[key] = nil
                     self.briefAheadLook = .distantPast
@@ -437,10 +443,11 @@ extension AppController {
     }
 
     /// Whether a brief written ahead that came out with nothing to show is written once more: not
-    /// after a second try, not once its card was shown (a recording took it over) and not once the
-    /// meeting is over.
-    static func retryAhead(usable: Bool, triedAgain: Bool, shown: Bool, end: Date, now: Date) -> Bool {
-        !usable && !triedAgain && !shown && now < end
+    /// after a second try, not once its card was shown (a recording took it over), and only before
+    /// the meeting starts (once it has, the recording's own brief is the next try).
+    static func retryAhead(usable: Bool, triedAgain: Bool, shown: Bool, start: Date?, now: Date) -> Bool {
+        guard let start, !usable, !triedAgain, !shown else { return false }
+        return now < start
     }
 
     /// The app is quitting: stop both helpers (they would go on alone and leave their files behind).
