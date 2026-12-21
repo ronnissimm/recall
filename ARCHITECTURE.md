@@ -92,6 +92,7 @@ flowchart LR
 | `model_pins.py` | The exact revision of the Whisper and speaker models that `transcribe.py`, `speakers.py` and the installer load, so a changed model on Hugging Face is never picked up on its own. |
 | `live_transcribe.py` | Whisper during the call (started by `LiveTranscriber.swift` with the recording), cached in `.live/`; `transcribe.py` reuses it and transcribes only the rest. |
 | `audio_features.py`, `frames.py` | Delivery measurements and screen stills for the coaching feedback. |
+| `trim_start.py` | Right after transcription, the talk before the guest joined (the owner's side waiting, banter) is left out of the transcript (`trimBeforeGuest`, on by default): only for a call whose invite names someone from outside; the AI, with no tools, reads the first 20 minutes and names the line where the meeting begins, and the script checks it (never past a line a guest's own voice said, at least 30 s cut and 3 min kept). Decided once (`.trim.json`); the whole transcript is kept as `.transcript-untrimmed.md`/`.json`, which no session may read. |
 | `keyframes.py` | The key screenshots the session chose (`keyframes.json`), taken again from the video at full width for Notion (uploaded by `notion_guard.py`) and the other destinations. |
 | `build_prompt.py`, `prompt.md` | The sessions' instructions (one `prompt.md`; each of the two parallel sessions gets a note saying which steps are its own); where this call goes (`routing`). |
 | `session_settings.py` | The sessions' permissions: an exact allow list, deny rules, the hooks; the analysis session's (files in `analysis/` only, no Notion or calendar). Snapshot-tested. |
@@ -160,6 +161,7 @@ Each call folder (`~/CallRecordings/<date>_<time>_<app>/`) says how far the call
 | `.continued` | app | The owner rejoined this meeting: the later part being recorded now (its folder). Filed with it once it joins (`process.sh` exits 26 meanwhile). |
 | `.parts.json`, `.transcript-own.md`, `.transcript-own.json` | `merge_parts.py` | The later parts joined to this call, and its own transcript from before they were added. |
 | `.transcript-labels.md` | `deliver.py` | `transcript.md` as `transcribe.py` wrote it, with the voice labels, kept once the names the filing worked out were written into `transcript.md`. A rejoin, filing again and delivery read this one. |
+| `.trim.json`, `.transcript-untrimmed.md`, `.transcript-untrimmed.json` | `trim_start.py` | Where the meeting with the guest began (`cut`, seconds into the call, or null: nothing left out) and the transcript as it was before; a later run cuts at the same place without asking again. No session may read the untrimmed files. |
 | `.superseded-page` | `merge_parts.py` | The page this call was filed on before a part joined: moved to the Notion trash before it is filed again. |
 | `.merged` | `merge_parts.py` | This is a later part of the call in the folder it names: filed with it, never on its own. |
 | `.merge-failed` | `process.sh` | A later part whose first part couldn't take it (gone, a bad name, skipped, or already a part itself): filed on its own. |

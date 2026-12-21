@@ -126,6 +126,13 @@ if [ ! -f "$DIR/.transcribed" ]; then
   touch "$DIR/.transcribed"
 fi
 
+# The talk on the owner's side before the guest joined (waiting, banter): left out before anything
+# reads the transcript (trimBeforeGuest, on by default). Decided once (.trim.json); never once notes
+# were written from the whole transcript, and never holds up filing.
+if [ ! -f "$DIR/.filed" ] && [ -z "$(ls -A "$DIR/analysis" 2>/dev/null)" ] && [ ! -s "$DIR/summary.md" ]; then
+  "$PY" "$HERE/trim_start.py" "$DIR" || echo "the start of the call couldn't be checked (continuing without it)"
+fi
+
 # A coaching step that failed is tried once more on the next run (it may have been passing: the
 # venv being updated, a full disk); after a second failure, or once the call is filed, it is left
 # out for good. step_done <marker> <exit code>

@@ -90,7 +90,9 @@ PROTECTED = (".*", ".*/**", ".claude/**", ".mcp.json", "CLAUDE*.md", "AGENTS*.md
              "analysis_session_id", "usage.jsonl")
 # Files in the call folder the sessions must not read: .voices.json holds the voice prints of the
 # call's unnamed voices (speakers.py learn-call reads it after filing); nothing in the job needs it.
-UNREADABLE = (".voices.json",)
+# The transcript as it was before the talk before the guest joined was left out (trim_start.py):
+# that talk stays out of the notes.
+UNREADABLE = (".voices.json", ".transcript-untrimmed.md", ".transcript-untrimmed.json")
 # What the analysis session may not read either: everything the filing session (Notion, calendar,
 # lookups) writes, and what this run logs about it. Its draft goes to the guests, so it works only
 # from what the recorder wrote (transcript.md, transcript.json, audio_analysis.md, frames/,

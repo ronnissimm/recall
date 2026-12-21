@@ -689,6 +689,13 @@ struct AfterCallSettings: View {
                     Toggle("", isOn: Binding(get: { model.briefInNotes }, set: { model.setBriefInNotes($0) }))
                         .toggleStyle(.switch).labelsHidden().controlSize(.small)
                 }
+                Divider()
+                SettingRow(title: "Start when the guest joins",
+                           detail: model.switchNote["trim-before-guest"]
+                            ?? "When the invite names someone from outside, the talk on your side before they join (waiting, banter) is left out of the transcript and the notes, with a line saying how much.") {
+                    Toggle("", isOn: Binding(get: { model.trimBeforeGuest }, set: { model.setTrimBeforeGuest($0) }))
+                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                }
             }
         }
     }

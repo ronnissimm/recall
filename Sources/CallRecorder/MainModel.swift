@@ -46,6 +46,8 @@ final class MainModel: ObservableObject {
         var rememberEarlierCalls: Bool
         /// The brief seen before a call goes on its filed page (briefInNotes): a switch in Settings.
         var briefInNotes: Bool
+        /// The talk before the guest joined is left out (trimBeforeGuest): a switch in Settings.
+        var trimBeforeGuest: Bool
         /// Key screenshots (slides, demos, charts) kept with the notes (keyFrames): a switch in Settings.
         var keyFrames: Bool
         /// New versions install by themselves (autoUpdate, default on): a switch in Settings → AI and updates.
@@ -193,6 +195,10 @@ final class MainModel: ObservableObject {
     /// The brief seen before a call goes on its filed page (`briefInNotes`): Settings → After a call.
     @Published var briefInNotes = true
     private var briefInNotesSetAt = Date.distantPast
+    /// The talk before the guest joined is left out of the transcript and notes (`trimBeforeGuest`):
+    /// Settings → After a call.
+    @Published var trimBeforeGuest = true
+    private var trimBeforeGuestSetAt = Date.distantPast
     /// Key screenshots with the notes (`keyFrames`): Settings → Recording.
     @Published var keyFrames = true
     private var keyFramesSetAt = Date.distantPast
@@ -298,6 +304,7 @@ final class MainModel: ObservableObject {
         let words = ((keys["vocabulary"] as? [Any]) ?? []).compactMap { $0 as? String }
         let earlier = (keys["rememberEarlierCalls"] as? Bool) != false
         let briefNotes = (keys["briefInNotes"] as? Bool) != false
+        let trim = (keys["trimBeforeGuest"] as? Bool) != false
         let shots = (keys["keyFrames"] as? Bool) != false
         let autoUpdate = (keys["autoUpdate"] as? Bool) != false
         let attrs = try? FileManager.default.attributesOfItem(atPath: Config.fileURL.path)
@@ -309,7 +316,7 @@ final class MainModel: ObservableObject {
                         emailStyleLast: String(styleLast), emailStyleCanLearn: canLearn, ownStyle: own,
                         webLookup: peek.webLookup, briefLinkedIn: peek.briefLinkedIn, briefNoLink: peek.briefNoLink, hideBriefDetails: peek.hideBriefDetails, recordingBadge: peek.recordingBadge,
                         recordAskedCallsFromStart: peek.recordAskedCallsFromStart,
-                        transcriptionHints: hints, vocabulary: Array(words), rememberEarlierCalls: earlier, briefInNotes: briefNotes, keyFrames: shots, autoUpdate: autoUpdate,
+                        transcriptionHints: hints, vocabulary: Array(words), rememberEarlierCalls: earlier, briefInNotes: briefNotes, trimBeforeGuest: trim, keyFrames: shots, autoUpdate: autoUpdate,
                         configStamp: "\(changed) \(size)",
                         notes: notes, unseenNotes: Set(WhatsNew.unseen(notes, seen: WhatsNew.seen()).map(\.id)),
                         began: began)
@@ -353,6 +360,7 @@ final class MainModel: ObservableObject {
         if Date().timeIntervalSince(vocabularySetAt) > 6, s.vocabulary != vocabulary { vocabulary = s.vocabulary }
         if Date().timeIntervalSince(rememberEarlierCallsSetAt) > 6, s.rememberEarlierCalls != rememberEarlierCalls { rememberEarlierCalls = s.rememberEarlierCalls }
         if Date().timeIntervalSince(briefInNotesSetAt) > 6, s.briefInNotes != briefInNotes { briefInNotes = s.briefInNotes }
+        if Date().timeIntervalSince(trimBeforeGuestSetAt) > 6, s.trimBeforeGuest != trimBeforeGuest { trimBeforeGuest = s.trimBeforeGuest }
         if Date().timeIntervalSince(keyFramesSetAt) > 6, s.keyFrames != keyFrames { keyFrames = s.keyFrames }
         if Date().timeIntervalSince(autoUpdateSetAt) > 6, s.autoUpdate != autoUpdate { autoUpdate = s.autoUpdate }
         // The settings file changed (here, or a setup in Terminal): read the call types again.
@@ -938,6 +946,13 @@ final class MainModel: ObservableObject {
         switchNote["brief-in-notes"] = nil
         briefInNotesSetAt = Date()
         briefInNotes = on
+    }
+
+    func setTrimBeforeGuest(_ on: Bool) {
+        guard Config.set("trimBeforeGuest", on) else { switchNote["trim-before-guest"] = Self.couldNotSave; return }
+        switchNote["trim-before-guest"] = nil
+        trimBeforeGuestSetAt = Date()
+        trimBeforeGuest = on
     }
 
     /// What it has learned (learned.py show), read off the main thread.
