@@ -12,6 +12,7 @@ The session has Read, Glob and Grep in that folder and nothing else: no shell, n
 no write. The folder is deleted when it ends, also when the owner presses Stop.
 """
 import datetime
+import functools
 import io
 import json
 import os
@@ -54,6 +55,16 @@ OWN_WORDS = {"pipeline", "brief", "swift", "python", "meta", "read", "write", "e
 NOBODY = {"unknown", "guest", "speaker", "side", "other", "participant", "caller", "team", "the", "and"}
 
 
+@functools.lru_cache(maxsize=1)
+def ordinary_words():
+    """macOS's list of English words (none elsewhere: then every company word counts as a name)."""
+    try:
+        with open("/usr/share/dict/words", encoding="utf-8", errors="replace") as f:
+            return frozenset(w.strip() for w in f if w[:1].islower())
+    except OSError:
+        return frozenset()
+
+
 class Names:
     """Who and what this Mac's calls name, each with one placeholder."""
 
@@ -81,6 +92,13 @@ class Names:
         m = re.match(r"\w+", term)
         return next((p for t, _, p in self.terms.get(m.group(0).lower(), []) if t.lower() == term.lower()), None) if m else None
 
+    def add_word(self, w, placeholder):
+        """One word of a name or title: only as a name is written ("Angel"), since the logs say
+        "angel", "room" and "two" about other things. A script with no capitals counts as it is."""
+        if w[:1] == w[:1].lower() != w[:1].upper():
+            return
+        self.add(w, placeholder, exact=True)
+
     def person(self, name="", email=""):
         import feedback
         name, email = name if isinstance(name, str) else "", email if isinstance(email, str) else ""
@@ -92,17 +110,23 @@ class Names:
             return None
         p = (self.find(email) if email else None) or (self.find(name) if name else None) or self.new("person")
         self.add(email, p)
-        self.add(name, p)
+        if len(re.findall(r"\w+", name)) == 1 and "@" not in name:
+            self.add_word(name.strip(), p)
+        else:
+            self.add(name, p)
         if "@" not in name:
             for w in re.findall(r"[^\W\d_][\w'’\-]+", name):
                 if len(w) >= 3 and w.lower() not in feedback.COMMON | NOBODY | OWN_WORDS:
-                    self.add(w, p, exact=True)
+                    self.add_word(w, p)
         domain = email.rpartition("@")[2].lower()
         labels = [x for x in domain.split(".")[:-1] if len(x) >= 3 and x not in NOT_A_COMPANY | OWN_WORDS]
         if labels:
             company = self.find(domain) or self.find(labels[-1]) or self.new("company")
             self.add(domain, company)
-            self.add(labels[-1], company)
+            if labels[-1] in ordinary_words():   # two.example: "Two" the company, never the number
+                self.add_word(labels[-1].capitalize(), company)
+            else:
+                self.add(labels[-1], company)
         return p
 
     def title(self, t):
@@ -111,8 +135,8 @@ class Names:
         if len(t) < 4 or not util.call_name(t) or all(w in OWN_WORDS | NOT_A_COMPANY | NOBODY for w in re.findall(r"\w+", t.lower())):
             return None
         p = self.find(t) or self.new("title")
-        self.add(t, p, exact=" " not in t)   # "Brief" the meeting, never the briefs in the log
-        self.add(util.call_name(t), p, exact=" " not in util.call_name(t))
+        for x in (t, util.call_name(t)):
+            self.add(x, p) if " " in x else self.add_word(x, p)
         return p
 
     def out(self, text):
@@ -185,13 +209,36 @@ def settings(c):
     return json.dumps(keep, indent=1, sort_keys=True) + "\n"
 
 
-def app_line(line):
-    """A line of app.log without the texts it carries: the title of a window it saw (also of a call
-    that was never recorded, whose names learn() can't know), what a notice said, a database's name."""
-    if re.search(r"call detected: |filming only the |in the browser window ", line):
-        line = re.sub(r"(?<!\w)'.*'(?!\w)", "'[title]'", line)
-    line = re.sub(r"( notify: [^\n]*?) — [^\n]*", r"\1 — (text left out)", line)
-    return re.sub(r"( setup: calls go to )[^\n]*", r"\1(a place)", line)
+STAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+
+
+def app_text(text):
+    """app.log (and stderr.log, where older versions repeated it) without the texts its lines carry:
+    the title of a window the app saw (also of a call that was never recorded, whose names learn()
+    can't know), what a notice said, a database's name."""
+    out, notice = [], False
+    for line in text.splitlines(True):
+        if STAMP.match(line):
+            notice = False
+        elif notice:   # the rest of a notice of several lines
+            continue
+        if re.search(r"call detected: |\bwindow '", line):
+            line = re.sub(r"(?<!\w)'.*'(?!\w)", "'[title]'", line)
+        if re.search(r"\bnotify: ", line):
+            notice = " characters)" not in line
+            line = re.sub(r"(\bnotify: .*?) — .*", r"\1 — (text left out)", line)
+        out.append(re.sub(r"(\bsetup: calls go to ).*", r"\1(a place)", line))
+    return "".join(out)
+
+
+def no_links(text):
+    """Every web address cut to its site (a meeting link lets anyone in, with its passcode), and
+    Google Meet codes out."""
+    def site(m):
+        host = re.match(r"[A-Za-z0-9.\-]*", m.group(2)).group(0).strip(".")
+        return f"{m.group(1)}{'.'.join(host.split('.')[-2:])}/…"
+    text = re.sub(r"(?i)\b((?:https?|zoommtg|msteams|wss?)://)([^\s'\"<>)\]]+)", site, text)
+    return re.sub(util._MEET_CODE, "[meet code]", text)
 
 
 PAYLOAD = re.compile(r"^(filed|asking the owner where to file it|asked again after the owner's answer|waiting for the other Mac): ", re.M)
@@ -274,11 +321,11 @@ def prepare(work, c, logs=None, recordings=None, support=None, source=None):
         p = os.path.join(dest, f)
         with open(p, encoding="utf-8", errors="replace") as h:
             text = h.read()
-        if f.startswith("app.log"):
-            text = "".join(app_line(x) for x in text.splitlines(True))
+        if f.startswith(("app.log", "stderr.log")):
+            text = app_text(text)
         elif f.startswith("call-"):
             text = pipeline_text(text)
-        text = feedback.scrub(names.out(text), c)
+        text = feedback.scrub(names.out(no_links(text)), c)
         util.atomic_write_bytes(p, text.encode(), 0o600)
         n += bool(text.strip())
     util.atomic_write_bytes(os.path.join(work, "calls.txt"), feedback.scrub(index(shown, learned), c).encode(), 0o600)
@@ -311,7 +358,7 @@ It is now {now} on this Mac (macOS {macos}). Work like this:
 1. Work out which call and time they mean. With no time given, start from the newest problem that fits what they describe.
 2. Read the log lines around that moment, not only errors: what should have been logged and wasn't is evidence too.
 3. Follow them into the code to the line that explains what they saw. Check it against the logs. Other errors in the logs that don't explain it are not this bug: leave them out.
-4. Be honest about how sure you are. If the logs don't show the cause, say so, and say what you ruled out and what would show it. Never invent a cause. If it is a setting or a missing permission and not a bug, say that.
+4. Be honest about how sure you are. If the logs don't show the cause, say so, and say what you ruled out and what would show it. Never invent a cause, and say how the app works only where you read it in code/: what the log leaves out may have changed since. If it is a setting or a missing permission and not a bug, say that.
 
 Then reply with one JSON object only, no prose around it: {{"title": "...", "body": "..."}}
 - title: at most 80 characters, plain words, says what goes wrong (the real problem, when you found it).
@@ -382,7 +429,7 @@ def ask(idea, c, claude, run=subprocess.run, **where):
     names, n = prepare(work, c, **where)
     if not n:
         return None, "there are no logs on this Mac yet"
-    prompt = PROMPT.format(idea=feedback.scrub(names.out(idea), c), macos=platform.mac_ver()[0] or "unknown",
+    prompt = PROMPT.format(idea=feedback.scrub(names.out(no_links(idea)), c), macos=platform.mac_ver()[0] or "unknown",
                            now=datetime.datetime.now().strftime("%A %Y-%m-%d %H:%M"))
     try:
         r = run([claude, "-p", prompt, *ai.no_tools("Read,Glob,Grep"), "--settings", json.dumps(session_settings(work, c)),

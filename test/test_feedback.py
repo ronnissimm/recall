@@ -338,12 +338,31 @@ def test_names_that_are_apps_or_words_stay_readable():
     assert n.out(text) == text
 
 
+def test_everyday_words_are_not_taken_for_names(monkeypatch):
+    import bug_logs
+    monkeypatch.setattr(bug_logs, "ordinary_words", lambda: frozenset({"two", "building"}))
+    n = bug_logs.Names()
+    n.person("investor"); n.person("Room", "x@two.co"); n.title("startup"); n.person("Angel Diaz", "a@orbitz.io")
+    text = "two tries, building, in the room, investor call, startup, angel"
+    assert n.out(text) == text
+    assert n.out("Two and orbitz, Angel, דנה") == "[company 1] and [company 2], [person 3], דנה"
+    n.person("דנה")
+    assert n.out("דנה") == "[person 4]"
+
+
 def test_what_the_logs_quote_from_a_call_is_left_out():
     import bug_logs
-    app = bug_logs.app_line
+    app = bug_logs.app_text
     assert app("t [x] filming only the call window 'Dana's sync - Zoom'\n") == "t [x] filming only the call window '[title]'\n"
     assert app("t call detected: Zoom 'Dana' [us.zoom(1) in=true]\n") == "t call detected: Zoom '[title]' [us.zoom(1) in=true]\n"
     assert "Noa" not in app("t notify: Recording this call — Interview: Noa (Orbitz)\n")
+    # A notice of several lines, as stderr.log has it too; the next line stays.
+    t = "2026-01-07T10:30:00.000+02:00 "
+    out = app(t + "notify: Notes ready — Noa agreed\nand Orbitz pays\n" + t + "ERROR next\n")
+    assert "Noa" not in out and "Orbitz" not in out and out.endswith("ERROR next\n")
+    assert "Dana" not in app(t + "capturing only the meeting window 'Dana - Meet'\n")
+    out = bug_logs.no_links("join https://acme.zoom.us/j/123?pwd=abc and https://meet.google.com/abc-defg-hij, code abc-defg-hij")
+    assert out == "join https://zoom.us/… and https://google.com/… code [meet code]"
     keep = "t ERROR open: No such file or directory: '/tmp/a b/summary.md'\n"
     assert app(keep) == keep
     log = ('step filing\nfiled: {\n "call_type": "sales",\n "one_line": "Orbitz pays $48,000",\n "title": "Orbitz"}\n'
