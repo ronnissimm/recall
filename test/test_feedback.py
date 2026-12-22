@@ -360,6 +360,11 @@ def test_what_the_logs_quote_from_a_call_is_left_out():
     t = "2026-01-07T10:30:00.000+02:00 "
     out = app(t + "notify: Notes ready — Noa agreed\nand Orbitz pays\n" + t + "ERROR next\n")
     assert "Noa" not in out and "Orbitz" not in out and out.endswith("ERROR next\n")
+    for kind, rest in (("Filed privately", ": Orbitz (Noa)"), ("Already filed by", " Noa: Orbitz"), ("File this call to the team", "? Orbitz"),
+                       ("Notes ready", " [Orbitz]"), ("Filed", ": Orbitz — sales")):
+        out = app(t + f"[x] notify: {kind}{rest} (120 characters)\nnext\n")
+        assert kind.removesuffix(" by") in out and "(120 characters)\nnext" in out and "Orbitz" not in out and "Noa" not in out, out
+    assert app(t + "notify: Call saved (12 characters)\n") == t + "notify: Call saved (12 characters)\n"
     assert "Dana" not in app(t + "capturing only the meeting window 'Dana - Meet'\n")
     out = bug_logs.no_links("join https://acme.zoom.us/j/123?pwd=abc and https://meet.google.com/abc-defg-hij, code abc-defg-hij")
     assert out == "join https://zoom.us/… and https://google.com/… code [meet code]"

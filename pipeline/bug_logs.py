@@ -226,7 +226,8 @@ def app_text(text):
             line = re.sub(r"(?<!\w)'.*'(?!\w)", "'[title]'", line)
         if re.search(r"\bnotify: ", line):
             notice = " characters)" not in line
-            line = re.sub(r"(\bnotify: .*?) — .*", r"\1 — (text left out)", line)
+            # Only what kind of notice it was ("Filed privately"), and its length: the rest names the call.
+            line = re.sub(r"(\bnotify: .*?)(?:\?|:| by| —| \[)(?=\s|\w).*?( \(\d+ characters\))?$", r"\1 (text left out)\2", line)
         out.append(re.sub(r"(\bsetup: calls go to ).*", r"\1(a place)", line))
     return "".join(out)
 
