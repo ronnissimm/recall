@@ -97,11 +97,17 @@ def guests(m, c):
         n = norm(re.sub(r"<[^>]*>|" + people.EMAIL.pattern, " ", name))
         if i.get("me") or (owner and n == owner) or (mail and mail in mails) or (n and n in names):
             continue
-        if mail and mail.rpartition("@")[2] in domains:
+        if mail and same_company(mail.rpartition("@")[2], domains):
             continue
         if n or mail:
             out.append({"name": n, "email": mail})
     return out
+
+
+def same_company(dom, domains):
+    """Whether a domain is one of `domains` or a subdomain of one, or the other way round
+    (eu.acme.com and acme.com are the same company)."""
+    return any(dom == x or dom.endswith("." + x) or x.endswith("." + dom) for x in domains if x)
 
 
 def guest_voice(speaker, gs, side=()):
@@ -137,7 +143,8 @@ def fmt(t):
 
 def ask(claude, owner, lines, gs, mates, call_dir):
     """The line number the AI gives (1 when its answer isn't one), or None when it gave no answer
-    (not run, failed, timed out: asked again on the call's next run). A run with no tools at all."""
+    (not run, failed, timed out: asked again on a later run of the call that starts before its notes
+    are written; once they are, the call keeps its whole transcript). A run with no tools at all."""
     who = "; ".join(filter(None, (g["name"] or g["email"].rpartition("@")[2] for g in gs))) or "someone from outside"
     user = (f"The guest(s) on the invite: {who}.\n{owner}'s teammates: {', '.join(mates) or 'not listed'}.\n"
             f"Speaker labels: \"{owner}\" is {owner}; names are voices recognised by voice print; \"Speaker N\", "
@@ -182,13 +189,14 @@ def ask(claude, owner, lines, gs, mates, call_dir):
 
 def decide(d, claude, c, m, tj):
     """(the cut in seconds or None, why, final): asks the AI once; every check on its answer is made
-    here. Not final when the AI gave no answer: nothing is kept, and the next run asks again."""
+    here. Not final when the AI gave no answer: nothing is kept (see ask())."""
     gs = guests(m, c)
     if not gs:
         return None, "no one from outside on the invite", True
     turns = _turns(tj)
     window = [t for t in turns if t["start"] < WINDOW][:MAX_LINES]
-    end = max((float(t.get("end") or t["start"]) for t in turns), default=0.0)
+    end = max((float(t["end"]) if isinstance(t.get("end"), (int, float)) and not isinstance(t.get("end"), bool)
+               else float(t["start"]) for t in turns), default=0.0)
     if len(window) < 2 or end < MIN_CUT + KEEP:
         return None, "too short to have talk before the guest", True
     # A line spoken by a guest's own voice (named by voice print): nothing from it on is cut.

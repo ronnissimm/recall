@@ -264,3 +264,18 @@ def test_sessions_may_not_read_the_untrimmed_transcript():
 def test_process_runs_it_before_the_audio_analysis():
     src = open(os.path.join(os.path.dirname(ts.__file__), "process.sh")).read()
     assert src.index("trim_start.py") < src.index("audio_features.py") < src.index("analysis session")
+
+
+def test_a_subdomain_of_the_owners_company_is_a_colleague():
+    inv = [{"name": "Col One", "email": "col@eu.ours.io"}, {"name": "Dana Cohen", "email": "dana@acme.com"}]
+    assert [g["email"] for g in ts.guests({"invitees": inv, "ownerDomains": ["ours.io"]}, {})] == ["dana@acme.com"]
+    assert [g["email"] for g in ts.guests({"invitees": inv, "ownerDomains": ["uk.ours.io"]}, {})] == ["col@eu.ours.io", "dana@acme.com"]
+
+
+def test_a_turn_with_a_bad_end_is_still_decided(monkeypatch):
+    asking(monkeypatch, 4)
+    rows = [dict(t) for t in BANTER]
+    rows[-1]["end"] = "soon"
+    rows[-2]["end"] = True
+    m = {"ownerName": OWNER, "invitees": GUEST, "ownerDomains": ["ours.io"]}
+    assert ts.decide("", "/bin/true", {}, m, {"turns": rows})[0] == 130.0
