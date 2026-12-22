@@ -58,7 +58,7 @@ final class SuggestModel: ObservableObject {
         writing = true
         note = ""
         DispatchQueue.global(qos: .userInitiated).async {
-            let r = Self.run(["write", kind.rawValue], input: Data(text.utf8), timeout: kind == .bug ? 480 : 150) { p in
+            let r = Self.run(["write", kind.rawValue], input: Data(text.utf8), timeout: kind == .bug ? 540 : 150) { p in
                 DispatchQueue.main.async { self.writer = p }
             }
             let j = r?.ok == true ? (try? JSONSerialization.jsonObject(with: r!.out)) as? [String: String] : nil
@@ -196,7 +196,7 @@ struct SuggestSheet: View {
                         if let u = s.ideasURL, !bug { Link("See others' ideas", destination: u).font(.callout) }
                     }
                     if bug {
-                        Note("\(AI.name) looks in copies of this Mac's logs for the cause, which takes a few minutes. The names and titles of your calls are taken out first, it never sees a recording or transcript, and the copies are deleted after.")
+                        Note("\(AI.name) looks in copies of this Mac's logs for the cause, which takes a few minutes. Names and titles found in your latest calls are taken out first, it gets no recording or transcript, and the copies are deleted after.")
                     }
                     Divider()
                     Text("Title").font(.headline)

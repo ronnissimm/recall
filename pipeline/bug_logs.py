@@ -4,7 +4,7 @@ this Mac's logs, an index of the latest calls, the on/off settings and the app's
 report says what went wrong and not only what it looked like.
 
 The report is posted publicly, so who and what the calls were about is taken out before the AI reads
-anything: the people, companies and titles this Mac's calls name become "[person 3]", "[company 1]",
+anything: the people, companies and titles found in this Mac's latest call folders become "[person 3]", "[company 1]",
 "[title 2]", the same one everywhere (also in what the owner typed), so a problem can still be
 followed from the owner's words to the call. What the AI writes back is cleaned again (finish).
 
@@ -41,6 +41,15 @@ CODE = ("Sources", "pipeline", "scripts", "ARCHITECTURE.md", "CONTRIBUTING.md")
 NOT_A_COMPANY = {"gmail", "googlemail", "google", "outlook", "hotmail", "live", "yahoo", "icloud", "me", "mac", "proton",
                  "protonmail", "zoom", "microsoft", "notion", "slack", "whatsapp", "apple", "openai", "anthropic", "claude",
                  "codex", "github", "calendar", "mail", "app", "example", "com", "co", "org", "net"}
+# Words the app's own logs, files and code are made of: a guest at pipeline.io or a colleague called
+# Swift must not turn "pipeline/brief.py" into "[company 2]/[company 4].py".
+OWN_WORDS = {"pipeline", "brief", "swift", "python", "meta", "read", "write", "edit", "code", "call", "calls", "recorder", "log",
+             "logs", "error", "warn", "warning", "failed", "file", "filed", "filing", "hook", "guard", "lock", "session", "source",
+             "sources", "script", "scripts", "update", "release", "build", "setup", "settings", "config", "type", "title", "track",
+             "video", "audio", "screen", "window", "meeting", "transcript", "transcribe", "speakers", "speaker", "summary",
+             "feedback", "result", "notes", "note", "analysis", "review", "deliver", "webhook", "folder", "obsidian", "chrome",
+             "safari", "teams", "meet", "webex", "claude", "mac", "macos", "user", "model", "usage", "cloud", "data", "test",
+             "gmail", "json", "sonnet", "opus", "haiku", "fable", "person", "company", "true", "false", "none", "null"}
 # What the notes call someone they couldn't name: no one's name.
 NOBODY = {"unknown", "guest", "speaker", "side", "other", "participant", "caller", "team", "the", "and"}
 
@@ -77,6 +86,8 @@ class Names:
         name, email = name if isinstance(name, str) else "", email if isinstance(email, str) else ""
         if all(w.lower() in NOBODY or w.isdigit() for w in re.findall(r"\w+", name)):
             name = ""
+            if not email.strip():
+                return None
         if not name.strip() and not email.strip():
             return None
         p = (self.find(email) if email else None) or (self.find(name) if name else None) or self.new("person")
@@ -84,10 +95,10 @@ class Names:
         self.add(name, p)
         if "@" not in name:
             for w in re.findall(r"[^\W\d_][\w'’\-]+", name):
-                if len(w) >= 3 and w.lower() not in feedback.COMMON | NOBODY:
+                if len(w) >= 3 and w.lower() not in feedback.COMMON | NOBODY | OWN_WORDS:
                     self.add(w, p, exact=True)
         domain = email.rpartition("@")[2].lower()
-        labels = [x for x in domain.split(".")[:-1] if len(x) >= 3 and x not in NOT_A_COMPANY]
+        labels = [x for x in domain.split(".")[:-1] if len(x) >= 3 and x not in NOT_A_COMPANY | OWN_WORDS]
         if labels:
             company = self.find(domain) or self.find(labels[-1]) or self.new("company")
             self.add(domain, company)
@@ -97,7 +108,7 @@ class Names:
     def title(self, t):
         t = " ".join(t.split()) if isinstance(t, str) else ""
         # A window title that only names the app ("Zoom Meeting") says nothing private.
-        if len(t) < 4 or not util.call_name(t):
+        if len(t) < 4 or not util.call_name(t) or all(w in OWN_WORDS | NOT_A_COMPANY | NOBODY for w in re.findall(r"\w+", t.lower())):
             return None
         p = self.find(t) or self.new("title")
         self.add(t, p, exact=" " not in t)   # "Brief" the meeting, never the briefs in the log
@@ -152,7 +163,7 @@ def learn(names, d):
 
 
 def index(calls, learned):
-    """One block a call: what it was recorded from, how far it got (its marker files), never its content."""
+    """One block a call: what it was recorded from, how far it got (its marker files)."""
     out = ["The latest calls, newest first. A call's log lines in app.log carry its folder name in [ ]."]
     for d in calls:
         who, title, meta = learned[d]
@@ -174,10 +185,41 @@ def settings(c):
     return json.dumps(keep, indent=1, sort_keys=True) + "\n"
 
 
-def quoted_titles(line):
-    """app.log names the windows it saw in quotes ('Weekly sync - Zoom'), also of calls that were
-    never recorded: out, unless it is one plain word (a type, a setting)."""
-    return re.sub(r"(?<!\w)'(?![\w.\-]*'(?!\w))[^\n]*?'(?!\w)", "'[title]'", line)
+def app_line(line):
+    """A line of app.log without the texts it carries: the title of a window it saw (also of a call
+    that was never recorded, whose names learn() can't know), what a notice said, a database's name."""
+    if re.search(r"call detected: |filming only the |in the browser window ", line):
+        line = re.sub(r"(?<!\w)'.*'(?!\w)", "'[title]'", line)
+    line = re.sub(r"( notify: [^\n]*?) — [^\n]*", r"\1 — (text left out)", line)
+    return re.sub(r"( setup: calls go to )[^\n]*", r"\1(a place)", line)
+
+
+PAYLOAD = re.compile(r"^(filed|asking the owner where to file it|asked again after the owner's answer|waiting for the other Mac): ", re.M)
+
+
+def pipeline_text(text):
+    """A call's pipeline.log without what process.sh and its helpers quote from the call: the
+    session's answer files (title, one-line summary: only the type and place stay), the names given
+    to the transcription, and the voices' names."""
+    out, last = [], 0
+    for m in PAYLOAD.finditer(text):
+        if m.start() < last:
+            continue
+        out.append(text[last:m.end()])
+        try:
+            j, end = json.JSONDecoder().raw_decode(text, m.end())
+            keep = {k: j[k] for k in ("call_type", "destination") if isinstance(j, dict) and isinstance(j.get(k), str)
+                    and re.fullmatch(r"[a-z0-9_]{1,30}", j[k])}
+            out.append(json.dumps(keep) + " (the rest left out)")
+        except ValueError:   # cut short or not JSON: everything up to the next run or step
+            n = re.compile(r"^(?:===|---) ", re.M).search(text, m.end())
+            end = n.start() if n else len(text)
+            out.append("(left out)\n")
+        last = end
+    text = "".join(out) + text[last:]
+    text = re.sub(r"(?m)^(name hints: ).*", r"\1(left out)", text)
+    text = re.sub(r"(?m)^(voices: (?:learned |forgot |made |a candidate for )?)\S.*?(?='s\b| not learned| is a candidate)", r"\1[person]", text)
+    return re.sub(r"(?m)^(voices: .*too close to ).*?'s$", r"\1[person]'s", text)
 
 
 def copy_code(dest, support=None, source=None):
@@ -215,24 +257,31 @@ def copy_code(dest, support=None, source=None):
 def prepare(work, c, logs=None, recordings=None, support=None, source=None):
     """Fills `work` for the session. Returns (Names, how many logs there are)."""
     import feedback
+    dest = os.path.join(work, "logs")
+    files = feedback.collect_logs(dest, c, logs, recordings, calls=CALLS)
     recordings = recordings or os.path.expanduser(c.get("recordingsDir") or "~/CallRecordings")
     names, calls = Names(), recent_calls(recordings)
+    # The calls whose logs were copied (the latest filed, which can be old ones) and the newest ones.
+    copied = [os.path.join(recordings, f[len("call-"):-len("-pipeline.log")]) for f in files if f.startswith("call-")]
+    shown = sorted({*calls[:CALLS], *copied}, reverse=True)
+    calls = list(dict.fromkeys([*calls, *copied]))
     learned = {d: learn(names, d) for d in calls}
     for t in c.get("teammates") if isinstance(c.get("teammates"), list) else []:
         if isinstance(t, str):
             names.person(*(("", t) if "@" in t else (t, "")))
-    dest = os.path.join(work, "logs")
     n = 0
-    for f in feedback.collect_logs(dest, c, logs, recordings, calls=CALLS):
+    for f in files:
         p = os.path.join(dest, f)
         with open(p, encoding="utf-8", errors="replace") as h:
             text = h.read()
         if f.startswith("app.log"):
-            text = "".join(quoted_titles(x) for x in text.splitlines(True))
+            text = "".join(app_line(x) for x in text.splitlines(True))
+        elif f.startswith("call-"):
+            text = pipeline_text(text)
         text = feedback.scrub(names.out(text), c)
         util.atomic_write_bytes(p, text.encode(), 0o600)
         n += bool(text.strip())
-    util.atomic_write_bytes(os.path.join(work, "calls.txt"), feedback.scrub(index(calls[:CALLS], learned), c).encode(), 0o600)
+    util.atomic_write_bytes(os.path.join(work, "calls.txt"), feedback.scrub(index(shown, learned), c).encode(), 0o600)
     util.atomic_write_bytes(os.path.join(work, "settings.json"), settings(c).encode(), 0o600)
     copy_code(os.path.join(work, "code"), support, source)
     return names, n
@@ -241,7 +290,8 @@ def prepare(work, c, logs=None, recordings=None, support=None, source=None):
 def session_settings(work, c):
     """Reads in `work` and nowhere else. (Only its own tools exist: see ask.)"""
     import feedback
-    private = [*feedback.PRIVATE, os.path.expanduser(c.get("recordingsDir") or "~/CallRecordings")]
+    private = [*feedback.PRIVATE, *(f(os.path.expanduser(c.get("recordingsDir") or "~/CallRecordings"))
+                                      for f in (os.path.abspath, os.path.realpath))]
     return {"permissions": {"allow": [f"Read(/{work}/**)"],
                             "deny": ["Edit", "Write", "Bash", "WebFetch", "WebSearch",
                                      *[f"Read({'/' + p if p.startswith('/') else p}/**)" for p in dict.fromkeys(private)]],
@@ -291,8 +341,8 @@ def finish(text, names, logs_dir, c):
     folders and whole log lines (an error's own message may stay: it was cleaned before)."""
     import feedback
     text = names.out(text)   # as the logs it read are written, for finding a copied line
-    copied = {v for _, v in feedback.copied_from_logs(text, logs_dir, skip=ERROR_LINE)}
-    text = "\n".join(l for l in text.splitlines() if l.strip()[:80] not in copied)
+    for l in sorted((x for x in feedback.log_lines(logs_dir) if x in text and not ERROR_LINE.match(x)), key=len, reverse=True):
+        text = text.replace(l, "(a log line, left out)")
     text = re.sub(r"(?i)\[title(?: \d+)?\]", "a call", text)
     text = re.sub(r"(?i)\[person(?: \d+)?\]", "a guest", text)
     text = re.sub(r"(?i)\[company(?: \d+)?\]", "a company", text)

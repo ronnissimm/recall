@@ -330,8 +330,40 @@ def test_names_that_are_apps_or_words_stay_readable():
     n = bug_logs.Names()
     n.person("Rose Katz", "rose@zoom.us"); n.person("Speaker 2"); n.title("Zoom Meeting"); n.title("Brief")
     text = "Zoom call, the brief rose by 2; Speaker 2; Katz joined; Brief"
-    assert n.out(text) == "Zoom call, the brief rose by 2; Speaker 2; [person 1] joined; [title 1]"
-    assert bug_logs.quoted_titles("window 'Dana's sync - Zoom' type 'sales' can't") == "window '[title]' type 'sales' can't"
+    assert n.out(text) == "Zoom call, the brief rose by 2; Speaker 2; [person 1] joined; Brief"
+    # A guest's address or name never hides the app's own words: the report needs them.
+    n = bug_logs.Names()
+    n.person("Swift Read", "a@pipeline.io"); n.person("Noa Bar", "noa@brief.me"); n.title("Claude Code"); n.person("Guest")
+    text = "pipeline/brief.py read meta.json; Claude Code is signed out; Swift"
+    assert n.out(text) == text
+
+
+def test_what_the_logs_quote_from_a_call_is_left_out():
+    import bug_logs
+    app = bug_logs.app_line
+    assert app("t [x] filming only the call window 'Dana's sync - Zoom'\n") == "t [x] filming only the call window '[title]'\n"
+    assert app("t call detected: Zoom 'Dana' [us.zoom(1) in=true]\n") == "t call detected: Zoom '[title]' [us.zoom(1) in=true]\n"
+    assert "Noa" not in app("t notify: Recording this call — Interview: Noa (Orbitz)\n")
+    keep = "t ERROR open: No such file or directory: '/tmp/a b/summary.md'\n"
+    assert app(keep) == keep
+    log = ('step filing\nfiled: {\n "call_type": "sales",\n "one_line": "Orbitz pays $48,000",\n "title": "Orbitz"}\n'
+           'voices: Yossi Cohen is a candidate (1 day(s); learned once two days agree)\n'
+           "voices: Yossi Cohen not learned: the voice is too close to Noa Bar's\n"
+           'name hints: Yossi, Orbitz\nstep next\nasking the owner where to file it: {"why": "Orbitz\n more Orbitz\n=== run exit 5 after 3 s\n')
+    out = bug_logs.pipeline_text(log)
+    for private in ("Orbitz", "48,000", "Yossi", "Noa"):
+        assert private not in out, out
+    for kept in ("step filing", '"call_type": "sales"', "[person] is a candidate", "step next", "=== run exit 5"):
+        assert kept in out, out
+
+
+def test_a_call_filed_again_is_known_whatever_its_age(tmp_path, monkeypatch):
+    import bug_logs
+    where = _mac(tmp_path)
+    monkeypatch.setattr(bug_logs, "recent_calls", lambda *a: [])
+    run = _Look('{"title": "t", "body": "b"}')
+    feedback.write("x", {}, claude="/bin/claude", run=run, kind="bug", **where)
+    assert "2026-01-07_1030_Zoom" in run.files["calls.txt"] and "Dana" not in run.files["logs/call-2026-01-07_1030_Zoom-pipeline.log"]
 
 
 def test_stop_deletes_the_log_copies(tmp_path):

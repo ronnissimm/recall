@@ -367,14 +367,8 @@ def collect_logs(dest, c=None, logs=None, recordings=None, calls=CALL_LOGS):
     return out
 
 
-def copied_from_logs(text, logs_dir, skip=None):
-    """Lines of `text` that hold a line of the logs (40 characters or more, after its timestamp):
-    the logs stay on this Mac, and a fix or its notes never quote them. skip: log lines that may be
-    quoted (a pattern)."""
-    if not logs_dir:
-        return []
-    if not os.path.isdir(logs_dir) or not os.listdir(logs_dir):   # gone or emptied: can't check, so say so
-        return [("the copy of your logs to check against is missing", logs_dir)]
+def log_lines(logs_dir):
+    """The logs' lines of 40 characters or more, each after its timestamp."""
     seen = set()
     for n in os.listdir(logs_dir):
         try:
@@ -383,10 +377,21 @@ def copied_from_logs(text, logs_dir, skip=None):
                     # the time at its start, in any of the logs' forms ("2026-12-14T19:02:11.123+02:00 ",
                     # "2026-12-14 19:02:11 ", "--- 19:02:11 ", "=== "), and a level word
                     l = re.sub(r"^(?:[-=]{3}\s*)?(?:\d{4}-\d{2}-\d{2}[T ])?\d{2}:\d{2}:\d{2}\S*\s+(?:ERROR\s+|WARN\s+)?", "", l.strip())
-                    if len(l) >= 40 and not (skip and skip.match(l)):
+                    if len(l) >= 40:
                         seen.add(l)
         except OSError:
             pass
+    return seen
+
+
+def copied_from_logs(text, logs_dir):
+    """Lines of `text` that hold a line of the logs (40 characters or more, after its timestamp):
+    the logs stay on this Mac, and a fix or its notes never quote them."""
+    if not logs_dir:
+        return []
+    if not os.path.isdir(logs_dir) or not os.listdir(logs_dir):   # gone or emptied: can't check, so say so
+        return [("the copy of your logs to check against is missing", logs_dir)]
+    seen = log_lines(logs_dir)
     found = []
     for l in text.splitlines():
         s = l.strip()
