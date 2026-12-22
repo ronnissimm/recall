@@ -163,15 +163,23 @@ def no_tools(tools=""):
     return ["--tools", tools, *NO_MCP]
 
 
-def stop_with_children():
+def stop_with_children(first=None):
     """The app stops a helper (SIGTERM) when its answer is no longer wanted: make this process a
-    group of its own and take every child (the "claude" it runs) down with it."""
+    group of its own and take every child (the "claude" it runs) down with it. first: what to do
+    before that (deleting what the run left on disk)."""
     import signal
     try:
         os.setpgrp()
     except OSError:
         return
-    signal.signal(signal.SIGTERM, lambda *_: os.killpg(0, signal.SIGKILL))
+
+    def stop(*_):
+        try:
+            if first:
+                first()
+        finally:
+            os.killpg(0, signal.SIGKILL)
+    signal.signal(signal.SIGTERM, stop)
 
 
 def _signed_out_file(path):

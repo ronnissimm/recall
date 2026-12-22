@@ -7,7 +7,8 @@ typed yes does.
 
   feedback.py repo           {"repo": "owner/name", "issues": url, "ideas": url}: where ideas go
   feedback.py write [bug]    stdin: the idea (or what went wrong) in the owner's words -> {"title", "body"}
-                             (or {"error"}); never reads the logs
+                             (or {"error"}). A bug is looked up in this Mac's logs first (bug_logs.py);
+                             "note" says when that didn't work and only the owner's words were used
   feedback.py link           stdin: {"title", "body", "kind": "idea"|"bug"} -> {"url": the new-issue page, filled in,
                              "cut": true when the body didn't fit, "body": then the whole body to paste}
   feedback.py agent          "claude<TAB>path" or "codex<TAB>path": the owner's CLI, for build-feature.sh
@@ -219,7 +220,44 @@ What went wrong:
 >>>"""
 
 
-def write(idea, c=None, claude=None, run=subprocess.run, kind="idea"):
+def _answer(r):
+    """(title, body) from a run's JSON answer, or None."""
+    out = (r.stdout or "").strip()
+    m = re.search(r"\{.*\}", out, re.S)
+    try:
+        j = json.loads(m.group(0), strict=False) if m and r.returncode == 0 else {}
+    except ValueError:
+        j = {}
+    title, body = j.get("title"), j.get("body")
+    return (title, body) if isinstance(title, str) and isinstance(body, str) and title.strip() else None
+
+
+def _tidy(title, body, c):
+    return {"title": " ".join(scrub(title, c).split())[:TITLE_MAX], "body": scrub(body.strip(), c)[:BODY_MAX]}
+
+
+def write_bug(idea, c, claude, run=subprocess.run, **where):
+    """The bug report after a look at this Mac's logs: {"title", "body"}, {"error"} when the AI is
+    signed out, or {"why"}: it couldn't look, so the owner's words alone are written up."""
+    import bug_logs
+    try:
+        r, clean = bug_logs.ask(idea, c, claude, run, **where)
+        if r is None:
+            return {"why": clean}
+        got = _answer(r)
+        if got:
+            return _tidy(clean(got[0]), clean(got[1]), c)
+        if r.returncode != 0 and ai.signed_out((r.stderr or "") + (r.stdout or "")):
+            return {"error": ai.signed_out_message(claude)}
+        return {"why": "its answer couldn't be read" if r.returncode == 0 else "it stopped before it was done"}
+    except Exception as e:   # a log or a call folder that doesn't read never costs the owner the write-up
+        print(f"bug write-up: {type(e).__name__}", file=sys.stderr)
+        return {"why": "they couldn't be read"}
+    finally:
+        bug_logs.clean_up()
+
+
+def write(idea, c=None, claude=None, run=subprocess.run, kind="idea", **where):
     c = c if isinstance(c, dict) else cfg.load()
     idea = (idea or "").strip()[:IDEA_MAX]
     if not idea:
@@ -227,7 +265,12 @@ def write(idea, c=None, claude=None, run=subprocess.run, kind="idea"):
     claude = claude or ai.path(c)
     if not claude:
         return {"error": f"{ai.cli(c)} isn't installed: write it up yourself, or install it."}
-    name = ai.words(claude)[0]
+    name, note = ai.words(claude)[0], None
+    if kind == "bug":
+        got = write_bug(idea, c, claude, run, **where)
+        if "why" not in got:
+            return got
+        note = f"{name} couldn't look for the cause in the logs ({got['why']}), so this is only what you typed, written up. Read it over before you send it."
     work = tempfile.mkdtemp(prefix="callrec-idea-")   # an empty folder: none of the owner's project files load
     try:
         r = run([claude, "-p", (BUG_PROMPT if kind == "bug" else PROMPT).format(idea=scrub(idea, c)), *ai.no_tools(), "--setting-sources", "project",
@@ -238,21 +281,14 @@ def write(idea, c=None, claude=None, run=subprocess.run, kind="idea"):
         return {"error": f"{name} took too long. Try again, or write it up yourself."}
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    out = (r.stdout or "").strip()
-    if r.returncode != 0 or not out:
-        if ai.signed_out((r.stderr or "") + out):
+    if r.returncode != 0 or not (r.stdout or "").strip():
+        if ai.signed_out((r.stderr or "") + (r.stdout or "")):
             return {"error": ai.signed_out_message(claude)}
         return {"error": f"{name} didn't answer. Try again, or write it up yourself."}
-    m = re.search(r"\{.*\}", out, re.S)
-    try:
-        j = json.loads(m.group(0)) if m else {}
-    except ValueError:
-        j = {}
-    title, body = j.get("title"), j.get("body")
-    if not isinstance(title, str) or not isinstance(body, str) or not title.strip():
+    got = _answer(r)
+    if not got:
         return {"error": f"{name}'s answer couldn't be read. Try again, or write it up yourself."}
-    title = " ".join(scrub(title, c).split())[:TITLE_MAX]
-    return {"title": title, "body": scrub(body.strip(), c)[:BODY_MAX]}
+    return {**_tidy(*got, c), **({"note": note} if note else {})}
 
 
 def footer(c=None, support=None):
@@ -303,7 +339,7 @@ def _tail(path, n=LOG_LINES):
         return ""
 
 
-def collect_logs(dest, c=None, logs=None, recordings=None):
+def collect_logs(dest, c=None, logs=None, recordings=None, calls=CALL_LOGS):
     """Copies (the ends) of this Mac's logs into `dest`, a folder only the owner can read, outside
     the clone the AI works in: the app's logs, and pipeline.log of the latest calls (only that file:
     no recording, transcript or notes). Returns the names written."""
@@ -316,24 +352,25 @@ def collect_logs(dest, c=None, logs=None, recordings=None):
     out = []
     for n in sorted(os.listdir(logs)) if os.path.isdir(logs) else []:
         p = os.path.join(logs, n)
-        if n.endswith(".log") and os.path.isfile(p) and not os.path.islink(p):
+        if n.endswith((".log", ".log.1")) and os.path.isfile(p) and not os.path.islink(p):
             util.atomic_write_bytes(os.path.join(dest, n), _tail(p).encode(), 0o600)
             out.append(n)
-    calls = []
+    found = []
     for n in os.listdir(recordings) if os.path.isdir(recordings) else []:
         p = os.path.join(recordings, n, "pipeline.log")
         if not n.startswith((".", "_")) and os.path.isfile(p) and not os.path.islink(p):
-            calls.append((os.path.getmtime(p), n, p))
-    for _, n, p in sorted(calls, reverse=True)[:CALL_LOGS]:
+            found.append((os.path.getmtime(p), n, p))
+    for _, n, p in sorted(found, reverse=True)[:calls]:
         name = f"call-{n}-pipeline.log"
         util.atomic_write_bytes(os.path.join(dest, name), _tail(p).encode(), 0o600)
         out.append(name)
     return out
 
 
-def copied_from_logs(text, logs_dir):
+def copied_from_logs(text, logs_dir, skip=None):
     """Lines of `text` that hold a line of the logs (40 characters or more, after its timestamp):
-    the logs stay on this Mac, and a fix or its notes never quote them."""
+    the logs stay on this Mac, and a fix or its notes never quote them. skip: log lines that may be
+    quoted (a pattern)."""
     if not logs_dir:
         return []
     if not os.path.isdir(logs_dir) or not os.listdir(logs_dir):   # gone or emptied: can't check, so say so
@@ -346,7 +383,7 @@ def copied_from_logs(text, logs_dir):
                     # the time at its start, in any of the logs' forms ("2026-12-14T19:02:11.123+02:00 ",
                     # "2026-12-14 19:02:11 ", "--- 19:02:11 ", "=== "), and a level word
                     l = re.sub(r"^(?:[-=]{3}\s*)?(?:\d{4}-\d{2}-\d{2}[T ])?\d{2}:\d{2}:\d{2}\S*\s+(?:ERROR\s+|WARN\s+)?", "", l.strip())
-                    if len(l) >= 40:
+                    if len(l) >= 40 and not (skip and skip.match(l)):
                         seen.add(l)
         except OSError:
             pass
@@ -412,7 +449,8 @@ def main(argv):
     if cmd == "repo":
         print(json.dumps(places(repo())))
     elif cmd == "write":
-        ai.stop_with_children()   # Stop in the app: the CLI goes with it
+        import bug_logs
+        ai.stop_with_children(first=bug_logs.clean_up)   # Stop in the app: the CLI and the log copies go with it
         print(json.dumps(write(sys.stdin.read(), kind="bug" if argv[2:3] == ["bug"] else "idea")))
     elif cmd == "link":
         try:

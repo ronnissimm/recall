@@ -230,12 +230,122 @@ def test_build_script_parses_and_never_pushes_before_yes():
         assert s.index(sends) > yes, sends
 
 
-def test_bug_write_up_uses_the_bug_prompt_and_never_the_logs():
-    run = _Run('{"title": "Brief missing", "body": "## What happened\\nNo brief."}')
-    got = feedback.write("no brief today", {}, claude="/bin/claude", run=run, kind="bug")
-    assert got["title"] == "Brief missing"
-    p = run.args[run.args.index("-p") + 1]
-    assert "bug report" in p and "## What happened" in p and "Library/Logs" not in p
+def _mac(tmp_path):
+    """A Mac with one call that failed, in the shape the app leaves."""
+    logs, rec = tmp_path / "Logs", tmp_path / "rec"
+    d = rec / "2026-01-07_1030_Zoom"
+    logs.mkdir(); d.mkdir(parents=True)
+    (d / "meta.json").write_text(json.dumps({"app": "Zoom", "title": "Rollout plan with Acme", "durationSeconds": 900,
+        "invitees": [{"name": "Dana Cohen", "email": "dana@acme-corp.io"}]}))
+    (d / "notes.json").write_text(json.dumps({"participants": [{"name": "Omer Katz"}, {"name": "Unknown speaker"}]}))
+    (d / "transcript.md").write_text("Dana: private words")
+    (d / ".failed-1").write_text("")
+    (d / "pipeline.log").write_text("AttributeError: 'str' object has no attribute 'get'\nfiling Rollout plan with Acme for Dana\n")
+    (logs / "app.log").write_text(
+        "2026-01-07T10:30:00.000+02:00 call detected: Zoom 'Salary talk - Yael' [x]\n"
+        "2026-01-07T10:46:00.000+02:00 ERROR [2026-01-07_1030_Zoom] filing failed for Dana Cohen <dana@acme-corp.io>, exit 1\n")
+    (logs / "app.log.1").write_text("2026-01-01T10:30:00.000+02:00 older part\n")
+    return {"logs": str(logs), "recordings": str(rec), "support": str(tmp_path / "none"), "source": str(tmp_path / "none")}
+
+
+class _Look(_Run):
+    """Keeps what the session's folder held while it ran."""
+    def __call__(self, args, **kw):
+        w = kw["cwd"]
+        self.calls = [*getattr(self, "calls", []), args]
+        if len(self.calls) == 1:
+            self.work, self.files = w, {os.path.relpath(os.path.join(p, f), w): open(os.path.join(p, f), errors="replace").read()
+                                        for p, _, fs in os.walk(w) for f in fs}
+            self.first = args
+        return super().__call__(args, **kw)
+
+
+def test_bug_write_up_reads_the_logs_without_names_and_gives_the_cause(tmp_path):
+    where = _mac(tmp_path)
+    run = _Look(json.dumps({"title": "Filing stops for [title 1]", "body":
+                "## What the logs show\nThe run for [person 1] of Acme-corp (2026-01-07_1030_Zoom) ended, see https://x.example/y\n"
+                "AttributeError: 'str' object has no attribute 'get'\n"
+                "ERROR [2026-01-07_1030_Zoom] filing failed for [person 1] <[person 1]>, exit 1\n## Likely cause\n**Likely** `pipeline/brief.py`"}))
+    got = feedback.write("the call with Dana wasn't filed", {"showBrief": False, "aboutUs": "We sell rockets"},
+                         claude="/bin/claude", run=run, kind="bug", **where)
+    seen = "\n".join(v for k, v in run.files.items() if not k.startswith("code/"))
+    for private in ("Dana", "Cohen", "acme-corp", "Rollout", "Omer", "Yael", "Salary", "private words", "rockets"):
+        assert private not in seen, private
+    assert "older part" in run.files["logs/app.log.1"] and '"showBrief": false' in run.files["settings.json"]
+    assert ".failed-1" in run.files["calls.txt"] and "'str' object" in seen
+    assert "code/pipeline/brief.py" in run.files
+    # The same placeholder in the owner's words, the index and the log.
+    p = run.first[run.first.index("-p") + 1]
+    assert "the call with [person 1] wasn't filed" in p and "with: [person 1]" in run.files["calls.txt"]
+    assert "filing failed for [person 1]" in run.files["logs/app.log"]
+    # The answer is cleaned: placeholders, folder, link and a copied log line out, the error's own message kept.
+    assert got["title"] == "Filing stops for a call" and "note" not in got
+    for out in ("[person", "2026-01-07", "https://", "Acme", "exit 1"):
+        assert out not in got["body"], out
+    assert "a guest of a company" in got["body"] and "'str' object" in got["body"] and "**Likely**" in got["body"]
+    assert len(run.calls) == 1 and not os.path.exists(run.work)
+
+
+def test_the_bug_session_can_only_read_its_folder(tmp_path):
+    run = _Look('{"title": "t", "body": "b"}')
+    feedback.write("x", {"recordingsDir": "/Volumes/Big/Calls"}, claude="/bin/claude", run=run, kind="bug", **_mac(tmp_path))
+    a = run.first
+    assert a[a.index("--tools") + 1] == "Read,Glob,Grep" and "--strict-mcp-config" in a and "--allowedTools" not in a
+    s = json.loads(a[a.index("--settings") + 1])["permissions"]
+    assert s["allow"] == [f"Read(/{run.work}/**)"] and s["blockReadsOutsideWorkingDirectories"] is True
+    for d in ("Edit", "Write", "Bash", "WebFetch", "Read(~/Library/Application Support/CallRecorder/**)", "Read(//Volumes/Big/Calls/**)"):
+        assert d in s["deny"]
+    # Codex runs it too: its shim takes every argument, and gives it the same reads.
+    import codex_shim
+    o = codex_shim.parse(a[1:])
+    assert o["print"] and codex_shim.one(o, "--tools") == "Read,Glob,Grep"
+
+
+def test_a_bug_is_still_written_up_when_the_logs_cant_be_read(tmp_path):
+    none = {"logs": str(tmp_path / "a"), "recordings": str(tmp_path / "b"), "support": str(tmp_path), "source": ""}
+    run = _Look('{"title": "Brief missing", "body": "## What happened\\nNo brief."}')
+    got = feedback.write("no brief today", {}, claude="/bin/claude", run=run, kind="bug", **none)
+    assert got["title"] == "Brief missing" and "no logs" in got["note"]
+    p = run.first[run.first.index("-p") + 1]
+    assert "bug report" in p and "## What happened" in p and run.first[run.first.index("--tools") + 1] == ""
+
+    class Slow(_Look):
+        def __call__(self, args, **kw):
+            r = super().__call__(args, **kw)
+            if len(self.calls) == 1:
+                raise subprocess.TimeoutExpired(args, 1)
+            return r
+    run = Slow('{"title": "T", "body": "B"}')
+    got = feedback.write("x", {}, claude="/bin/claude", run=run, kind="bug", **_mac(tmp_path))
+    assert got["title"] == "T" and "too long" in got["note"] and not os.path.exists(run.work)
+    # Signed out: said once, not tried twice.
+    run = _Look("", rc=1, err="Not logged in · Please run /login")
+    got = feedback.write("x", {}, claude="/bin/claude", run=run, kind="bug", logs=str(tmp_path / "Logs"),
+                         recordings=str(tmp_path / "rec"), support="", source="")
+    assert "sign" in got["error"].lower() and len(run.calls) == 1
+
+
+def test_names_that_are_apps_or_words_stay_readable():
+    import bug_logs
+    n = bug_logs.Names()
+    n.person("Rose Katz", "rose@zoom.us"); n.person("Speaker 2"); n.title("Zoom Meeting"); n.title("Brief")
+    text = "Zoom call, the brief rose by 2; Speaker 2; Katz joined; Brief"
+    assert n.out(text) == "Zoom call, the brief rose by 2; Speaker 2; [person 1] joined; [title 1]"
+    assert bug_logs.quoted_titles("window 'Dana's sync - Zoom' type 'sales' can't") == "window '[title]' type 'sales' can't"
+
+
+def test_stop_deletes_the_log_copies(tmp_path):
+    """Stop in the app ends the helper with SIGTERM: the copies of the logs go with it."""
+    import signal
+    code = ("import sys, time; sys.path.insert(0, %r); import ai, bug_logs, tempfile\n"
+            "bug_logs.WORK[0] = tempfile.mkdtemp(prefix=bug_logs.PREFIX, dir=%r)\n"
+            "ai.stop_with_children(first=bug_logs.clean_up); print('up', flush=True); time.sleep(60)"
+            % (os.path.join(ROOT, "pipeline"), str(tmp_path)))
+    p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    assert p.stdout.readline() == "up\n" and len(os.listdir(tmp_path)) == 1
+    p.send_signal(signal.SIGTERM)
+    p.wait(timeout=20)
+    assert os.listdir(tmp_path) == []
 
 
 def test_bug_link_uses_the_bug_template(tmp_path):

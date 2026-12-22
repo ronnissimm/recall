@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Suggest a feature and Report a bug (Settings → AI and updates, and the menu bar): the owner's
 /// idea or problem in plain words, written up by their own AI if they like (pipeline/feedback.py
-/// write, no tools, no logs), then opened on GitHub's new-issue page, filled in, for them to post; or
+/// write: an idea with no tools; a bug after a look at copies of this Mac's logs, with names and
+/// titles taken out, for what really went wrong), then opened on GitHub's new-issue page, filled in, for them to post; or
 /// built (an idea) or found in this Mac's logs and fixed (a bug) by their own AI as a pull request
 /// (scripts/build-feature.sh, in Terminal). Nothing is posted from here: GitHub's page, or the
 /// script's typed yes, is where the owner sends it.
@@ -57,7 +58,7 @@ final class SuggestModel: ObservableObject {
         writing = true
         note = ""
         DispatchQueue.global(qos: .userInitiated).async {
-            let r = Self.run(["write", kind.rawValue], input: Data(text.utf8), timeout: 150) { p in
+            let r = Self.run(["write", kind.rawValue], input: Data(text.utf8), timeout: kind == .bug ? 480 : 150) { p in
                 DispatchQueue.main.async { self.writer = p }
             }
             let j = r?.ok == true ? (try? JSONSerialization.jsonObject(with: r!.out)) as? [String: String] : nil
@@ -66,7 +67,8 @@ final class SuggestModel: ObservableObject {
                 self.writing = false
                 if let t = j?["title"], let b = j?["body"] {
                     self.title = t; self.details = b
-                    self.note = "Read it over and change anything before you send it."
+                    self.note = j?["note"] ?? (kind == .bug ? "\(AI.name) looked in this Mac's logs for the cause. Read it over and change anything before you send it: it is posted publicly."
+                                                            : "Read it over and change anything before you send it.")
                 } else {
                     self.note = j?["error"] ?? "\(AI.name) couldn't write it up. Write a title and details yourself."
                 }
@@ -184,7 +186,7 @@ struct SuggestSheet: View {
                         .font(.body).frame(minHeight: 70, maxHeight: 110)
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
                     HStack(spacing: 8) {
-                        Button(s.writing ? "Writing…" : "Write it up with \(AI.name)") { s.writeUp() }
+                        Button(s.writing ? (bug ? "Reading the logs…" : "Writing…") : "Write it up with \(AI.name)") { s.writeUp() }
                             .disabled(s.writing || s.idea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         if s.writing {
                             ProgressView().controlSize(.small)
@@ -192,6 +194,9 @@ struct SuggestSheet: View {
                         }
                         Spacer()
                         if let u = s.ideasURL, !bug { Link("See others' ideas", destination: u).font(.callout) }
+                    }
+                    if bug {
+                        Note("\(AI.name) looks in copies of this Mac's logs for the cause, which takes a few minutes. The names and titles of your calls are taken out first, it never sees a recording or transcript, and the copies are deleted after.")
                     }
                     Divider()
                     Text("Title").font(.headline)
