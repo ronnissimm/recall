@@ -133,14 +133,16 @@ def view_url(stream, inp=None):
             continue
         if not isinstance(ev, dict) or ev.get("type") not in ("assistant", "user"):
             continue
-        for part in ((ev.get("message") or {}).get("content") or []):
+        msg = ev.get("message")
+        parts = msg.get("content") if isinstance(msg, dict) else None
+        for part in parts if isinstance(parts, list) else []:
             if ev["type"] == "assistant":
                 if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == TOOL \
-                        and (inp is None or part.get("input") == inp):
-                    calls.add(part.get("id"))
+                        and (inp is None or part.get("input") == inp) and isinstance(part.get("id"), str):
+                    calls.add(part["id"])
                 continue
             if not isinstance(part, dict) or part.get("type") != "tool_result" or part.get("is_error") \
-                    or part.get("tool_use_id") not in calls:
+                    or not isinstance(part.get("tool_use_id"), str) or part["tool_use_id"] not in calls:
                 continue
             content = part.get("content")
             texts = [content] if isinstance(content, str) else [c.get("text", "") for c in content or [] if isinstance(c, dict)]

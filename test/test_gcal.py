@@ -213,3 +213,10 @@ def test_session_gets_room_for_a_long_answer(monkeypatch, tmp_path):
     assert "--allowedTools" in seen["args"] and "--tools" not in seen["args"]
     seen["out"] = ""
     assert "is it connected" in gcal.ask(str(tmp_path / "claude"), datetime(2026, 12, 9, 13, 0))[1]
+
+
+def test_event_lines_whose_message_is_text_are_skipped():
+    lines = [{"type": "system", "message": "Retrying in 2 s"}, "text", {"type": "user", "message": "odd"},
+             {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "1", "name": gcal.TOOL, "input": {}}]}},
+             {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": "ok"}]}}]
+    assert list(gcal.answers("\n".join(json.dumps(x) for x in lines))) == [(False, "ok")]

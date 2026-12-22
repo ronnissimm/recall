@@ -127,6 +127,18 @@ import Foundation
         #expect(!AppController.dueAtStart(none, now: start))
     }
 
+    // A brief written ahead that failed (brief.py crashed, Claude took too long) is written once more,
+    // so Join and the meeting's start still have it; never a third time, nor once shown or over.
+    @Test func aFailedBriefWrittenAheadIsTriedOnceMore() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000), before = start.addingTimeInterval(-600)
+        #expect(AppController.retryAhead(usable: false, triedAgain: false, shown: false, start: start, now: before))
+        #expect(!AppController.retryAhead(usable: true, triedAgain: false, shown: false, start: start, now: before))
+        #expect(!AppController.retryAhead(usable: false, triedAgain: true, shown: false, start: start, now: before))
+        #expect(!AppController.retryAhead(usable: false, triedAgain: false, shown: true, start: start, now: before))
+        #expect(!AppController.retryAhead(usable: false, triedAgain: false, shown: false, start: start, now: start))
+        #expect(!AppController.retryAhead(usable: false, triedAgain: false, shown: false, start: nil, now: before))
+    }
+
     @Test func aBriefWrittenAheadReadsAsItsCardShowsIt() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ahead-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

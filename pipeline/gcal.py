@@ -125,14 +125,18 @@ def answers(stream):
             j = json.loads(line)
         except ValueError:
             continue
-        content = (j.get("message") or {}).get("content") if isinstance(j, dict) else None
+        if not isinstance(j, dict):
+            continue
+        msg = j.get("message")   # a dict on assistant/user lines; some event lines carry a plain string
+        content = msg.get("content") if isinstance(msg, dict) else None
         for c in content if isinstance(content, list) else []:
             if not isinstance(c, dict):
                 continue
             if j.get("type") == "assistant" and c.get("type") == "tool_use" and c.get("name") == TOOL:
-                if plain_call(c.get("input")):
-                    calls.add(c.get("id"))
-            elif j.get("type") == "user" and c.get("type") == "tool_result" and c.get("tool_use_id") in calls:
+                if plain_call(c.get("input")) and isinstance(c.get("id"), str):
+                    calls.add(c["id"])
+            elif j.get("type") == "user" and c.get("type") == "tool_result" and isinstance(c.get("tool_use_id"), str) \
+                    and c["tool_use_id"] in calls:
                 body = c.get("content")
                 text = body if isinstance(body, str) else "".join(
                     str(x.get("text") or "") for x in body if isinstance(x, dict)) if isinstance(body, list) else ""
