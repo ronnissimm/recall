@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import wave
 
 import numpy as np
@@ -25,6 +26,7 @@ import util  # noqa: E402
 import vad  # noqa: E402
 import vocab  # noqa: E402
 
+SR = 16000
 NO_AUDIO = 3   # exit code: no audio track could be read (trying again can't help)
 
 # whisperModel in settings can name another MLX Whisper model (e.g. one fine-tuned for a language).
@@ -53,9 +55,9 @@ def settings_language():
 def detect_language(audio):
     """Whisper guesses a track's language from its first 30 seconds, so a call that opens with
     English small talk and then switches to Hebrew came out in English (translated or garbled).
-    Vote over up to five 30 s windows spread through the track instead."""
-    import mlx_whisper
-    win = 30 * 16000   # 30 s at 16 kHz
+    Vote over up to five 30 s windows spread through the track instead, each counting for as much
+    speech as it holds. Only Whisper's language guess is run on them, not a whole transcription."""
+    win = 30 * SR
     if audio.size <= win:
         return None
     starts = np.linspace(0, audio.size - win, num=min(5, max(2, audio.size // win)), dtype=int)
@@ -64,13 +66,24 @@ def detect_language(audio):
         clip = audio[st:st + win]
         if float(np.abs(clip).max()) < 0.01:
             continue
-        r = mlx_whisper.transcribe(clip, path_or_hf_repo=model_ref(), language=None, verbose=None,
-                                   condition_on_previous_text=False, no_speech_threshold=0.6)
-        lang = r.get("language")
-        speech = sum(len(s["text"].strip()) for s in r.get("segments", []))
-        if lang and speech:
+        regions = vad.speech_regions(clip)
+        speech = win / SR if regions is None else sum(b - a for a, b in regions)
+        if speech:
+            lang = guess_language(clip)
             votes[lang] = votes.get(lang, 0) + speech
     return max(votes, key=votes.get) if votes else None
+
+
+def guess_language(clip):
+    """Whisper's guess for one 30 s window: the same guess mlx_whisper.transcribe(language=None)
+    makes, without the transcription that follows it there."""
+    import mlx.core as mx
+    from mlx_whisper.audio import N_FRAMES, log_mel_spectrogram, pad_or_trim
+    from mlx_whisper.transcribe import ModelHolder
+    model = ModelHolder.get_model(model_ref(), mx.float16)
+    mel = pad_or_trim(log_mel_spectrogram(clip, n_mels=model.dims.n_mels), N_FRAMES, axis=-2).astype(mx.float16)
+    _, probs = model.detect_language(mel)
+    return max(probs, key=probs.get)
 
 
 def to_wav(src: str, dst: str) -> bool:
@@ -81,7 +94,6 @@ def to_wav(src: str, dst: str) -> bool:
     return True
 
 
-SR = 16000
 TRACKS = ("mic", "system")
 
 
@@ -127,23 +139,35 @@ def set_hint(d):
     return HINT
 
 
+# How long to rest after each stretch of Whisper's work, as a share of how long that took. 0: never.
+# live_transcribe.py sets it, so that during a call the GPU is never kept busy for long at a time.
+REST = 0.0
+REST_MAX = 3.0   # s
+
+
 @contextlib.contextmanager
-def prompt_every_window(text):
-    """Give Whisper `text` as its prompt on every 30-second window. Its own initial_prompt reaches
-    only the first window when condition_on_previous_text is off (which it must be: on, Whisper
-    loops on long silences), so each window's empty prompt is filled in instead (mlx-whisper 0.4.3,
-    pinned in requirements.txt). Not for threads: each process runs one Whisper at a time (and the
-    Mac-wide whisper lock keeps the live and final transcriptions apart)."""
+def every_window(text="", rest=0.0):
+    """Give Whisper `text` as its prompt on every 30-second window, and `rest` before each one (see
+    REST). Its own initial_prompt reaches only the first window when condition_on_previous_text is
+    off (which it must be: on, Whisper loops on long silences), so each window's empty prompt is
+    filled in instead (mlx-whisper 0.4.3, pinned in requirements.txt). Not for threads: each process
+    runs one Whisper at a time (and the Mac-wide whisper lock keeps the live and final
+    transcriptions apart)."""
     mod = sys.modules.get("mlx_whisper.transcribe")
     orig = getattr(mod, "DecodingOptions", None)
     if text and orig is None:
         print("name hints skipped: this mlx-whisper has no DecodingOptions to give them to")
-    if not text or orig is None:
+    if not (text or rest) or orig is None:
         yield
         return
+    worked_from = time.monotonic()
 
     def options(**kw):
-        if not kw.get("prompt"):
+        nonlocal worked_from
+        if rest:
+            time.sleep(min(REST_MAX, rest * (time.monotonic() - worked_from)))
+            worked_from = time.monotonic()
+        if text and not kw.get("prompt"):
             kw["prompt"] = text
         return orig(**kw)
 
@@ -160,11 +184,12 @@ def run_whisper(audio, language):
     import mlx_whisper
     if HINT:
         try:
-            with prompt_every_window(HINT):
+            with every_window(HINT, REST):
                 return _whisper(mlx_whisper, audio, language)
         except Exception as e:
             print(f"transcription with name hints failed ({e!r}); trying again without them")
-    return _whisper(mlx_whisper, audio, language)
+    with every_window(rest=REST):
+        return _whisper(mlx_whisper, audio, language)
 
 
 def _whisper(mlx_whisper, audio, language):
@@ -312,6 +337,59 @@ def drop_lone_stock(segs, audio, offset=0.0):
     return out
 
 
+SKIP_GAP = 2.0         # silence at least this long between two stretches of speech isn't given to Whisper (s)
+SKIP_MARGIN = 0.4      # ...but this much of it is kept on either side of the speech (s)
+
+
+def speech_spans(size, regions):
+    """[(first, last)] sample ranges of a track of `size` samples to give Whisper: where the VAD
+    heard speech (`regions`), with a margin, short silences left in. All of it without regions."""
+    if regions is None:
+        return [(0, size)]
+    spans = []
+    for a, b in regions:
+        lo, hi = max(0, int((a - SKIP_MARGIN) * SR)), min(size, int((b + SKIP_MARGIN) * SR))
+        if spans and lo - spans[-1][1] < (SKIP_GAP - 2 * SKIP_MARGIN) * SR:
+            spans[-1] = (spans[-1][0], max(hi, spans[-1][1]))
+        elif hi > lo:
+            spans.append((lo, hi))
+    return spans
+
+
+def unskip(res, spans):
+    """Whisper's result for the audio of `spans` put end to end, with its times moved back to the
+    whole audio's. A segment that runs over a silence left out becomes one on each side of it."""
+    starts, at = [], 0
+    for a, b in spans:
+        starts.append(at / SR)
+        at += b - a
+
+    def place(s, e):
+        """The span the middle of s-e is in, and s and e in the whole audio's time, kept inside it."""
+        i = max(0, bisect.bisect_right(starts, (s + e) / 2) - 1)
+        a, b = spans[i]
+        s, e = (min(b / SR, max(a / SR, t - starts[i] + a / SR)) for t in (s, e))
+        return i, s, e
+
+    segments = []
+    for seg in res.get("segments", []):
+        words = seg.get("words") or []
+        if not words:
+            _, s, e = place(seg["start"], seg["end"])
+            segments.append({**seg, "start": s, "end": e})
+            continue
+        pieces = []
+        for w in words:
+            i, s, e = place(w["start"], w["end"])
+            if not pieces or pieces[-1][0] != i:
+                pieces.append((i, []))
+            pieces[-1][1].append({**w, "start": s, "end": e})
+        for _, ws in pieces:
+            text = seg["text"] if len(pieces) == 1 else "".join(w["word"] for w in ws)
+            segments.append({**seg, "text": text, "words": ws, "start": ws[0]["start"], "end": ws[-1]["end"]})
+    return {**res, "segments": segments}
+
+
 def transcribe_audio(audio, language, offset=0.0, min_seconds=1.0, levels=None):
     """(segments, Whisper's language) for 16 kHz audio; times are offset + seconds into `audio`.
     Nothing for audio under `min_seconds` or silence. `levels` is track_levels() of the whole
@@ -321,10 +399,19 @@ def transcribe_audio(audio, language, offset=0.0, min_seconds=1.0, levels=None):
         return [], None
     if levels is None:
         levels = track_levels(audio)
-    res = run_whisper(audio, language)
+    # Most of a track is the other side talking. Whisper works as hard on silence as on speech (harder:
+    # it tries a window again up to five times when unsure), so it is given the speech only.
+    regions = vad.speech_regions(audio)
+    spans = speech_spans(audio.size, regions)
+    if not spans:
+        return [], language
+    if spans == [(0, audio.size)]:
+        res = run_whisper(audio, language)
+    else:
+        res = unskip(run_whisper(np.concatenate([audio[a:b] for a, b in spans]), language), spans)
     if HINT:   # Whisper says its prompt back on near-silence: such a line was never said
         res = {**res, "segments": [s for s in res.get("segments", []) if not vocab.echo(s.get("text"), HINT)]}
-    return clean_segments(res, offset, audio, levels, vad.speech_regions(audio)), res.get("language")
+    return clean_segments(res, offset, audio, levels, regions), res.get("language")
 
 
 def label(segs, speaker, track):

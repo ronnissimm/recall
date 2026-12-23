@@ -42,6 +42,7 @@ QUIET = 0.01        # RMS under this is a pause: nothing is said across the cut
 TOUCH = 1.0         # a segment ending this close to a cut that isn't a pause may be cut short (s)
 POLL = 5.0
 MAX_HOURS = 8
+REST = 1.0          # rest as long as each window took: the GPU is free half the time (the call needs it too)
 
 
 def live_dir(d):
@@ -294,6 +295,17 @@ def run_pass(d, started, model, settings_lang, stop=lambda: False):
         return True
     finally:
         os.close(lock)
+        free_memory()
+
+
+def free_memory():
+    """Give back the working memory MLX keeps for its next run (the model stays loaded): the next
+    pass is two minutes away."""
+    try:
+        import mlx.core as mx
+        mx.clear_cache()
+    except Exception:
+        pass
 
 
 def remove_copies(*paths):
@@ -328,6 +340,7 @@ def main():
         return
     os.makedirs(live_dir(d), mode=0o700, exist_ok=True)
     import transcribe
+    transcribe.REST = REST
     model, settings_lang = transcribe.MODEL, transcribe.settings_language()
     last, fails = time.time(), 0
     stop = lambda: finished(d, parent, t0)  # noqa: E731
