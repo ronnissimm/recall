@@ -27,34 +27,51 @@ import Foundation
     // The same tab went on to the next meeting: the microphone may never look free.
     @Test func theMeetingsTabGoneForAnother() {
         var m = MeetingMove()
-        #expect(!m.check(active: true, tabs: .open, now: 0))
-        #expect(!m.check(active: true, tabs: .gone, now: 2))
+        let r1 = m.check(active: true, tabs: .open, now: 0)
+        #expect(!r1)
+        let r2 = m.check(active: true, tabs: .gone, now: 2)
+        #expect(!r2)
         #expect(m.count == 1)
-        #expect(m.check(active: true, tabs: .gone, now: 4))
+        let r3 = m.check(active: true, tabs: .gone, now: 4)
+        #expect(r3)
         // Never seen yet: the list of tabs is from before this meeting's was opened.
         var early = MeetingMove()
-        for t in 0..<5 { #expect(!early.check(active: true, tabs: .gone, now: Double(t))) }
+        for t in 0..<5 {
+            let r = early.check(active: true, tabs: .gone, now: Double(t))
+            #expect(!r)
+        }
     }
 
     // The first meeting's tab stays ("You left the meeting"), the next one is in front.
     @Test func anotherMeetingInFrontAfterTheMicWasLetGo() {
         var m = MeetingMove()
-        #expect(!m.check(active: true, tabs: .open, now: 0))
-        #expect(!m.check(active: false, tabs: .unknown, now: 2))
-        #expect(!m.check(active: true, tabs: .behind, now: 4))
-        #expect(m.check(active: true, tabs: .behind, now: 6))
+        let r4 = m.check(active: true, tabs: .open, now: 0)
+        #expect(!r4)
+        let r5 = m.check(active: false, tabs: .unknown, now: 2)
+        #expect(!r5)
+        let r6 = m.check(active: true, tabs: .behind, now: 4)
+        #expect(!r6)
+        let r7 = m.check(active: true, tabs: .behind, now: 6)
+        #expect(r7)
     }
 
     // Still in the meeting: looking at the next one's page doesn't end it.
     @Test func lookingAtTheNextMeetingIsNotMoving() {
         var m = MeetingMove()
-        for t in 0..<10 { #expect(!m.check(active: true, tabs: .behind, now: Double(t * 2))) }
+        for t in 0..<10 {
+            let r = m.check(active: true, tabs: .behind, now: Double(t * 2))
+            #expect(!r)
+        }
         // A blip of the microphone long before doesn't make it so, nor one with the meeting in front.
         _ = m.check(active: false, tabs: .unknown, now: 20)
-        #expect(!m.check(active: true, tabs: .open, now: 22))
-        #expect(!m.check(active: true, tabs: .open, now: 60))
-        #expect(!m.check(active: true, tabs: .behind, now: 62))
-        #expect(!m.check(active: true, tabs: .behind, now: 64))
+        let r8 = m.check(active: true, tabs: .open, now: 22)
+        #expect(!r8)
+        let r9 = m.check(active: true, tabs: .open, now: 60)
+        #expect(!r9)
+        let r10 = m.check(active: true, tabs: .behind, now: 62)
+        #expect(!r10)
+        let r11 = m.check(active: true, tabs: .behind, now: 64)
+        #expect(!r11)
         #expect(m.count == 0)
     }
 
