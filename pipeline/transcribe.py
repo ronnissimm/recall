@@ -142,7 +142,8 @@ def set_hint(d):
 # How long to rest after each stretch of Whisper's work, as a share of how long that took. 0: never.
 # live_transcribe.py sets it, so that during a call the GPU is never kept busy for long at a time.
 REST = 0.0
-REST_MAX = 3.0   # s
+REST_MAX = 6.0        # s
+pause = time.sleep    # how it rests, given the seconds (live_transcribe.py also lets others use Whisper then)
 
 
 @contextlib.contextmanager
@@ -165,7 +166,7 @@ def every_window(text="", rest=0.0):
     def options(**kw):
         nonlocal worked_from
         if rest:
-            time.sleep(min(REST_MAX, rest * (time.monotonic() - worked_from)))
+            pause(min(REST_MAX, rest * (time.monotonic() - worked_from)))
             worked_from = time.monotonic()
         if text and not kw.get("prompt"):
             kw["prompt"] = text
@@ -337,8 +338,8 @@ def drop_lone_stock(segs, audio, offset=0.0):
     return out
 
 
-SKIP_GAP = 2.0         # silence at least this long between two stretches of speech isn't given to Whisper (s)
-SKIP_MARGIN = 0.4      # ...but this much of it is kept on either side of the speech (s)
+SKIP_GAP = 4.0         # silence at least this long between two stretches of speech isn't given to Whisper (s)
+SKIP_MARGIN = 1.0      # ...but this much of it is kept on either side of the speech (s)
 
 
 def speech_spans(size, regions):

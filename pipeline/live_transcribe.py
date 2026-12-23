@@ -42,7 +42,7 @@ QUIET = 0.01        # RMS under this is a pause: nothing is said across the cut
 TOUCH = 1.0         # a segment ending this close to a cut that isn't a pause may be cut short (s)
 POLL = 5.0
 MAX_HOURS = 8
-REST = 1.0          # rest as long as each window took: the GPU is free half the time (the call needs it too)
+REST = 3.0          # rest three times as long as each window took: a pass has two minutes, and the call needs the GPU too
 
 
 def live_dir(d):
@@ -272,6 +272,7 @@ def run_pass(d, started, model, settings_lang, stop=lambda: False):
     lock = whisper_lock(wait=False)
     if lock is None:
         return False
+    transcribe.pause = lambda seconds: give_way(lock, seconds, stop)
     try:
         os.makedirs(live_dir(d), mode=0o700, exist_ok=True)
         for track in ("mic", "system"):
@@ -294,8 +295,19 @@ def run_pass(d, started, model, settings_lang, stop=lambda: False):
                        f"of {audio.size / SR:.0f} s in {time.time() - t:.0f} s")
         return True
     finally:
+        transcribe.pause = time.sleep
         os.close(lock)
         free_memory()
+
+
+def give_way(lock, seconds, stop=lambda: False):
+    """A rest between two windows: Whisper is free for whoever else wants it (the live transcript,
+    the call before this one), and it lasts until an "Explain that" is done."""
+    fcntl.flock(lock, fcntl.LOCK_UN)
+    time.sleep(seconds)
+    while explain_running() and not stop():
+        time.sleep(0.5)
+    fcntl.flock(lock, fcntl.LOCK_EX)
 
 
 def free_memory():

@@ -6,6 +6,7 @@ import types
 import numpy as np
 import pytest
 
+import live_transcribe
 import transcribe
 import vad
 
@@ -19,8 +20,8 @@ def result(*segments):
 
 
 def test_spans_keep_short_silences_and_a_margin():
-    spans = transcribe.speech_spans(60 * SR, [(0.1, 3.0), (4.0, 6.0), (20.0, 25.0), (59.0, 60.0)])
-    assert [(round(a / SR, 2), round(b / SR, 2)) for a, b in spans] == [(0.0, 6.4), (19.6, 25.4), (58.6, 60.0)]
+    spans = transcribe.speech_spans(60 * SR, [(0.1, 3.0), (6.0, 7.0), (20.0, 25.0), (59.0, 60.0)])
+    assert [(round(a / SR, 2), round(b / SR, 2)) for a, b in spans] == [(0.0, 8.0), (19.0, 26.0), (58.0, 60.0)]
     assert transcribe.speech_spans(60 * SR, []) == []
     assert transcribe.speech_spans(60 * SR, None) == [(0, 60 * SR)]   # no VAD: everything, as before
 
@@ -56,8 +57,8 @@ def test_only_speech_reaches_whisper(monkeypatch):
     monkeypatch.setattr(transcribe, "run_whisper", whisper)
     monkeypatch.setattr(vad, "speech_regions", lambda a: [(50.0, 52.0)])
     segs, lang = transcribe.transcribe_audio(audio, "en", offset=1000.0)
-    assert seen == [pytest.approx(2.8)] and lang == "en"
-    assert [(s["text"], round(s["start"], 1)) for s in segs] == [("Hello there.", 1050.1)]
+    assert seen == [pytest.approx(4.0)] and lang == "en"
+    assert [(s["text"], round(s["start"], 1)) for s in segs] == [("Hello there.", 1049.5)]
     monkeypatch.setattr(vad, "speech_regions", lambda a: [])
     assert transcribe.transcribe_audio(audio, "en") == ([], "en") and len(seen) == 1
 
@@ -78,7 +79,7 @@ def test_rests_between_windows_only_when_asked(monkeypatch):
     monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", mod)
     clock, slept = [0.0], []
     monkeypatch.setattr(transcribe.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(transcribe.time, "sleep", slept.append)
+    monkeypatch.setattr(transcribe, "pause", slept.append)
     with transcribe.every_window(rest=1.0):
         for work in (0.8, 60.0):
             clock[0] += work
@@ -87,3 +88,20 @@ def test_rests_between_windows_only_when_asked(monkeypatch):
     assert mod.DecodingOptions is dict
     with transcribe.every_window():
         assert mod.DecodingOptions is dict
+
+
+def test_whisper_is_free_for_others_during_a_rest(monkeypatch, tmp_path):
+    monkeypatch.setattr(live_transcribe.cfg, "SUPPORT", str(tmp_path))
+    lock = live_transcribe.whisper_lock(wait=False)
+    explaining, took = iter([True, False]), []
+
+    def sleep(seconds):
+        other = live_transcribe.whisper_lock(wait=False)
+        took.append((seconds, other is not None))
+        live_transcribe.os.close(other)
+    monkeypatch.setattr(live_transcribe.time, "sleep", sleep)
+    monkeypatch.setattr(live_transcribe, "explain_running", lambda: next(explaining))
+    live_transcribe.give_way(lock, 2.0)
+    assert took == [(2.0, True), (0.5, True)]
+    assert live_transcribe.whisper_lock(wait=False) is None   # and it has it again afterwards
+    live_transcribe.os.close(lock)
