@@ -31,6 +31,8 @@ enum CallParts {
         var eventLinked = false
         /// The call app (meta.json's "detectedBundle").
         var app = ""
+        /// The title of the call's window when it was found (meta.json's "windowTitle").
+        var title = ""
 
         var meeting: String? { Self.meeting(meetingURL) }
         var hasEvent: Bool { eventLinked && !eventKey.isEmpty }
@@ -52,6 +54,15 @@ enum CallParts {
             return nil
         }
 
+        /// The meeting a Google Meet window's title names ("Meet - Weekly sync 🔊": "weekly sync"),
+        /// or nil: another service, or only a room code (a title can go from the code to the name).
+        static func meetName(_ title: String) -> String? {
+            let t = title.replacingOccurrences(of: "[\u{1F507}\u{1F508}\u{1F509}\u{1F50A}]", with: "", options: .regularExpression)
+            guard let r = t.range(of: #"^\s*Meet\s*[-–]\s*"#, options: .regularExpression) else { return nil }
+            let name = t[r.upperBound...].trimmingCharacters(in: .whitespaces).lowercased()
+            return name.isEmpty || name.range(of: #"^[a-z]{3}-[a-z]{4}-[a-z]{3}"#, options: .regularExpression) != nil ? nil : name
+        }
+
         /// The same calendar event: its key, or (from the other calendar) its start and a link.
         func sameEvent(_ o: Identity) -> Bool {
             hasEvent && o.hasEvent && (eventKey == o.eventKey || !eventIDs.isDisjoint(with: o.eventIDs))
@@ -68,6 +79,9 @@ enum CallParts {
             let link = a != nil && a == b
             if link && sameEvent(o) { return true }
             if link { return gap <= CallParts.sameLinkGap }
+            // Only the event says so, and it may have been picked by the call's service alone: not
+            // when the two windows name two different meetings.
+            if let x = Self.meetName(title), let y = Self.meetName(o.title), x != y { return false }
             return sameEvent(o) && !app.isEmpty && app == o.app && gap <= CallParts.sameLinkGap
         }
 
@@ -137,7 +151,8 @@ enum CallParts {
     static func identity(meta m: [String: Any]) -> Identity {
         Identity(meetingURL: m["meetingURL"] as? String ?? "", eventKey: m["eventKey"] as? String ?? "",
                  eventIDs: Set((m["eventIDs"] as? [Any] ?? []).compactMap { $0 as? String }),
-                 eventLinked: m["eventLinked"] as? Bool ?? false, app: m["detectedBundle"] as? String ?? "")
+                 eventLinked: m["eventLinked"] as? Bool ?? false, app: m["detectedBundle"] as? String ?? "",
+                 title: m["windowTitle"] as? String ?? "")
     }
 
     /// The earlier recordings in `root` that may be parts of the same call (started in the last 12 h,
@@ -246,7 +261,7 @@ extension AppController {
     /// The identity of the call being recorded, as known so far.
     func currentIdentity(_ call: DetectedCall) -> CallParts.Identity {
         CallParts.Identity(meetingURL: currentMeetingURL, eventKey: currentEventKey, eventIDs: currentEventIDs,
-                           eventLinked: currentEventLinked, app: call.key)
+                           eventLinked: currentEventLinked, app: call.key, title: call.title)
     }
 
     /// A rejoin of this call can be told as one now: by its meeting's code or number, or by its
@@ -261,11 +276,12 @@ extension AppController {
     /// meeting as an earlier recording, i.e. did the owner rejoin it? Then this recording is a later
     /// part of that call: meta.json says so ("continues"), the first part waits for it (.continued),
     /// and the badge and the notice say so. Only once the calendar has been looked at (an address
-    /// alone may match a meeting that the event then tells apart), and never after the owner said
+    /// alone may match a meeting that the event then tells apart) and the browser was asked for the
+    /// address (the event alone may be the meeting before's, still on), and never after the owner said
     /// "Not the same call". Looked up off the main thread (it reads the recordings folder).
     func linkEarlierPart(_ rec: Recorder) {
         guard case .recording(let call?, let r, let dir, let started) = state, r === rec, !call.ask,
-              currentEventLooked, !currentSeparate else { return }
+              currentEventLooked, currentAddressLooked, !currentSeparate else { return }
         let me = currentIdentity(call)
         let root = config.recordingsURL, name = dir.lastPathComponent
         DispatchQueue.global(qos: .utility).async {

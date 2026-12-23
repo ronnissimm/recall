@@ -114,6 +114,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     /// came back: one slow check or one blip must not end a recording.
     var quietChecks = 0
     var quietSince: TimeInterval?
+    /// Whether the owner went on to another meeting in the same browser (MeetingMove).
+    var meetingMove = MeetingMove()
+    /// The recording's meeting address was looked for (found or not): whether it is a rejoin is
+    /// decided only then. By the calendar alone the next meeting can look like the one before.
+    var currentAddressLooked = false
     /// When short calls kept for a rejoin (.short) were last looked at (CallParts.sweepShort).
     var lastShortSweep = Date.distantPast
     /// The first part of this call when the owner left the meeting and came back to it (CallParts):
@@ -419,7 +424,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
             checkSpace(dir: dir, rec: rec)
             guard !checking else { return }
             checking = true
-            let cfg = config
+            let cfg = config, address = currentMeetingURL, suppressed = suppressedKeys
             DispatchQueue.global(qos: .userInitiated).async {
                 guard let call else {
                     // A manual recording stops only by hand, or when a call that must be asked about starts.
@@ -427,7 +432,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                     DispatchQueue.main.async { self.checking = false; self.handleManual(started, interruptedBy: ask) }
                     return
                 }
-                let st = CallDetector.status(of: call, config: cfg)
+                let st = CallDetector.status(of: call, meetingURL: address, suppressed: suppressed, config: cfg)
                 DispatchQueue.main.async { self.checking = false; self.handleRecording(call, started, st) }
             }
         }
@@ -506,6 +511,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         let base = known ? config.stopGraceSeconds : max(config.stopGraceSeconds, config.unknownStopGraceSeconds)
         let grace = st.shortGrace ? min(config.askStopGraceSeconds, base) : base
         let up = ProcessInfo.processInfo.systemUptime
+        // Another meeting in the same browser: this recording ends where that one began (lastActive
+        // stays there while it is being made sure of), and the other is recorded as its own call.
+        if meetingMove.check(active: st.active, tabs: st.tabs, now: up) {
+            if case .recording(_, _, let d, _) = state { Log.call(d, "call ended: \(call.service) (the owner went on to another meeting, \(Int(Date().timeIntervalSince(started))) s total)") }
+            stopRecording()
+            return
+        }
+        if st.active, meetingMove.count > 0 { return }
         if st.active {
             lastActive = Date()
             lastActiveUptime = up
@@ -518,7 +531,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         quietChecks += 1
         if quietSince == nil { quietSince = up }
         // On the awake clock: a change of the Mac's clock (or a sleep) is not quiet in the call.
-        guard quietChecks >= 2, up - (quietSince ?? up) > grace else { return }
+        // Another app in a call by now: the owner went on to that one, no drop to wait out.
+        guard quietChecks >= 2, st.otherCall || up - (quietSince ?? up) > grace else { return }
         let ended = "call ended: \(call.service) (quiet for \(Int(up - lastActiveUptime)) s, \(Int(Date().timeIntervalSince(started))) s total)"
         if case .recording(_, _, let d, _) = state { Log.call(d, ended) } else { Log.write(ended) }
         // Said plainly, so the owner knows nothing is recorded now, and what a rejoin does (only
@@ -937,6 +951,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                 self.currentSeparate = false
                 self.quietChecks = 0
                 self.quietSince = nil
+                self.meetingMove = MeetingMove()
+                self.currentAddressLooked = call?.isBrowser != true
                 self.currentContinues = ""
                 self.currentPart = 1
                 self.eventPickedWithoutLink = false
@@ -964,11 +980,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                     Task.detached {
                         let u = Self.meetingURL(c, cfg)
                         await MainActor.run {
-                            guard !u.isEmpty, case .recording(_, let r, _, _) = self.state, r === rec else { return }
-                            self.currentMeetingURL = u
-                            self.rewriteMeta(for: rec)
-                            self.linkEarlierPart(rec)   // the same meeting rejoined: one call
-                            if self.eventPickedWithoutLink { self.repickEvent(meetingURL: u, service: c.service, rec: rec) }
+                            guard case .recording(_, let r, _, _) = self.state, r === rec else { return }
+                            self.currentAddressLooked = true
+                            if !u.isEmpty {
+                                self.currentMeetingURL = u
+                                self.rewriteMeta(for: rec)
+                            }
+                            // The event is looked for again with the address first, when it was picked
+                            // without: that pick may be the meeting before's.
+                            if !u.isEmpty, self.eventPickedWithoutLink { self.repickEvent(meetingURL: u, service: c.service, rec: rec) }
+                            else { self.linkEarlierPart(rec) }   // the same meeting rejoined: one call
                         }
                     }
                 }

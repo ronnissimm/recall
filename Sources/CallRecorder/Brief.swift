@@ -21,6 +21,8 @@ extension AppController {
             guard let self, case .recording(_, let r, let d, let started) = self.state, r === rec, d == dir else { return }
             let url = self.currentMeetingURL, contact = self.currentContact, join = self.meetingJoin
             let root = self.config.recordingsURL
+            // Not told from the calendar alone while the browser is still being asked (linkEarlierPart).
+            let addressLooked = self.currentAddressLooked
             // Looked for without the meeting's address: once it comes, looked for again (repickEvent).
             self.eventPickedWithoutLink = url.isEmpty && contact == nil && call?.isBrowser == true
             DispatchQueue.global(qos: .userInitiated).async {
@@ -35,8 +37,8 @@ extension AppController {
                 let payload = input, key = event?.key
                 // The owner rejoined a meeting whose brief they had already seen: not shown again.
                 let me = CallParts.Identity(meetingURL: url, eventKey: event?.key ?? "", eventIDs: event?.ids ?? [],
-                                            eventLinked: event?.linked ?? false, app: call?.key ?? "")
-                let rejoined = call?.ask != true && !me.isEmpty
+                                            eventLinked: event?.linked ?? false, app: call?.key ?? "", title: title)
+                let rejoined = call?.ask != true && !me.isEmpty && addressLooked
                     && CallParts.head(for: me, started: started, current: dir.lastPathComponent, among: CallParts.earlier(in: root)) != nil
                 DispatchQueue.main.async {
                     guard case .recording(_, let r2, _, _) = self.state, r2 === rec else { return }
@@ -95,6 +97,7 @@ extension AppController {
                     Log.write("calendar: the call's event found again with its address")
                     self.noteEvent(title: event.title, people: event.attendees, rec: rec, replace: true, key: event.key,
                                    ids: event.ids, linked: event.linked, end: event.end)
+                    self.linkEarlierPart(rec)   // the same event as before: noteEvent didn't
                 } else if !self.currentInvitees.isEmpty || !self.currentEventTitle.isEmpty || !self.currentEventKey.isEmpty {
                     Log.write("calendar: with its address, the call matches no event: its guests and title are taken back")
                     self.currentInvitees = []
@@ -106,6 +109,8 @@ extension AppController {
                     self.currentEventEnd = nil
                     self.rewriteMeta(for: rec)
                     self.linkEarlierPart(rec)
+                } else {
+                    self.linkEarlierPart(rec)   // by its address alone
                 }
             }
         }

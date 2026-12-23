@@ -515,10 +515,17 @@ enum CallDetector {
         var shortGrace = false
         /// An ask app (WhatsApp…) started a call while a different call is being recorded.
         var interruptedBy: String?
+        /// The meeting being recorded, by the browser's tabs (MeetingMove).
+        var tabs = MeetingMove.Tabs.unknown
+        /// The app behind the call is quiet and another app is in a call that is recorded by
+        /// itself: the owner went on to that one, so the wait for a drop to pass isn't needed.
+        var otherCall = false
     }
 
     /// May run AppleScript against the browser: call it off the main thread.
-    static func status(of call: DetectedCall, config: Config, in world: World = .now()) -> Status {
+    /// `meetingURL`: the call's address, once known. `suppressed`: calls the owner stopped or
+    /// skipped (never the call they went on to: it won't be recorded).
+    static func status(of call: DetectedCall, meetingURL: String = "", suppressed: Set<String> = [], config: Config, in world: World = .now()) -> Status {
         let procs = world.procs
         var st = Status(shortGrace: call.ask)
         if let (key, name) = askAppInCall(procs, config: config), key != call.key { st.interruptedBy = name }
@@ -533,6 +540,16 @@ enum CallDetector {
         if call.isBrowser && !st.shortGrace {
             let titles = world.titles.filter { $0.pid == call.ownerPID }.map(\.title)
             st.shortGrace = askTabOpen(titles: titles, tabs: world.tabs(call.ownerPID), config: config)
+        }
+        if st.active, call.isBrowser, let meeting = CallParts.Identity.meeting(meetingURL) {
+            st.tabs = MeetingMove.tabs(of: meeting, open: world.tabs(call.ownerPID)) { world.frontTabs(call.ownerPID) }
+        }
+        if !st.active {
+            // Not this app under another of its ids (Zoom's helper, Safari's web process).
+            st.otherCall = calls(config: config, suppressed: suppressed, in: world).contains { c in
+                !c.ask && !c.staleTab && !suppressed.contains(c.key) && c.ownerPID != call.ownerPID
+                    && !c.key.hasPrefix(k) && !k.hasPrefix(c.key)
+            }
         }
         return st
     }

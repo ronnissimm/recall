@@ -53,6 +53,13 @@ import Foundation
         return Config.load(from: file, lastGood: d.appendingPathComponent("last.json"))
     }
 
+    // Early versions wrote the wait after a call (45 s then) into the file: it doesn't hold back today's.
+    @Test func anOldPinnedStopWaitIsNotKept() throws {
+        #expect(try load(#"{"shortcuts": {}, "stopGraceSeconds": 45}"#).stopGraceSeconds == Config().stopGraceSeconds)
+        #expect(try load(#"{"shortcuts": {}, "stopGraceSeconds": 45, "unknownStopGraceSeconds": 45}"#).stopGraceSeconds == 45)
+        #expect(try load(#"{"shortcuts": {}, "stopGraceSeconds": 20}"#).stopGraceSeconds == 20)
+    }
+
     // An old pinned list must not hide an app added since (the "us.zoom" prefix).
     @Test func callAppsAreMergedOverTheDefaults() throws {
         let c = try load(#"{"shortcuts": {}, "callApps": {"us.zoom.xos": "Zoom", "com.example.calls": "Example"}}"#)

@@ -450,10 +450,19 @@ struct Config: Codable {
         return nil
     }
 
+    /// Early versions wrote every default into the settings file. The wait after leaving a call was
+    /// 45 s then; left in the file, it kept those Macs on it (and calls right after one another in
+    /// one recording) after the default became 8 s. A 45 beside `unknownStopGraceSeconds`, which
+    /// came with the 8 s, is the owner's own choice.
+    static func isOldStopGrace(_ user: [String: Any]) -> Bool {
+        (user["stopGraceSeconds"] as? NSNumber)?.doubleValue == 45 && user["unknownStopGraceSeconds"] == nil
+    }
+
     private static func merged(_ user: [String: Any]) -> (Config, [String]) {
         var base = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Config()))) as? [String: Any] ?? [:]
         var bad: [String] = []
         for (k, v) in user where base[k] != nil {
+            if k == "stopGraceSeconds", isOldStopGrace(user) { continue }
             if k == "callApps" {
                 // Merged over the built-in list, not instead of it.
                 if let apps = mergedApps(v, over: base[k]) { base[k] = apps } else { bad.append(k) }

@@ -54,6 +54,19 @@ import Foundation
         #expect(!ID().same(as: ID(), gap: 0))
     }
 
+    // The meeting before's event is still on (it ended early) and the next call has no event of its
+    // own: matched to that event by its service alone, it isn't a rejoin when its window names another meeting.
+    @Test func anotherMeetingsWindowIsNotARejoinOfTheEventStillOn() {
+        func id(_ title: String, url: String = "") -> ID { var i = ev("e1", url: url); i.title = title; return i }
+        #expect(!id("Meet - Design review").same(as: id("Meet – Weekly sync 🔊", url: meet), gap: 30))
+        #expect(id("Meet - Weekly sync").same(as: id("Meet – Weekly sync 🔊", url: meet), gap: 30))
+        // A code tells nothing (the title goes from the code to the name), nor another service's title.
+        #expect(id("Meet - abc-defg-hij").same(as: id("Meet - Weekly sync"), gap: 30))
+        #expect(id("Zoom Meeting").same(as: id("Zoom Meeting"), gap: 30))
+        // The same address: the same meeting, whatever its title says.
+        #expect(id("Meet - New name", url: meet).same(as: id("Meet - Weekly sync", url: meet), gap: 30))
+    }
+
     @Test func headIsTheFirstPartOfTheLatestRecordingOfTheMeeting() {
         let me = ev("e1", url: meet)
         let a = earlier("2027-01-15_0800_Google-Meet", start: 0, end: 1800, url: meet, event: "e1")
