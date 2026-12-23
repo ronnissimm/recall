@@ -20,8 +20,8 @@ def result(*segments):
 
 
 def test_spans_keep_short_silences_and_a_margin():
-    spans = transcribe.speech_spans(60 * SR, [(0.1, 3.0), (6.0, 7.0), (20.0, 25.0), (59.0, 60.0)])
-    assert [(round(a / SR, 2), round(b / SR, 2)) for a, b in spans] == [(0.0, 8.0), (19.0, 26.0), (58.0, 60.0)]
+    spans = transcribe.speech_spans(60 * SR, [(0.1, 3.0), (9.0, 10.0), (20.0, 25.0), (59.0, 60.0)])
+    assert [(round(a / SR, 2), round(b / SR, 2)) for a, b in spans] == [(0.0, 11.5), (18.5, 26.5), (57.5, 60.0)]
     assert transcribe.speech_spans(60 * SR, []) == []
     assert transcribe.speech_spans(60 * SR, None) == [(0, 60 * SR)]   # no VAD: everything, as before
 
@@ -57,8 +57,8 @@ def test_only_speech_reaches_whisper(monkeypatch):
     monkeypatch.setattr(transcribe, "run_whisper", whisper)
     monkeypatch.setattr(vad, "speech_regions", lambda a: [(50.0, 52.0)])
     segs, lang = transcribe.transcribe_audio(audio, "en", offset=1000.0)
-    assert seen == [pytest.approx(4.0)] and lang == "en"
-    assert [(s["text"], round(s["start"], 1)) for s in segs] == [("Hello there.", 1049.5)]
+    assert seen == [pytest.approx(5.0)] and lang == "en"
+    assert [(s["text"], round(s["start"], 1)) for s in segs] == [("Hello there.", 1049.0)]
     monkeypatch.setattr(vad, "speech_regions", lambda a: [])
     assert transcribe.transcribe_audio(audio, "en") == ([], "en") and len(seen) == 1
 

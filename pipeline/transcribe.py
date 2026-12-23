@@ -338,8 +338,8 @@ def drop_lone_stock(segs, audio, offset=0.0):
     return out
 
 
-SKIP_GAP = 4.0         # silence at least this long between two stretches of speech isn't given to Whisper (s)
-SKIP_MARGIN = 1.0      # ...but this much of it is kept on either side of the speech (s)
+SKIP_GAP = 8.0         # silence at least this long between two stretches of speech isn't given to Whisper (s)
+SKIP_MARGIN = 1.5      # ...but this much of it is kept on either side of the speech (s)
 
 
 def speech_spans(size, regions):
