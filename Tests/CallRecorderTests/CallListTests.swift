@@ -31,6 +31,24 @@ import Foundation
         #expect(CallItem.load(root: root, live: nil, limit: 3).count == 3)
     }
 
+    // A link in the recordings folder to a call folder somewhere else isn't one of its calls.
+    @Test func linkedCallFoldersAreNotListed() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("linked-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: base) }
+        let root = base.appendingPathComponent("calls")
+        for d in [root.appendingPathComponent("2026-12-01 10-00 Zoom"), base.appendingPathComponent("elsewhere")] {
+            try fm.createDirectory(at: d, withIntermediateDirectories: true)
+            try "{}".write(to: d.appendingPathComponent("meta.json"), atomically: true, encoding: .utf8)
+        }
+        try fm.createSymbolicLink(at: root.appendingPathComponent("2026-12-02 10-00 Zoom"),
+                                  withDestinationURL: base.appendingPathComponent("elsewhere"))
+        #expect(CallItem.load(root: root, live: nil).map(\.id.lastPathComponent) == ["2026-12-01 10-00 Zoom"])
+        // The recordings folder itself may be a link (kept on another drive): its calls are listed.
+        try fm.createSymbolicLink(at: base.appendingPathComponent("moved"), withDestinationURL: root)
+        #expect(CallItem.load(root: base.appendingPathComponent("moved"), live: nil).count == 1)
+    }
+
     // Home, the menu and the notices name a call the same way.
     @Test func menuAndHomeNameACallTheSameWay() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("names-\(UUID().uuidString)")

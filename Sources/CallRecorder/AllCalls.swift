@@ -36,15 +36,11 @@ enum CallSearch {
         return out
     }
 
+    /// One row, read again (`refreshing`) or for the first time; nil when it isn't a call to list (any more).
     static func readCall(_ d: URL, refreshing: Bool, live: URL?, autoProcess: Bool,
                          filing: (URL) -> Bool) -> Entry? {
-        let fm = FileManager.default
-        // Check the directory itself before probing children, even for a previously visible row.
-        guard let attributes = try? fm.attributesOfItem(atPath: d.path),
-              attributes[.type] as? FileAttributeType == .typeDirectory,
-              fm.fileExists(atPath: d.appendingPathComponent("meta.json").path),
-              !fm.fileExists(atPath: d.appendingPathComponent(".merged").path),
-              refreshing || !fm.fileExists(atPath: d.appendingPathComponent(".short").path) else { return nil }
+        // A row already shown stays while a rejoin is decided (.short).
+        guard CallItem.isCallFolder(d, short: refreshing) else { return nil }
         return entry(CallItem.item(d, live: live, autoProcess: autoProcess, filing: filing))
     }
 
