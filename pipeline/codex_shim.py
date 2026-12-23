@@ -1286,10 +1286,14 @@ def run_print(o, codex, env, work):
             return 1
     args = build(o, codex, env, False, work)
     out = os.path.join(work, "last.txt")
-    prompt = o["prompt"] or ""
+    # The prompt comes on stdin, as `claude -p` takes one with none in its arguments: only when the
+    # caller says so (brief.py with the owner's own text), never by waiting for an open stdin.
+    from_stdin = o["prompt"] is None and os.environ.get("CALLREC_PROMPT_STDIN") == "1"
+    prompt = "-" if from_stdin else o["prompt"] or ""
     argv = [codex, "exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check", "--color", "never",
             "--json", "-o", out, *args, "--", prompt]
-    CHILD = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+    CHILD = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             stdin=None if from_stdin else subprocess.DEVNULL,
                              text=True, env=quiet_shell(env, work))
     streaming = one(o, "--output-format") == "stream-json"
     if streaming:

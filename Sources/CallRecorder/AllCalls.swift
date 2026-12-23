@@ -126,6 +126,7 @@ struct AllCallsView: View {
     /// Bumped by each full read: a row refresh begun before it doesn't write older rows back.
     @State private var generation = 0
     @State private var refreshing = false
+    @State private var asking: AskScope?
 
     /// What makes the whole list read again: a call added or one of Home's newest changing, a type
     /// or place change starting or ending, another recordings folder. Older rows on screen are read
@@ -164,9 +165,19 @@ struct AllCallsView: View {
                 } else if found.isEmpty {
                     Card { Note("No call matches. Try fewer words, or All types.") }
                 } else {
-                    Text(found.count == entries.count ? "\(found.count) call\(found.count == 1 ? "" : "s")"
-                         : "\(found.count) of \(entries.count) calls")
-                        .font(.callout).foregroundStyle(.secondary)
+                    HStack {
+                        Text(found.count == entries.count ? "\(found.count) call\(found.count == 1 ? "" : "s")"
+                             : "\(found.count) of \(entries.count) calls")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        let ready = AskScope(found)
+                        Button { asking = ready } label: {
+                            Label(found.count == entries.count ? "Ask about your calls…" : "Ask about these calls…", systemImage: "text.bubble")
+                        }
+                        .disabled(ready.calls.isEmpty)
+                        .help(ready.calls.isEmpty ? "None of these calls has notes to ask about yet."
+                              : "Ask a question and get an answer from these calls' notes. Search or pick a type first to ask about fewer.")
+                    }
                     VStack(spacing: 0) {
                         let page = Array(found.prefix(shown))
                         ForEach(page) { e in
@@ -196,6 +207,7 @@ struct AllCallsView: View {
         .onChange(of: shown) { _, _ in watchVisible() }
         .onReceive(model.refreshed) { refreshVisible() }
         .onDisappear { model.watchedCalls = [] }
+        .sheet(item: $asking) { AskSheet(model: model, scope: $0) }
         .task(id: Reload(calls: newest, refiling: model.refiling.union(model.refilingElsewhere), folder: model.folder)) {
             // Read off the main thread (a folder with years of calls); the list shown stays until
             // then, and a read that is no longer wanted (the folder changed again) stops early.
