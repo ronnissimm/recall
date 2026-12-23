@@ -1681,6 +1681,7 @@ def write_ready(path, obj):
     util.atomic_write_json(path, obj, ensure_ascii=False)
 
 
+OWN_CONTEXT = "your context"   # in the card's "Checked:" line, and so in the brief the app keeps
 MOST_CONTEXT = 8000   # characters of what the owner added
 
 
@@ -1696,7 +1697,7 @@ def add_context(b, text, owner):
     b["linked"] = list(b["linked"]) + [note]   # final_run puts these after what the lookups found
     b["user"] = "\n\n".join(b["parts"] + b["linked"] + [b["write"]])
     b["context"] = True
-    b["sources"] = list(b["sources"]) + ["your context"]
+    b["sources"] = list(b["sources"]) + [OWN_CONTEXT]   # prep.py: none of this brief on a team page
 
 
 def main():

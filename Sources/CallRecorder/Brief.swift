@@ -145,7 +145,9 @@ extension AppController {
                             Log.call(dir, "brief: written ahead, shown before the recording started; kept for it")
                             return
                         }
-                        if self.showAhead(written, payload: payload, dir: dir, rec: rec) { return }
+                        // Its context changed too late for it to be written again before the start.
+                        let outdated = written.done && BriefContext.shared.isOutdated(key: written.key, ids: written.ids, reader: AI.reader)
+                        if !outdated, self.showAhead(written, payload: payload, dir: dir, rec: rec) { return }
                     }
                     // Written now: never again ahead for the same meeting.
                     if let key, let event, written == nil {
