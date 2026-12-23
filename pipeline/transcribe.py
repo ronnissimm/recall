@@ -358,59 +358,6 @@ def drop_lone_stock(segs, audio, offset=0.0):
     return out
 
 
-SKIP_GAP = 8.0         # silence at least this long between two stretches of speech isn't given to Whisper (s)
-SKIP_MARGIN = 1.5      # ...but this much of it is kept on either side of the speech (s)
-
-
-def speech_spans(size, regions):
-    """[(first, last)] sample ranges of a track of `size` samples to give Whisper: where the VAD
-    heard speech (`regions`), with a margin, short silences left in. All of it without regions."""
-    if regions is None:
-        return [(0, size)]
-    spans = []
-    for a, b in regions:
-        lo, hi = max(0, int((a - SKIP_MARGIN) * SR)), min(size, int((b + SKIP_MARGIN) * SR))
-        if spans and lo - spans[-1][1] < (SKIP_GAP - 2 * SKIP_MARGIN) * SR:
-            spans[-1] = (spans[-1][0], max(hi, spans[-1][1]))
-        elif hi > lo:
-            spans.append((lo, hi))
-    return spans
-
-
-def unskip(res, spans):
-    """Whisper's result for the audio of `spans` put end to end, with its times moved back to the
-    whole audio's. A segment that runs over a silence left out becomes one on each side of it."""
-    starts, at = [], 0
-    for a, b in spans:
-        starts.append(at / SR)
-        at += b - a
-
-    def place(s, e):
-        """The span the middle of s-e is in, and s and e in the whole audio's time, kept inside it."""
-        i = max(0, bisect.bisect_right(starts, (s + e) / 2) - 1)
-        a, b = spans[i]
-        s, e = (min(b / SR, max(a / SR, t - starts[i] + a / SR)) for t in (s, e))
-        return i, s, e
-
-    segments = []
-    for seg in res.get("segments", []):
-        words = seg.get("words") or []
-        if not words:
-            _, s, e = place(seg["start"], seg["end"])
-            segments.append({**seg, "start": s, "end": e})
-            continue
-        pieces = []
-        for w in words:
-            i, s, e = place(w["start"], w["end"])
-            if not pieces or pieces[-1][0] != i:
-                pieces.append((i, []))
-            pieces[-1][1].append({**w, "start": s, "end": e})
-        for _, ws in pieces:
-            text = seg["text"] if len(pieces) == 1 else "".join(w["word"] for w in ws)
-            segments.append({**seg, "text": text, "words": ws, "start": ws[0]["start"], "end": ws[-1]["end"]})
-    return {**res, "segments": segments}
-
-
 def transcribe_audio(audio, language, offset=0.0, min_seconds=1.0, levels=None):
     """(segments, Whisper's language) for 16 kHz audio; times are offset + seconds into `audio`.
     Nothing for audio under `min_seconds` or silence. `levels` is track_levels() of the whole
@@ -420,16 +367,13 @@ def transcribe_audio(audio, language, offset=0.0, min_seconds=1.0, levels=None):
         return [], None
     if levels is None:
         levels = track_levels(audio)
-    # Most of a track is the other side talking. Whisper works as hard on silence as on speech (harder:
-    # it tries a window again up to five times when unsure), so it is given the speech only.
+    # Where the VAD hears no voice every line would be dropped below: no need to run Whisper on audio
+    # without any. (Cutting shorter silences out was tried: with a name hint Whisper then left out
+    # some 5% of the words.)
     regions = vad.speech_regions(audio)
-    spans = speech_spans(audio.size, regions)
-    if not spans:
+    if regions == []:
         return [], language
-    if spans == [(0, audio.size)]:
-        res = run_whisper(audio, language)
-    else:
-        res = unskip(run_whisper(np.concatenate([audio[a:b] for a, b in spans]), language), spans)
+    res = run_whisper(audio, language)
     if HINT:   # Whisper says its prompt back on near-silence: such a line was never said
         res = {**res, "segments": [s for s in res.get("segments", []) if not vocab.echo(s.get("text"), HINT)]}
     return clean_segments(res, offset, audio, levels, regions), res.get("language")
