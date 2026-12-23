@@ -42,6 +42,7 @@ CUT_WIN = 0.4       # length of that quiet moment (s)
 QUIET = 0.01        # RMS under this is a pause: nothing is said across the cut
 TOUCH = 1.0         # a segment ending this close to a cut that isn't a pause may be cut short (s)
 POLL = 5.0
+CACHE_LIMIT = 1 << 30   # working memory MLX may keep between steps (bytes)
 MAX_HOURS = 8
 REST = 3.0          # rest three times as long as each window took: a pass has two minutes, and the call needs the GPU too
 REST_FOR = 100.0    # ... but not once a pass has taken this long: a slow Mac must keep up with the call (s)
@@ -336,6 +337,16 @@ def give_way(lock, seconds, stop=lambda: False):
             time.sleep(0.5)
 
 
+def limit_memory():
+    """MLX keeps freed working memory for reuse, several GB of it unless told otherwise: less for the
+    call and everything open beside it."""
+    try:
+        import mlx.core as mx
+        mx.set_cache_limit(CACHE_LIMIT)
+    except Exception:
+        pass
+
+
 def free_memory():
     """Give back the working memory MLX keeps for its next run (the model stays loaded): the next
     pass is two minutes away."""
@@ -379,6 +390,7 @@ def main():
     os.makedirs(live_dir(d), mode=0o700, exist_ok=True)
     import transcribe
     transcribe.REST = REST
+    limit_memory()
     model, settings_lang = transcribe.MODEL, transcribe.settings_language()
     last, fails = time.time(), 0
     stop = lambda: finished(d, parent, t0)  # noqa: E731
