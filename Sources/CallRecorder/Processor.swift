@@ -92,6 +92,8 @@ final class Processor {
         var waiting = 0
         defer { if waiting > 0 { Log.write("\(waiting) recorded call(s) wait to be filed by hand (File now: filing is off, or the drive was nearly full)") } }
         for d in items.sorted(by: { $0.path < $1.path }) {
+            // A link to a call folder somewhere else isn't one of these calls (CallItem.isCallFolder).
+            if (try? fm.attributesOfItem(atPath: d.path))?[.type] as? FileAttributeType == .typeSymbolicLink { continue }
             let marks = CallMarkers(d)
             let has = marks.has
             if has(".filed") {
