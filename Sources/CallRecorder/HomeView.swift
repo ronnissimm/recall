@@ -421,7 +421,7 @@ struct BriefContextSheet: View {
             Text(verbatim: next.title.isEmpty ? "Meeting" : next.title).foregroundStyle(.secondary).lineLimit(1)
             TextEditor(text: $draft).font(.body).frame(height: 135).border(.separator)
                 .accessibilityLabel("Context for this brief")
-            Note("Goes to \(reader), for this meeting's brief only. The brief may repeat it, and your filed notes can include the brief (Settings → After a call). The text itself isn't kept: it goes once the meeting is under way, or when you quit.")
+            Note("Goes to \(reader), for this meeting's brief only. The brief may repeat it. Filed notes can include the brief (Settings → After a call), but notes your team can read leave this one out. The text itself isn't kept: it goes once the meeting is under way, or when you quit.")
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)

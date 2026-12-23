@@ -40,7 +40,7 @@ def config(tmp_path, **kw):
 def test_a_brief_with_the_owners_own_context_never_reaches_the_team(tmp_path, monkeypatch):
     own = BRIEF.replace("web search\n", "web search, your context\n")
     d = setup(tmp_path, monkeypatch, own)
-    team = dict(sharedNotionURL=TEAM, privateNotionURL=PRIV, sharing={"default": "shared"})
+    team = {"notionCallsURL": TEAM}
     assert prep.build(d, config(tmp_path, **team)) == ""
     assert "### About" in prep.build(d, config(tmp_path, privateNotionURL=PRIV))
     d = setup(tmp_path, monkeypatch)
