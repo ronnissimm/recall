@@ -171,14 +171,22 @@ extension AppController {
         MainActor.assumeIsolated { MenuBarGroup.shared.menuOpened(m) }
         // Activating the app brings its open windows forward, so the main window, left open behind
         // other apps, would come up with the menu. It steps aside while the menu is open.
+        let shown = MainActor.assumeIsolated { welcome.timesShown }
         let aside = MainActor.assumeIsolated { welcome.stepAside(appActive: NSApp.isActive) }
         NSApp.activate(ignoringOtherApps: true)   // so the arrow keys and Return work in it
         m.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)   // returns when the menu closes
         MainActor.assumeIsolated { MenuBarGroup.shared.menuClosed(m) }
         if aside { MainActor.assumeIsolated { welcome.stepBack() } }
-        // Give the keyboard back to the call (Zoom, the browser) unless a menu item opened something else.
-        if let b = before, b.processIdentifier != getpid(), NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() {
-            b.activate()
+        // Give the keyboard back to the call (Zoom, the browser) unless a menu item opened something:
+        // another app, or our own window, which would go straight behind the other app's again.
+        // Queued, so an item that shows the window from the main queue (Change type…) has done it by now.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let b = before else { return }
+                let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                if WelcomeWindow.givesKeyboardBack(toOther: b.processIdentifier != getpid(), ourAppInFront: front == getpid(),
+                                                   windowShown: self.welcome.timesShown != shown) { b.activate() }
+            }
         }
     }
     func menuWillOpen(_ m: NSMenu) { MainActor.assumeIsolated { MenuBarGroup.shared.menuOpened(m) } }
