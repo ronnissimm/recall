@@ -188,6 +188,13 @@ import Foundation
         let next = [at(10, active: false, 0), at(11, active: false, 0), at(12, 0), at(14, 900), at(16, 900)]
         #expect(next == [false, false, false, false, true])
         #expect(m.end(now: 16) == 8)
+        // One that comes and goes during the call (a screen share's) says nothing after a drop.
+        var s = MeetingMove()
+        var said: [Bool] = []
+        for (t, active, pid) in [(0.0, true, 500), (2, true, 0), (4, false, 0), (6, false, 0), (8, true, 0), (10, true, 900), (12, true, 900)] as [(Double, Bool, pid_t)] {
+            said.append(s.check(active: active, tabs: .unknown, helper: pid, now: t))
+        }
+        #expect(!said.contains(true))
         // Started again with the sound never gone: the app's own doing.
         var n = MeetingMove()
         let own = [n.check(active: true, tabs: .unknown, helper: 500, now: 0), n.check(active: true, tabs: .unknown, helper: 900, now: 2),

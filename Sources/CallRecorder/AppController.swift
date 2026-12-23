@@ -536,9 +536,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
             // The tail goes with the other call: it may be filed for other people.
             let next = nextHeld
             nextHeld = nil
-            if let own = CallParts.Identity.meeting(currentMeetingURL) {
+            // (Only when it is sure: a drop with the next meeting's page in front may still be this call.)
+            if st.tabs == .gone || st.tabs == .behindTalking, let own = CallParts.Identity.meeting(currentMeetingURL) {
                 movedTo = (st.otherMeeting ?? "", meetingMove.rooms.union([own]), up + 60)
             }
+            Log.write("moved on: tabs \(st.tabs), meeting process \(meetingMove.helper) -> \(st.helper)")
             stopRecording(endNow: true, trimLast: max(0, min(up - meetingMove.end(now: up), 90))) {
                 self.pendingCandidate = call; self.candidateSeen = 1
                 self.nextHeld = next
@@ -546,7 +548,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
             }
             return
         }
-        if !meetingMove.unsure(now: up) { dropNextHeld() }
+        if meetingMove.letGo || !meetingMove.unsure(now: up) { dropNextHeld() }
         // Maybe another call's sound: kept in memory from here, for the start of its own recording.
         else if st.active, nextHeld == nil, !paused {
             let h = HeldCapture(key: call.key), cfg = config

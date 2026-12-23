@@ -98,6 +98,10 @@ struct MeetingMove {
         count > 0 || backAt.map { now - $0 <= (helper != 0 ? Self.helperAfterQuiet : Self.afterQuiet) } ?? false
     }
 
+    /// The microphone was let go for real (not a blip): what is held since the time before is this
+    /// call's own, and a next call starts after this.
+    var letGo: Bool { quiet >= 2 }
+
     /// Where this call ended, once `check` said the owner moved on: before the microphone was let
     /// go, when that was just before, else at the last check that found this meeting.
     func end(now: TimeInterval) -> TimeInterval {
@@ -124,8 +128,7 @@ struct MeetingMove {
         case .gone, .unknown: break
         }
         guard active else {   // quiet: the usual wait decides
-            // Not while the sound may be the next meeting's already (its waiting page, then the meeting).
-            if quiet == 0, !unsure(now: now) { beforeQuiet = lastOwn }
+            if quiet == 0, count == 0 { beforeQuiet = lastOwn }
             quiet += 1
             count = 0
             return false
@@ -141,7 +144,11 @@ struct MeetingMove {
             // Another process for the meeting after the sound stopped: another meeting. Without
             // that, only the app's own doing.
             if since(Self.helperAfterQuiet) || count > 0 { moved = true; window = Self.helperAfterQuiet } else { helper = now2 }
-        } else if helper == 0 { helper = now2 }
+        } else if helper == 0 || (now2 == 0 && !since(Self.helperAfterQuiet)) {
+            // Gone while the call goes on: not one that lasts as long as the meeting (a screen
+            // share's), so its next one says nothing.
+            helper = now2
+        }
         if moved, count == 0 { fromQuiet = since(window) }
         count = moved ? count + 1 : 0
         // The list from before the move is kept while it is being made sure of.
