@@ -2,10 +2,12 @@
 """Ask about your calls (All calls → Ask about these calls…): the owner's question about many calls,
 answered by their AI from those calls' notes on this Mac.
 
-  ask.py    stdin: {"question": "...", "calls": ["<call folder name>", …],
+  ask.py [claude-path]   (the AI the app named to the owner; without it, the one in the settings)
+            stdin: {"question": "...", "calls": ["<call folder name>", …],
                     "history": [{"question": "...", "answer": "..."}, …]}
             stdout: {"ok": true, "answer": "… [1] …", "sources": [{"n": 1, "call": "<folder name>"}],
-                     "read": calls whose notes were read, "of": calls that could be, "tokens": n}
+                     "read": calls whose notes were read, "of": calls that could be,
+                     "listed": how many of those the AI chose from, "tokens": n}
                     or {"ok": false, "answer": why}
 
 `calls` are the ones the owner sees in the list (their search and type filter), in its order. Left
@@ -170,6 +172,7 @@ def one(d):
     if done:
         body += "\n\nDone by this call:\n" + "\n".join(f"- {t}" for t in done)
     fence = body.replace("<<<", "‹‹‹").replace(">>>", "›››")
+    head = head.replace("<<<", "").replace(">>>", "")
     return {"line": (head + (f" | {said}" if said else "") + (f" | {'; '.join(subjects[:6])}" if subjects else ""))[:500],
             "head": head, "notes": fence}
 
@@ -210,14 +213,15 @@ def past(history):
     return "The conversation so far:\n\n" + "\n\n".join(out) + "\n\n" if out else ""
 
 
-def run(claude, model, system, user, seconds, spent):
-    """(answer, ok) of one run with no tools."""
+def run(claude, model, system, user, seconds, spent, quick=False):
+    """(answer, ok) of one run with no tools. `quick`: a small task, which Codex does with its fast
+    model (codex_shim.model_args reads one turn so)."""
     began = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="callrec-ask-") as work:   # an empty folder: nothing to read there
         try:
             r = subprocess.run([claude, "-p", "--model", model, "--system-prompt", system, *ai.no_tools(),
-                                "--setting-sources", "project", "--no-session-persistence", "--max-turns", "1",
-                                "--output-format", "json"],
+                                "--setting-sources", "project", "--no-session-persistence",
+                                "--output-format", "json"] + (["--max-turns", "1"] if quick else []),
                                cwd=work, env=ai.env(claude, CALLREC_ROLE="ask", CALLREC_PROMPT_STDIN="1", **ai.NO_MCP_ENV),
                                input=user, capture_output=True, text=True, timeout=seconds)
         except subprocess.TimeoutExpired:
@@ -254,15 +258,16 @@ def picked(text, n):
 
 
 def cited(answer, given):
-    """(answer, sources): the calls the answer names, numbered 1, 2… as they come; a number that is
-    no call's is taken out."""
+    """(answer, sources): the calls the answer names, numbered 1, 2… as they come. A number that is no
+    call's stays as written ("[2026]" in a draft)."""
     order = []
 
     def swap(m):
         out = ""
-        for x in re.findall(r"\d+", m.group(0)):
-            if not 1 <= int(x) <= len(given):
-                continue
+        numbers = re.findall(r"\d+", m.group(0))
+        if not all(1 <= int(x) <= len(given) for x in numbers):
+            return m.group(0)
+        for x in numbers:
             if int(x) not in order:
                 order.append(int(x))
             out += f"[{order.index(int(x)) + 1}]"
@@ -280,24 +285,26 @@ def answer(c, claude, inp):
     calls = load(c, inp.get("calls"))
     if not calls:
         return {"ok": False, "answer": "None of these calls has notes to read yet. Personal calls are never read."}
-    is_local = ai.openai(c) and codex_shim.local_requested(c)
+    is_local = ai.is_codex(claude) and codex_shim.local_requested(c)
     most, listed = (LOCAL_NOTES, LOCAL_LISTED) if is_local else (MOST_NOTES, MOST_LISTED)
     model = c.get("explainModel") if isinstance(c.get("explainModel"), str) and c.get("explainModel") else "sonnet"
     owner, spent = _owner(c), [0]
     ask = f"{past(inp.get('history'))}Today is {time.strftime('%A, %Y-%m-%d')}.\n\nThe question: {question}"
-    read = calls
+    most = max(most - len(ask), most // 4)   # a long conversation takes from the same room
+    read, listed_n = calls, len(calls)
     if len(fits(calls, most)) < len(calls):
         top = {x["call"] for x in most_like(calls, question)[:listed]}
         shown = [x for x in calls if x["call"] in top]   # back in the list's order
+        listed_n = len(shown)
         text, ok = run(claude, model, PICK.format(owner=owner, most=MOST_PICKED),
                        "The calls:\n<<<\n" + "\n".join(f"{i}. {x['line'].replace('<<<', '').replace('>>>', '')}" for i, x in enumerate(shown, 1))
-                       + f"\n>>>\n\n{ask}", LOCAL_TIME if is_local else PICK_TIME, spent)
+                       + f"\n>>>\n\n{ask}", LOCAL_TIME if is_local else PICK_TIME, spent, quick=True)
         if not ok and "signed out" in text:
             return {"ok": False, "answer": text}
         got = picked(text, len(shown)) if ok else None
         if got == []:
             return {"ok": True, "answer": "None of these calls looks related to that. Try other words, or a wider search.",
-                    "sources": [], "read": 0, "of": len(calls), "tokens": spent[0]}
+                    "sources": [], "read": 0, "of": len(calls), "listed": listed_n, "tokens": spent[0]}
         # A list that can't be read: the calls most like the question.
         read = fits([shown[i - 1] for i in got] if got else most_like(shown, question)[:MOST_PICKED], most)
         util.trace("ask", f"{len(calls)} calls, {len(shown)} listed, {len(got) if got else 0} picked, {len(read)} read")
@@ -305,12 +312,13 @@ def answer(c, claude, inp):
         read = [x for x in calls if x["call"] in chosen]   # newest first
     text, ok = run(claude, model, ANSWER.format(owner=owner, about=explain.about()),
                    "The calls' notes, newest first:\n\n"
-                   + "\n\n".join(f"Call {i}: {x['head']}\n<<<\n{x['notes']}\n>>>" for i, x in enumerate(read, 1))
+                   + "\n\n".join(f"Call {i}:\n<<<\n{x['head']}\n{x['notes']}\n>>>" for i, x in enumerate(read, 1))
                    + f"\n\n{ask}", LOCAL_TIME if is_local else ANSWER_TIME, spent)
     if not ok:
         return {"ok": False, "answer": text}
     text, sources = cited(text, read)
-    return {"ok": True, "answer": text, "sources": sources, "read": len(read), "of": len(calls), "tokens": spent[0]}
+    return {"ok": True, "answer": text, "sources": sources, "read": len(read), "of": len(calls), "listed": listed_n,
+            "tokens": spent[0]}
 
 
 def main():
@@ -320,7 +328,7 @@ def main():
     except ValueError:
         inp = None
     c = cfg.load()
-    claude = ai.path(c)
+    claude = sys.argv[1] if len(sys.argv) > 1 else ai.path(c)
     if not isinstance(inp, dict):
         out = {"ok": False, "answer": "Couldn't read the question."}
     elif not claude:

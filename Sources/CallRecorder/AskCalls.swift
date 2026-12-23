@@ -70,9 +70,10 @@ final class AskModel: ObservableObject {
                   let call = calls.first(where: { $0.dir.lastPathComponent == name }) else { return nil }
             return Source(n: n, call: call)
         }
-        let read = j["read"] as? Int ?? 0, of = j["of"] as? Int ?? 0, tokens = j["tokens"] as? Int ?? 0
+        let listed = j["listed"] as? Int ?? 0, read = j["read"] as? Int ?? 0, of = j["of"] as? Int ?? 0, tokens = j["tokens"] as? Int ?? 0
         return .success(Turn(question: question, answer: answer, sources: sources,
                              footnote: "Read the notes of \(read) of \(of) call\(of == 1 ? "" : "s")"
+                                 + (listed > 0 && listed < of ? ", chosen from the \(listed) closest to your question" : "")
                                  + (tokens > 0 ? " · \(CallUsage.short(tokens)) tokens" : "")))
     }
 
@@ -87,11 +88,12 @@ final class AskModel: ObservableObject {
         let run = Run()
         self.run = run
         Log.write("ask: a question about \(calls.count) call(s)")
+        let claude = AI.runPath()   // the one the sheet named (AI.reader)
         DispatchQueue.global(qos: .userInitiated).async {
             signal(SIGPIPE, SIG_IGN)   // a helper gone before it read: the write fails instead of ending the app
             let pipe = Pipe()
             // Longer than both of ask.py's runs together (a local model gets 10 minutes for each).
-            let r = Pipeline.run(script: "ask.py", timeout: 1260, stdin: pipe.fileHandleForReading) { p in
+            let r = Pipeline.run(script: "ask.py", args: [claude], timeout: 1260, stdin: pipe.fileHandleForReading) { p in
                 run.started(p)
                 try? pipe.fileHandleForReading.close()
                 try? pipe.fileHandleForWriting.write(contentsOf: input)
@@ -101,12 +103,13 @@ final class AskModel: ObservableObject {
                 guard self.run === run else { return }   // stopped meanwhile
                 self.run = nil
                 self.asking = ""
+                // Its steps: counts and how each run ended, never what was asked or answered.
+                for l in (r?.errText ?? "").split(separator: "\n") where l.contains(" ask[") { Log.write("ask: \(l.prefix(200))") }
                 switch Self.turn(question, r?.ok == true ? r?.out : nil, calls) {
                 case .success(let t): self.turns.append(t)
                 case .failure(let e):
                     self.error = e.text
                     if self.draft.isEmpty { self.draft = question }
-                    // The helper's own steps (counts and how the runs ended), never what was asked.
                     Log.warn("ask: no answer" + (r.map { ": exit \($0.status.map(String.init) ?? "stopped")" } ?? ""))
                 }
             }

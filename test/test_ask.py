@@ -41,7 +41,7 @@ def ai_says(monkeypatch):
     """Answers each run in turn; keeps (system, user) of each."""
     runs, answers = [], []
 
-    def run(claude, model, system, user, seconds, spent):
+    def run(claude, model, system, user, seconds, spent, quick=False):
         runs.append((system, user))
         spent[0] += 10
         a = answers.pop(0)
@@ -87,11 +87,11 @@ def test_few_calls_are_all_read_in_one_run(setup, ai_says):
     assert len(runs) == 1
     system, user = runs[0]
     assert "Dana Levi" in system
-    assert "Call 1: 2026-12-01 | b | discovery | with Sam" in user and "Call 2: 2026-12-01 | a" in user
+    assert "Call 1:\n<<<\n2026-12-01 | b | discovery | with Sam" in user and "Call 2:\n<<<\n2026-12-01 | a" in user
     assert "Done by this call:\n- Send the deck" in user
     assert user.count(">>>") == 2, "a call's notes can't close their own fence"
-    # Numbered as they come in the answer; a number that is no call's goes.
-    assert out == {"ok": True, "answer": "They want SSO [1]. Price is fine [2][1], not .", "read": 2, "of": 2, "tokens": 10,
+    # Numbered as they come in the answer; a number that is no call's stays.
+    assert out == {"ok": True, "answer": "They want SSO [1]. Price is fine [2][1], not [9].", "read": 2, "of": 2, "listed": 2, "tokens": 10,
                    "sources": [{"n": 1, "call": "a"}, {"n": 2, "call": "b"}]}
 
 
@@ -105,7 +105,7 @@ def test_many_calls_are_picked_from_a_list_first(setup, ai_says, monkeypatch):
     answers += ['Here: {"read": [7, 3, 3, 99, "2"]}', "Yes [2]."]
     out = ask.answer(c, "claude", {"question": "Who?", "calls": names})
     assert "x" * 50 not in runs[0][1] and "3. 2026-12-01 | c2" in runs[0][1]
-    assert "Call 1: 2026-12-01 | c2" in runs[1][1] and "Call 2: 2026-12-01 | c6" in runs[1][1]
+    assert "Call 1:\n<<<\n2026-12-01 | c2" in runs[1][1] and "Call 2:\n<<<\n2026-12-01 | c6" in runs[1][1]
     assert out["sources"] == [{"n": 1, "call": "c6"}] and (out["read"], out["of"], out["tokens"]) == (2, 9, 20)
     # Nothing fits: said so, with no second run.
     answers.append('{"read": []}')
@@ -181,6 +181,7 @@ def test_main_always_answers_in_json(setup, monkeypatch, capsys):
     import io
     monkeypatch.setattr(ask.ai, "stop_with_children", lambda: None)
     monkeypatch.setattr(ask.ai, "path", lambda c: "")
+    monkeypatch.setattr(sys, "argv", ["ask.py"])
     for text in ("not json", "[]", '{"question": "Who?", "calls": []}'):
         monkeypatch.setattr(sys, "stdin", io.StringIO(text))
         ask.main()

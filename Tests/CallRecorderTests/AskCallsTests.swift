@@ -17,10 +17,10 @@ import Foundation
 
     @MainActor @Test func theAnswerNamesItsCalls() throws {
         let calls = AskScope([entry("a"), entry("b")]).calls
-        let out = Data(#"{"ok":true,"answer":"SSO [1].","sources":[{"n":1,"call":"b"},{"n":2,"call":"../x"}],"read":2,"of":9,"tokens":0}"#.utf8)
+        let out = Data(#"{"ok":true,"answer":"SSO [1].","sources":[{"n":1,"call":"b"},{"n":2,"call":"../x"}],"read":2,"of":9,"listed":5,"tokens":0}"#.utf8)
         let turn = try AskModel.turn("What?", out, calls).get()
         #expect(turn.answer == "SSO [1]." && turn.sources == [.init(n: 1, call: calls[1])])
-        #expect(turn.footnote == "Read the notes of 2 of 9 calls")
+        #expect(turn.footnote == "Read the notes of 2 of 9 calls, chosen from the 5 closest to your question")
         // Sent with the next question.
         let input = try #require(AskModel.input("And?", calls, [turn]))
         let j = try #require(try JSONSerialization.jsonObject(with: input) as? [String: Any])
