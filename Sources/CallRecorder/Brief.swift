@@ -1,6 +1,76 @@
 import AppKit
 import EventKit
 
+/// What the owner added for one meeting's brief (Home → Next call → Add context…): "they just raised
+/// a round", "ask about the pilot". Kept in memory only, for that one occurrence and for the AI it was
+/// written for, until shortly after the meeting starts or the app quits. Main thread only.
+final class BriefContext: ObservableObject {
+    static let shared = BriefContext()
+
+    struct Item {
+        let key: String
+        let ids: Set<String>
+        let start: Date
+        var reader: String
+        var text: String
+        /// What the last brief started for this meeting was given; nil: none started yet.
+        var given: String?
+    }
+    @Published private(set) var items: [Item] = []
+
+    /// How long after the start it is kept: a brief written when the recording starts still uses it.
+    static let keptAfterStart: TimeInterval = 15 * 60
+
+    /// By the event's key (it holds the start), or by its start and link: the same meeting in the
+    /// other calendar.
+    private func index(_ key: String, _ ids: Set<String>) -> Int? {
+        items.firstIndex { $0.key == key } ?? items.firstIndex { !$0.ids.isDisjoint(with: ids) }
+    }
+
+    /// The text for this meeting; "" when there is none, or it was written for another AI (`reader`,
+    /// AI.reader): the owner chose who reads it.
+    func text(key: String, ids: Set<String>, reader: String) -> String {
+        guard let i = index(key, ids), items[i].reader == reader else { return "" }
+        return items[i].text
+    }
+
+    /// Saves the text ("" takes it away). True when a brief already started for this meeting didn't
+    /// have it, so it has to be written again.
+    @discardableResult
+    func save(_ text: String, for call: NextCall, reader: String, briefStarted: Bool) -> Bool {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let i = index(call.key, call.ids) {
+            items[i].text = clean
+            items[i].reader = reader
+            if clean.isEmpty, (items[i].given ?? "").isEmpty { items.remove(at: i); return false }
+        } else {
+            guard !clean.isEmpty else { return false }
+            items.append(Item(key: call.key, ids: call.ids, start: call.start, reader: reader, text: clean,
+                              given: briefStarted ? "" : nil))
+        }
+        return isOutdated(key: call.key, ids: call.ids, reader: reader)
+    }
+
+    /// A brief for this meeting was started with what text(key:ids:reader:) gives now.
+    func started(key: String, ids: Set<String>, reader: String) {
+        guard let i = index(key, ids) else { return }
+        items[i].given = text(key: key, ids: ids, reader: reader)
+        if items[i].text.isEmpty { items.remove(at: i) }   // taken away, and the brief has it no more
+    }
+
+    /// The last brief started for this meeting was given another text than there is now.
+    func isOutdated(key: String, ids: Set<String>, reader: String) -> Bool {
+        guard let i = index(key, ids), let given = items[i].given else { return false }
+        return given != text(key: key, ids: ids, reader: reader)
+    }
+
+    func expire(at now: Date) {
+        if items.contains(where: { $0.start.addingTimeInterval(Self.keptAfterStart) <= now }) {
+            items.removeAll { $0.start.addingTimeInterval(Self.keptAfterStart) <= now }
+        }
+    }
+}
+
 /// The brief: when a call starts recording, a card in the top-right corner says who it is with,
 /// what their company does, why the meeting was set, what was said last time, what is still open on
 /// both sides and what to raise, in short sections. The app finds
@@ -52,6 +122,12 @@ extension AppController {
                     self.linkEarlierPart(rec)   // the same meeting rejoined: one call
                     guard briefOn else { return }
                     if rejoined { Log.write("brief: the owner rejoined this meeting; not shown again"); return }
+                    var payload = payload
+                    // What the owner added on Home, for when the brief is written now.
+                    if let event {
+                        let added = BriefContext.shared.text(key: event.key, ids: event.ids, reader: AI.reader)
+                        if !added.isEmpty { payload["context"] = added }
+                    }
                     // Written ahead (briefAheadMinutes): shown now, or as soon as it is done.
                     // (The same meeting may have been written from the other calendar: by its start and link.)
                     let written = event.flatMap { e in self.briefsAhead[e.key] ?? self.briefsAhead.values.first { !$0.ids.isDisjoint(with: e.ids) } }
@@ -69,7 +145,9 @@ extension AppController {
                             Log.call(dir, "brief: written ahead, shown before the recording started; kept for it")
                             return
                         }
-                        if self.showAhead(written, payload: payload, dir: dir, rec: rec) { return }
+                        // Its context changed too late for it to be written again before the start.
+                        let outdated = written.done && BriefContext.shared.isOutdated(key: written.key, ids: written.ids, reader: AI.reader)
+                        if !outdated, self.showAhead(written, payload: payload, dir: dir, rec: rec) { return }
                     }
                     // Written now: never again ahead for the same meeting.
                     if let key, let event, written == nil {
@@ -276,6 +354,7 @@ extension AppController {
     /// folder (brief/ahead) and is shown when Join is pressed, when the meeting's recording starts or
     /// at its start (showUnrecorded); it is deleted once the meeting is over.
     func prepareBriefs() {
+        BriefContext.shared.expire(at: Date())
         showUnrecorded()
         guard Date().timeIntervalSince(briefAheadLook) >= 30 else { return }
         briefAheadLook = Date()
@@ -403,6 +482,9 @@ extension AppController {
         let id = UUID().uuidString
         let inURL = work.appendingPathComponent("\(id).json"), out = ahead.appendingPathComponent("\(id).json")
         var input = m.input
+        let reader = AI.reader
+        let added = BriefContext.shared.text(key: m.key, ids: m.ids, reader: reader)
+        if !added.isEmpty { input["context"] = added }
         if case .recording = state { input["recording"] = true }   // no Chrome tab during a call
         guard let data = try? JSONSerialization.data(withJSONObject: input),
               PrivateFile.write(data, to: inURL) else { return }
@@ -419,6 +501,13 @@ extension AppController {
                 if self.briefAheadProcess === proc { self.briefAheadProcess = nil }
                 self.briefsAhead[key]?.done = true
                 if proc.terminationStatus != 0 { Log.error("brief ahead: brief.py exited \(proc.terminationStatus) (its steps and error: brief.log)") }
+                // The owner added or changed its context meanwhile: written again with it.
+                if let a = self.briefsAhead[key], proc.terminationReason == .exit, !a.shown, let start = a.start, Date() < start,
+                   BriefContext.shared.isOutdated(key: key, ids: a.ids, reader: AI.reader) {
+                    self.writeAheadAgain(key)
+                    Log.write("brief ahead: its context changed; writing it again")
+                    return
+                }
                 // Not written (brief.py failed, Claude took too long or didn't answer): written once
                 // more at the next look (30 s), so it is still ready for Join and the meeting's start
                 // rather than only once the recording starts.
@@ -429,15 +518,14 @@ extension AppController {
                                        || self.briefAheadRetried.values.contains { !$0.ids.isDisjoint(with: a.ids) },
                                    shown: a.shown, start: a.start, now: Date()) {
                     self.briefAheadRetried[key] = (a.end, a.ids)
-                    try? FileManager.default.removeItem(at: a.file)
-                    self.briefsAhead[key] = nil
-                    self.briefAheadLook = .distantPast
+                    self.writeAheadAgain(key)
                     Log.warn("brief ahead: not written; trying once more")
                 }
             }
         }
         do {
             try p.run()
+            BriefContext.shared.started(key: m.key, ids: m.ids, reader: reader)
             briefAheadProcess = p
             briefsAhead[key] = BriefAhead(key: key, file: out, end: m.end, ids: m.ids, start: m.start, linked: m.linked)
             Log.write("brief ahead: writing for a meeting that ends \(m.end) (its steps: brief[\(p.processIdentifier)] in brief.log)")
@@ -446,6 +534,14 @@ extension AppController {
             try? errors?.close()
             try? fm.removeItem(at: inURL)
         }
+    }
+
+    /// The brief written ahead for this meeting goes, and is written again at the next look (now).
+    func writeAheadAgain(_ key: String) {
+        guard let a = briefsAhead[key] else { return }
+        try? FileManager.default.removeItem(at: a.file)
+        briefsAhead[key] = nil
+        briefAheadLook = .distantPast
     }
 
     /// Whether a brief written ahead that came out with nothing to show is written once more: not

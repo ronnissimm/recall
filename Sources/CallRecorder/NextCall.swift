@@ -174,6 +174,17 @@ extension AppController {
         Log.write("brief: the next meeting's brief opened from Home or the menu")
     }
 
+    /// Add context… on Home's Next call card: what the owner wrote for this meeting's brief ("" takes it
+    /// away). One already written is written again with it; one being written, once it is done.
+    func setBriefContext(_ text: String, for n: NextCall) {
+        let ahead = aheadBrief(n)
+        guard BriefContext.shared.save(text, for: n, reader: AI.reader, briefStarted: ahead != nil),
+              let a = ahead, a.done, n.start > Date() else { return }   // started: the recording's own brief takes it
+        if nextBriefKey == a.key { nextBriefPanel?.dismiss(); nextBriefPanel = nil }
+        writeAheadAgain(a.key)
+        Log.write("brief ahead: its context changed; writing it again")
+    }
+
     /// Join the next meeting: its link, as the Join card opens it.
     func joinNextCall() {
         guard let n = nextCall(), let u = n.opening else { return }

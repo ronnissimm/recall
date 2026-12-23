@@ -58,6 +58,8 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
         /// The next meeting with someone else on it (NextCall.swift), its brief, and Join.
         var nextCall: () -> NextCall?
         var showNextBrief: () -> Void
+        /// What the owner adds for that meeting's brief (BriefContext).
+        var setBriefContext: (String, NextCall) -> Void
         var joinNextCall: () -> Void
     }
     /// Written when the first run is finished ("Done"): the window then

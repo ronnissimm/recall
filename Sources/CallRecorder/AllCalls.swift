@@ -29,16 +29,22 @@ enum CallSearch {
         for n in names {
             if cancelled() { return nil }
             let d = root.appendingPathComponent(n, isDirectory: true)
-            // As CallItem.load: a call folder, not a later part (.merged) or a short call kept for a rejoin.
-            guard fm.fileExists(atPath: d.appendingPathComponent("meta.json").path),
-                  !fm.fileExists(atPath: d.appendingPathComponent(".merged").path),
-                  !fm.fileExists(atPath: d.appendingPathComponent(".short").path) else { continue }
-            out.append(entry(CallItem.item(d, live: live, autoProcess: autoProcess, filing: filing)))
+            if let row = readCall(d, refreshing: false, live: live, autoProcess: autoProcess, filing: filing) {
+                out.append(row)
+            }
         }
         return out
     }
 
-    static func entry(_ call: CallItem) -> Entry {
+    /// One row, read again (`refreshing`) or for the first time; nil when it isn't a call to list (any more).
+    static func readCall(_ d: URL, refreshing: Bool, live: URL?, autoProcess: Bool,
+                         filing: (URL) -> Bool) -> Entry? {
+        // A row already shown stays while a rejoin is decided (.short).
+        guard CallItem.isCallFolder(d, short: refreshing) else { return nil }
+        return entry(CallItem.item(d, live: live, autoProcess: autoProcess, filing: filing))
+    }
+
+    private static func entry(_ call: CallItem) -> Entry {
         func json(_ n: String) -> [String: Any] {
             // At most 2 MB, and not through a link (as CallUsage reads usage.jsonl).
             let u = call.id.appendingPathComponent(n)
@@ -126,6 +132,7 @@ struct AllCallsView: View {
     /// Bumped by each full read: a row refresh begun before it doesn't write older rows back.
     @State private var generation = 0
     @State private var refreshing = false
+    @State private var asking: AskScope?
 
     /// What makes the whole list read again: a call added or one of Home's newest changing, a type
     /// or place change starting or ending, another recordings folder. Older rows on screen are read
@@ -164,9 +171,19 @@ struct AllCallsView: View {
                 } else if found.isEmpty {
                     Card { Note("No call matches. Try fewer words, or All types.") }
                 } else {
-                    Text(found.count == entries.count ? "\(found.count) call\(found.count == 1 ? "" : "s")"
-                         : "\(found.count) of \(entries.count) calls")
-                        .font(.callout).foregroundStyle(.secondary)
+                    HStack {
+                        Text(found.count == entries.count ? "\(found.count) call\(found.count == 1 ? "" : "s")"
+                             : "\(found.count) of \(entries.count) calls")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        let ready = AskScope(found)
+                        Button { asking = ready } label: {
+                            Label(found.count == entries.count ? "Ask about your calls…" : "Ask about these calls…", systemImage: "text.bubble")
+                        }
+                        .disabled(ready.calls.isEmpty)
+                        .help(ready.calls.isEmpty ? "None of these calls has notes to ask about yet."
+                              : "Ask a question and get an answer from these calls' notes. Search or pick a type first to ask about fewer.")
+                    }
                     VStack(spacing: 0) {
                         let page = Array(found.prefix(shown))
                         ForEach(page) { e in
@@ -196,6 +213,7 @@ struct AllCallsView: View {
         .onChange(of: shown) { _, _ in watchVisible() }
         .onReceive(model.refreshed) { refreshVisible() }
         .onDisappear { model.watchedCalls = [] }
+        .sheet(item: $asking) { AskSheet(model: model, scope: $0) }
         .task(id: Reload(calls: newest, refiling: model.refiling.union(model.refilingElsewhere), folder: model.folder)) {
             // Read off the main thread (a folder with years of calls); the list shown stays until
             // then, and a read that is no longer wanted (the folder changed again) stops early.
@@ -242,10 +260,9 @@ struct AllCallsView: View {
                 let auto = Config.peek().autoProcess
                 var out: [URL: CallSearch.Entry?] = [:]
                 for d in ids {
-                    let fm = FileManager.default
-                    let gone = !fm.fileExists(atPath: d.appendingPathComponent("meta.json").path)
-                        || fm.fileExists(atPath: d.appendingPathComponent(".merged").path)
-                    out[d] = gone ? .some(nil) : CallSearch.entry(CallItem.item(d, live: live, autoProcess: auto, filing: isFiling))
+                    let row = CallSearch.readCall(d, refreshing: true, live: live,
+                                                  autoProcess: auto, filing: isFiling)
+                    out.updateValue(row, forKey: d) // Keep nil so the stale row is removed.
                 }
                 return out
             }.value

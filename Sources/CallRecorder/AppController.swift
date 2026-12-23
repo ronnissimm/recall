@@ -365,6 +365,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         },
         nextCall: { [weak self] in self?.nextCall() },
         showNextBrief: { [weak self] in self?.showNextBrief() },
+        setBriefContext: { [weak self] text, n in self?.setBriefContext(text, for: n) },
         joinNextCall: { [weak self] in self?.joinNextCall() }))
     @MainActor @objc func showWelcome() { welcome.show() }
 

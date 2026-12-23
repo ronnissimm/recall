@@ -337,10 +337,7 @@ extension AppController {
         let sub = NSMenu()
         let fm = FileManager.default
         let dirs = ((try? fm.contentsOfDirectory(at: config.recordingsURL, includingPropertiesForKeys: nil)) ?? [])
-            // A later part of a call the owner rejoined (.merged) is that call: no line of its own.
-            .filter { fm.fileExists(atPath: $0.appendingPathComponent("meta.json").path)
-                && !fm.fileExists(atPath: $0.appendingPathComponent(".merged").path)
-                && !fm.fileExists(atPath: $0.appendingPathComponent(".short").path) }
+            .filter { CallItem.isCallFolder($0) }   // as Home lists them
             .sorted { $0.lastPathComponent > $1.lastPathComponent }.prefix(10)
         for d in dirs {
             let has = { (n: String) in fm.fileExists(atPath: d.appendingPathComponent(n).path) }

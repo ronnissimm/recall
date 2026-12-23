@@ -17,6 +17,7 @@ Notion and lookup tools, so:
   - Otherwise only what anyone on the team may see: who they are (the lines before the first
     section) and what their company does ("Company: " lines, from the web). Never how they met,
     why the meeting was set, a deal, open items or points to raise.
+A brief the owner added their own context to gives such a page nothing.
 Personal calls get none, and neither does a call with no brief.
 
 Only the filing session reads prep.md, never the analysis session, whose follow-up draft goes to the
@@ -30,6 +31,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import brief  # noqa: E402
 import cfg  # noqa: E402
 import history  # noqa: E402
 import util  # noqa: E402
@@ -55,6 +57,12 @@ def brief_lines(text):
     if lines and lines[-1].startswith("Checked: "):
         lines = lines[:-1]
     return lines
+
+
+def has_own_context(text):
+    """The brief was written with something the owner added on Home, as its last line says."""
+    last = ([l for l in (text or "").splitlines() if l.strip()] or [""])[-1]
+    return last.startswith("Checked: ") and brief.OWN_CONTEXT in last[len("Checked: "):].split(", ")
 
 
 # The brief's other labels: never the first line of a team page.
@@ -109,7 +117,9 @@ def build(d, c=None):
     wider_personal = personal not in (None, "private", "local") or bool(route["dest"].get("personal"))
     whole = not places and not dests and not wider_personal
     if not whole:
-        lines = team_part(lines)
+        # What the owner typed for this brief alone (brief.add_context) can be in any of its lines,
+        # whatever the model was told: nothing of it goes where others read.
+        lines = [] if has_own_context(text) else team_part(lines)
         if not lines:
             return ""
     # Its "## " sections become "### " under the page's "## Before the call".

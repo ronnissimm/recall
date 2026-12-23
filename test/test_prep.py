@@ -37,6 +37,16 @@ def config(tmp_path, **kw):
     return {"ownerName": "Dana", "recordingsDir": str(tmp_path / "calls"), **kw}
 
 
+def test_a_brief_with_the_owners_own_context_never_reaches_the_team(tmp_path, monkeypatch):
+    own = BRIEF.replace("web search\n", "web search, your context\n")
+    d = setup(tmp_path, monkeypatch, own)
+    team = {"notionCallsURL": TEAM}
+    assert prep.build(d, config(tmp_path, **team)) == ""
+    assert "### About" in prep.build(d, config(tmp_path, privateNotionURL=PRIV))
+    d = setup(tmp_path, monkeypatch)
+    assert "Company: Theirs" in prep.build(d, config(tmp_path, **team))
+
+
 def test_owner_only_notes_get_the_whole_brief(tmp_path, monkeypatch):
     d = setup(tmp_path, monkeypatch)
     text = prep.build(d, config(tmp_path, privateNotionURL=PRIV))

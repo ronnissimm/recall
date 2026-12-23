@@ -38,6 +38,13 @@ enum AI {
     static var isOpenAI: Bool { provider == .openai }
     /// What messages call it: "Claude" or "Codex".
     static var name: String { isOpenAI ? "Codex" : "Claude" }
+    /// Who reads what is sent, for a line that says so: "Claude", "OpenAI (Codex)" or "your local model"
+    /// (`localModel`, run through Codex).
+    static var reader: String {
+        guard isOpenAI else { return "Claude" }
+        let local = (settings()["localModel"] as? String) ?? ""
+        return local.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "OpenAI (Codex)" : "your local model"
+    }
     /// The program: "Claude Code" or "Codex".
     static var cli: String { isOpenAI ? "Codex" : "Claude Code" }
     /// Where its account is: "claude.ai" or "ChatGPT".

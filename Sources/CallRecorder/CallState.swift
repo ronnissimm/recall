@@ -120,16 +120,22 @@ struct CallItem: Identifiable, Equatable {
                      filing: (URL) -> Bool = { _ in false }) -> [CallItem] {
         let fm = FileManager.default
         let names = ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted(by: >)
-        // A later part of a call the owner rejoined (.merged) is shown as that call, not a row of its own.
         let dirs = names.lazy.map { root.appendingPathComponent($0, isDirectory: true) }
-            .filter { fm.fileExists(atPath: $0.appendingPathComponent("meta.json").path)
-                && !fm.fileExists(atPath: $0.appendingPathComponent(".merged").path)
-                // A short call kept only in case it is rejoined (.short): not a call yet.
-                && !fm.fileExists(atPath: $0.appendingPathComponent(".short").path) }
+            .filter { isCallFolder($0) }
             .prefix(limit)
         return Array(dirs).map { d in
             item(d, live: live, autoProcess: autoProcess, filing: filing)
         }
+    }
+
+    /// Whether `d` is a call to list. Not a link to a folder somewhere else (its calls aren't in this
+    /// folder), not a later part of a call the owner rejoined (.merged: shown as that call), and not a
+    /// short call kept only in case it is rejoined (.short: not a call yet), unless `short`.
+    static func isCallFolder(_ d: URL, short: Bool = false) -> Bool {
+        let fm = FileManager.default
+        guard (try? fm.attributesOfItem(atPath: d.path))?[.type] as? FileAttributeType == .typeDirectory else { return false }
+        func has(_ n: String) -> Bool { fm.fileExists(atPath: d.appendingPathComponent(n).path) }
+        return has("meta.json") && !has(".merged") && (short || !has(".short"))
     }
 
     private static let iso = ISO8601DateFormatter()
