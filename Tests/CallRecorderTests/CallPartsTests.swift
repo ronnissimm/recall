@@ -60,6 +60,7 @@ import Foundation
         func id(_ title: String, url: String = "") -> ID { var i = ev("e1", url: url); i.title = title; return i }
         #expect(!id("Meet - Design review").same(as: id("Meet – Weekly sync 🔊", url: meet), gap: 30))
         #expect(id("Meet - Weekly sync").same(as: id("Meet – Weekly sync 🔊", url: meet), gap: 30))
+        #expect(id("Meet - Weekly sync - Google Chrome").same(as: id("Meet – Weekly sync", url: meet), gap: 30))
         // A code tells nothing (the title goes from the code to the name), nor another service's title.
         #expect(id("Meet - abc-defg-hij").same(as: id("Meet - Weekly sync"), gap: 30))
         #expect(id("Zoom Meeting").same(as: id("Zoom Meeting"), gap: 30))

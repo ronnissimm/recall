@@ -19,8 +19,9 @@ struct MeetingMove {
 
     /// Seconds after the microphone came back in which another meeting's tab in front means that
     /// one took it. Later, the owner may only be looking at the next meeting's page.
-    static let afterQuiet: TimeInterval = 30
-    /// Checks in a row (about 2 s apart) that must agree.
+    static let afterQuiet: TimeInterval = 10
+    /// Checks in a row (about 2 s apart) that must agree. The browser's answers are kept for a few
+    /// seconds, so after the first one it must be asked anew (CallDetector.forgetTabs).
     static let checks = 2
 
     /// The meeting's own tab was seen during this recording: only then does its absence say
@@ -35,11 +36,17 @@ struct MeetingMove {
     /// `fronts` asks the browser (slow): only when another meeting's tab is open.
     static func tabs(of meeting: String?, open: [String], fronts: () -> [String]?) -> Tabs {
         guard let meeting else { return .unknown }
-        let all = open.compactMap(CallParts.Identity.meeting)
+        let all = open.compactMap { CallParts.Identity.meeting($0) }
         let other = all.contains { $0 != meeting }
         guard all.contains(meeting) else { return other ? .gone : .unknown }
-        guard other, let f = fronts()?.compactMap(CallParts.Identity.meeting) else { return .open }
+        guard other, let f = fronts()?.compactMap({ CallParts.Identity.meeting($0) }) else { return .open }
         return !f.contains(meeting) && f.contains { $0 != meeting } ? .behind : .open
+    }
+
+    /// Whether what is in front matters at this check: only just after the microphone was let go
+    /// (asking means walking every window of the browser).
+    func needsFront(now: TimeInterval) -> Bool {
+        wasQuiet || count > 0 || backAt.map { now - $0 <= Self.afterQuiet } ?? false
     }
 
     /// One check of the recording. True: the owner is in another meeting now. While `count` isn't 0

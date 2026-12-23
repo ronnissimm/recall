@@ -425,6 +425,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
             guard !checking else { return }
             checking = true
             let cfg = config, address = currentMeetingURL, suppressed = suppressedKeys
+            let askFront = meetingMove.needsFront(now: ProcessInfo.processInfo.systemUptime)
             DispatchQueue.global(qos: .userInitiated).async {
                 guard let call else {
                     // A manual recording stops only by hand, or when a call that must be asked about starts.
@@ -432,7 +433,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                     DispatchQueue.main.async { self.checking = false; self.handleManual(started, interruptedBy: ask) }
                     return
                 }
-                let st = CallDetector.status(of: call, meetingURL: address, suppressed: suppressed, config: cfg)
+                let st = CallDetector.status(of: call, meetingURL: address, suppressed: suppressed, askFront: askFront, config: cfg)
                 DispatchQueue.main.async { self.checking = false; self.handleRecording(call, started, st) }
             }
         }
@@ -515,10 +516,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         // stays there while it is being made sure of), and the other is recorded as its own call.
         if meetingMove.check(active: st.active, tabs: st.tabs, now: up) {
             if case .recording(_, _, let d, _) = state { Log.call(d, "call ended: \(call.service) (the owner went on to another meeting, \(Int(Date().timeIntervalSince(started))) s total)") }
-            stopRecording()
+            // The other call was seen by these checks: one look more and it is recorded.
+            stopRecording { self.pendingCandidate = call; self.candidateSeen = 1 }
             return
         }
-        if st.active, meetingMove.count > 0 { return }
+        if st.active, meetingMove.count > 0 {
+            CallDetector.forgetTabs()   // made sure of with a new answer, not the same one again
+            quietChecks = 0
+            quietSince = nil
+            return
+        }
         if st.active {
             lastActive = Date()
             lastActiveUptime = up

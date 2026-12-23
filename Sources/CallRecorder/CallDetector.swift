@@ -306,6 +306,8 @@ enum CallDetector {
 
     private static var urlCache: [String: (Date, [String])] = [:]
     private static var frontCache: [pid_t: (Date, [String]?)] = [:]
+    /// The next look asks the browser for its tabs again instead of using the last answer.
+    static func forgetTabs() { scriptQ.async { urlCache = [:]; frontCache = [:] } }
     /// NSAppleScript is not thread-safe: every script runs on this one queue.
     private static let scriptQ = DispatchQueue(label: "callrecorder.applescript")
 
@@ -524,8 +526,10 @@ enum CallDetector {
 
     /// May run AppleScript against the browser: call it off the main thread.
     /// `meetingURL`: the call's address, once known. `suppressed`: calls the owner stopped or
-    /// skipped (never the call they went on to: it won't be recorded).
-    static func status(of call: DetectedCall, meetingURL: String = "", suppressed: Set<String> = [], config: Config, in world: World = .now()) -> Status {
+    /// skipped (never the call they went on to: it won't be recorded). `askFront`: whether to ask the
+    /// browser what is in front (MeetingMove.needsFront).
+    static func status(of call: DetectedCall, meetingURL: String = "", suppressed: Set<String> = [], askFront: Bool = true,
+                       config: Config, in world: World = .now()) -> Status {
         let procs = world.procs
         var st = Status(shortGrace: call.ask)
         if let (key, name) = askAppInCall(procs, config: config), key != call.key { st.interruptedBy = name }
@@ -542,7 +546,7 @@ enum CallDetector {
             st.shortGrace = askTabOpen(titles: titles, tabs: world.tabs(call.ownerPID), config: config)
         }
         if st.active, call.isBrowser, let meeting = CallParts.Identity.meeting(meetingURL) {
-            st.tabs = MeetingMove.tabs(of: meeting, open: world.tabs(call.ownerPID)) { world.frontTabs(call.ownerPID) }
+            st.tabs = MeetingMove.tabs(of: meeting, open: world.tabs(call.ownerPID)) { askFront ? world.frontTabs(call.ownerPID) : nil }
         }
         if !st.active {
             // Not this app under another of its ids (Zoom's helper, Safari's web process).

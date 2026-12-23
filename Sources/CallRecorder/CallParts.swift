@@ -80,8 +80,8 @@ enum CallParts {
             if link && sameEvent(o) { return true }
             if link { return gap <= CallParts.sameLinkGap }
             // Only the event says so, and it may have been picked by the call's service alone: not
-            // when the two windows name two different meetings.
-            if let x = Self.meetName(title), let y = Self.meetName(o.title), x != y { return false }
+            // when the two windows name two different meetings (the browser may add its own name after one).
+            if let x = Self.meetName(title), let y = Self.meetName(o.title), !x.hasPrefix(y), !y.hasPrefix(x) { return false }
             return sameEvent(o) && !app.isEmpty && app == o.app && gap <= CallParts.sameLinkGap
         }
 

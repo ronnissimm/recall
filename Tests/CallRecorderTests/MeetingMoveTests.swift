@@ -58,6 +58,21 @@ import Foundation
         #expect(m.count == 0)
     }
 
+    // The browser is asked what is in front only when that can matter.
+    @Test func frontIsAskedForOnlyJustAfterQuiet() {
+        var m = MeetingMove()
+        _ = m.check(active: true, tabs: .open, now: 0)
+        #expect(!m.needsFront(now: 2))
+        _ = m.check(active: false, tabs: .unknown, now: 2)
+        #expect(m.needsFront(now: 4))
+        _ = m.check(active: true, tabs: .open, now: 4)
+        #expect(m.needsFront(now: 6) && !m.needsFront(now: 20))
+        let meet = DetectedCall(key: chrome, service: "Google Meet", title: "Meet - Weekly sync", ownerPID: 30, isBrowser: true)
+        let w = world([(chrome, true, true)], open: [a, b], fronts: [b])
+        #expect(CallDetector.status(of: meet, meetingURL: a, askFront: true, config: Config(), in: w).tabs == .behind)
+        #expect(CallDetector.status(of: meet, meetingURL: a, askFront: false, config: Config(), in: w).tabs == .open)
+    }
+
     func world(_ procs: [(String, Bool, Bool)], titles: [(String, String)] = [], open: [String] = [], fronts: [String]? = nil) -> CallDetector.World {
         let pids: [String: pid_t] = [chrome: 30, zoom: 10]
         return CallDetector.World(
