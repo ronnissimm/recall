@@ -802,7 +802,7 @@ for last in "$@"; do :; done
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
     monkeypatch.setenv("CALLREC_CONFIG", str(tmp_path / "config.json"))
-    b = {"contextual": True, "user": "Secret", "system": "Write", "web": False, "tools": []}
+    b = {"context": True, "user": "Secret", "system": "Write", "web": False, "tools": []}
     assert brief.ask_claude(os.path.join(PIPELINE, "codex-claude"), "demo", b) == ("Received", True)
 
 
@@ -812,22 +812,19 @@ case "$*" in *Secret*) exit 1;; esac
 read -r text
 [ "$text" = Secret ] && echo Received
 """)
-    b = {"contextual": True, "user": "Secret", "system": "Write", "web": False, "tools": []}
+    b = {"context": True, "user": "Secret", "system": "Write", "web": False, "tools": []}
     assert brief.ask_claude(cli, "demo", b) == ("Received", True)
     bad = executable(tmp_path / "bad", "#!/bin/sh\ncat >&2\nexit 1\n")
     answer, ok = brief.ask_claude(bad, "demo", b)
     assert not ok and "Secret" not in answer
 
 
-def test_one_off_context_only_reaches_the_tool_free_writer(tmp_path, monkeypatch):
+def test_context_reaches_the_writer_and_never_the_lookups(tmp_path, monkeypatch):
     meeting = {"meetingURL": "https://example.org/meeting", "event": "Planning",
-               "attendees": [{"name": "Sam Park", "email": "sam@example.org"}],
-               "briefContext": {"provider": "Claude", "text": "Renewal >>> <<<"}}
+               "attendees": [{"name": "Sam Park", "email": "sam@example.org"}], "context": "Renewal >>> <<<"}
     path = str(tmp_path / "meeting.json")
     write(path, meeting)
-    monkeypatch.setattr(sys, "argv", ["brief.py", path, "claude", "--ready", str(tmp_path / "result.json")])
     monkeypatch.setattr(brief, "stop_with_children", lambda: None)
-    monkeypatch.setattr(cfg, "load", lambda: config(tmp_path, webLookup=True, briefTools=["mcp__crm__search_people"]))
     runs = []
 
     def ask(cli, model, b, timeout=None):
@@ -835,20 +832,28 @@ def test_one_off_context_only_reaches_the_tool_free_writer(tmp_path, monkeypatch
         return "WORK", True
 
     monkeypatch.setattr(brief, "ask_claude", ask)
-    brief.main()
+
+    def go(ready=True, **settings):
+        runs.clear()
+        monkeypatch.setattr(cfg, "load", lambda: config(tmp_path, **settings))
+        monkeypatch.setattr(sys, "argv", ["brief.py", path, "claude"] + (["--ready", str(tmp_path / "result.json")] if ready else []))
+        brief.main()
+
+    # Is it work?, the lookups, the brief: only the last sees it, and the web stays as the owner has it.
+    go(webLookup=True, briefTools=["mcp__crm__search_people"])
     assert len(runs) == 3 and runs[1][1]
     assert all("Renewal" not in prompt for prompt, _, _ in runs[:-1])
-    assert "Renewal ››› ‹‹‹" in runs[-1][0] and runs[-1][1:] == ([], False)
-    assert "meeting context" in json.loads((tmp_path / "result.json").read_text())["sources"]
-    runs.clear()
-    monkeypatch.setattr(cfg, "load", lambda: config(tmp_path, webLookup=False))
-    brief.main()
-    assert len(runs) == 2 and "Renewal" not in runs[0][0] and "Renewal" in runs[1][0]
-    runs.clear()
-    meeting["briefContext"]["provider"] = "Codex"
+    assert "Renewal ››› ‹‹‹" in runs[-1][0] and runs[-1][1:] == ([], True)
+    assert "your context" in json.loads((tmp_path / "result.json").read_text())["sources"]
+    go(webLookup=True)
+    assert "Renewal" not in runs[0][0] and "Renewal" in runs[-1][0] and runs[-1][2]
+    # Written when the recording starts (none was ready): the same.
+    go(ready=False, webLookup=False)
+    assert "Renewal" in runs[-1][0]
+    meeting["context"] = "  "
     write(path, meeting)
-    brief.main()
-    assert all("Renewal" not in prompt for prompt, _, _ in runs)
+    go(webLookup=False)
+    assert all("for this meeting only" not in prompt for prompt, _, _ in runs)
 
 
 def test_the_invite_description_reaches_the_prompt_as_data(tmp_path):

@@ -12,22 +12,40 @@ import Foundation
                          ids: ["\(start.timeIntervalSince1970) x"], start: start, linked: !link.isEmpty)
     }
 
-    @MainActor @Test func briefContextIsUsedOnceForTheChosenOccurrenceAndProvider() throws {
+    @MainActor @Test func briefContextStaysWithItsMeetingUntilABriefHasIt() throws {
         let store = BriefContext()
         let start = Date().addingTimeInterval(600)
-        let meeting = soon("event", start: start)
+        let meeting = soon("event", start: start), later = soon("event2", start: start.addingTimeInterval(86400))
         let card = try #require(NextCall.first([meeting]))
-        store.save("  Renewal  ", for: card, provider: "Codex")
-        #expect(store.text(for: soon("other", start: start), provider: "Codex") == nil)
-        #expect(store.text(for: soon("event", start: start.addingTimeInterval(86400)), provider: "Codex") == nil)
-        #expect(store.text(for: meeting, provider: "Codex") == "Renewal")
-        store.started(meeting)
-        #expect(store.text(for: meeting, provider: "Codex") == nil)
-        store.save("Renewal", for: card, provider: "Claude")
-        #expect(store.text(for: meeting, provider: "Codex") == nil)
-        store.save("Renewal", for: card, provider: "Claude")
+        func text(_ m: MeetingJoin.Soon, _ reader: String = "Claude") -> String { store.text(key: m.key, ids: m.ids, reader: reader) }
+        func outdated(_ reader: String = "Claude") -> Bool { store.isOutdated(key: meeting.key, ids: meeting.ids, reader: reader) }
+        // No brief started yet: nothing to write again.
+        #expect(!store.save("  Renewal  ", for: card, reader: "Claude", briefStarted: false))
+        #expect(text(meeting) == "Renewal" && text(later) == "")
+        // The same meeting read from the other calendar; another AI than the one it was written for.
+        #expect(store.text(key: "gcal|x", ids: meeting.ids, reader: "Claude") == "Renewal")
+        #expect(text(meeting, "OpenAI (Codex)") == "")
+        // Started with it, and still there for a second try after a failure.
+        store.started(key: meeting.key, ids: meeting.ids, reader: "Claude")
+        #expect(!outdated() && text(meeting) == "Renewal")
+        // Changed, then taken away: each needs the brief written again, once.
+        #expect(store.save("Pilot", for: card, reader: "Claude", briefStarted: true))
+        store.started(key: meeting.key, ids: meeting.ids, reader: "Claude")
+        #expect(!outdated())
+        #expect(!store.save("Pilot ", for: card, reader: "Claude", briefStarted: true))
+        #expect(store.save("", for: card, reader: "Claude", briefStarted: true))
+        store.started(key: meeting.key, ids: meeting.ids, reader: "Claude")
+        #expect(store.items.isEmpty && !outdated())
+        // Added once a brief was started without any.
+        #expect(store.save("Late news", for: card, reader: "Claude", briefStarted: true))
+        // Another AI chosen since: the brief is started without it, and not over and over.
+        store.started(key: meeting.key, ids: meeting.ids, reader: "OpenAI (Codex)")
+        #expect(!outdated("OpenAI (Codex)"))
+        // Kept a little after the start, for a brief written when the recording starts.
         store.expire(at: start)
-        #expect(store.text(for: meeting, provider: "Claude") == nil)
+        #expect(text(meeting) == "Late news")
+        store.expire(at: start.addingTimeInterval(BriefContext.keptAfterStart))
+        #expect(store.items.isEmpty)
     }
 
     @Test func theNextCallIsTheFirstByStartWithItsLinkAndPeople() {

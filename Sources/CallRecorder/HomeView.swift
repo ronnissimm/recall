@@ -358,8 +358,13 @@ struct NextCallCard: View {
     let next: NextCall
     @ObservedObject private var context = BriefContext.shared
     @State private var editing = false
-    @State private var draft = ""
-    @State private var provider = ""
+
+    private var canAddContext: Bool {
+        switch next.brief {
+        case .off, .none: return false
+        case .later, .writing, .ready: return next.start > Date()
+        }
+    }
 
     var body: some View {
         Card {
@@ -383,31 +388,9 @@ struct NextCallCard: View {
                     }
                 }
                 Spacer(minLength: 8)
-                if case .later(let minutes) = next.brief, minutes > 0, next.start > Date() {
-                    Button(context.text(for: next, provider: AI.name).isEmpty ? "Add context…" : "Edit context…") {
-                        provider = AI.name
-                        draft = context.text(for: next, provider: provider)
-                        editing = true
-                    }
-                    .sheet(isPresented: $editing, onDismiss: { draft = "" }) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Context for this brief").font(.headline)
-                            Text(verbatim: next.title)
-                            Text("The next scheduled brief will send this text to \(provider) for this meeting only. The result may appear in filed notes. Web search is off for this brief.")
-                            TextEditor(text: $draft).frame(height: 135).border(Color.secondary.opacity(0.3))
-                            Text("Clear the text to remove it. Pending text expires at the meeting start or when you quit.").font(.caption)
-                            HStack {
-                                Spacer()
-                                Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
-                                Button("Save") {
-                                    guard provider == AI.name, next.start > Date() else { editing = false; return }
-                                    context.save(draft, for: next, provider: provider)
-                                    editing = false
-                                }.keyboardShortcut(.defaultAction)
-                                .disabled(provider != AI.name)
-                            }
-                        }.padding().frame(width: 440)
-                    }
+                if canAddContext {
+                    Button(context.text(key: next.key, ids: next.ids, reader: AI.reader).isEmpty ? "Add context…" : "Edit context…") { editing = true }
+                        .help("Tell the brief something the invite doesn't say, such as news or what you want from this call.")
                 }
                 if next.brief == .ready {
                     Button("View brief") { model.actions.showNextBrief() }
@@ -419,5 +402,38 @@ struct NextCallCard: View {
                 }
             }
         }
+        .sheet(isPresented: $editing) { BriefContextSheet(model: model, next: next) }
+    }
+}
+
+/// What the owner wants the next meeting's brief to know (BriefContext).
+struct BriefContextSheet: View {
+    @ObservedObject var model: MainModel
+    let next: NextCall
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+    /// Who reads it, as shown here. The AI changed while this is open: Save waits for a new look.
+    @State private var reader = AI.reader
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Context for this brief").font(.title3.bold())
+            Text(verbatim: next.title.isEmpty ? "Meeting" : next.title).foregroundStyle(.secondary).lineLimit(1)
+            TextEditor(text: $draft).font(.body).frame(height: 135).border(.separator)
+                .accessibilityLabel("Context for this brief")
+            Note("Goes to \(reader), for this meeting's brief only. The brief may repeat it, and your filed notes can include the brief (Settings → After a call). The text itself is kept only until the meeting starts or you quit.")
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    guard reader == AI.reader else { reader = AI.reader; return }
+                    model.actions.setBriefContext(draft, next)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20).frame(width: 460)
+        .onAppear { draft = BriefContext.shared.text(key: next.key, ids: next.ids, reader: reader) }
     }
 }
