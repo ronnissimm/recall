@@ -8,7 +8,7 @@ import Foundation
     let chrome = "com.google.Chrome", zoom = "us.zoom.xos"
 
     func tabs(_ open: [String], fronts: [String]?) -> MeetingMove.Tabs {
-        MeetingMove.tabs(of: CallParts.Identity.meeting(a), open: open) { fronts }
+        MeetingMove.tabs(of: ["meet:abc-defg-hij"], open: open) { fronts }
     }
 
     @Test func whatTheTabsSay() {
@@ -21,7 +21,7 @@ import Foundation
         #expect(tabs([b], fronts: [b]) == .gone)
         #expect(tabs([], fronts: nil) == .unknown)           // no answer: never "gone"
         #expect(tabs(["https://docs.google.com/x"], fronts: nil) == .unknown)
-        #expect(MeetingMove.tabs(of: nil, open: [b]) { [b] } == .unknown)
+        #expect(MeetingMove.tabs(of: [], open: [b]) { [b] } == .unknown)
     }
 
     // The same tab went on to the next meeting: the microphone may never look free.
@@ -86,8 +86,66 @@ import Foundation
         #expect(m.needsFront(now: 6) && !m.needsFront(now: 20))
         let meet = DetectedCall(key: chrome, service: "Google Meet", title: "Meet - Weekly sync", ownerPID: 30, isBrowser: true)
         let w = world([(chrome, true, true)], open: [a, b], fronts: [b])
-        #expect(CallDetector.status(of: meet, meetingURL: a, askFront: true, config: Config(), in: w).tabs == .behind)
-        #expect(CallDetector.status(of: meet, meetingURL: a, askFront: false, config: Config(), in: w).tabs == .open)
+        #expect(CallDetector.status(of: meet, meetingURL: a, move: m, now: 6, config: Config(), in: w).tabs == .behind)
+        #expect(CallDetector.status(of: meet, meetingURL: a, move: m, now: 20, config: Config(), in: w).tabs == .open)
+    }
+
+    // The next meeting's waiting page was opened during the first: the browser never lets go of the
+    // microphone. Its tab in front playing sound says the owner is in it now.
+    @Test func theNextMeetingPlayingSoundInFront() {
+        let meet = DetectedCall(key: chrome, service: "Google Meet", title: "Meet - Weekly sync 🔊", ownerPID: 30, isBrowser: true)
+        func tabs(_ title: String, fronts: [String]) -> MeetingMove.Tabs {
+            CallDetector.status(of: meet, meetingURL: a, now: 100, config: Config(),
+                                in: world([(chrome, true, true)], titles: [(chrome, title)], open: [a, b], fronts: fronts)).tabs
+        }
+        #expect(tabs("Meet - Design review 🔊", fronts: [b]) == .behindTalking)
+        #expect(tabs("Meet - Design review", fronts: [b]) == .open)       // its waiting page: silent
+        #expect(tabs("Some video 🔊", fronts: [b]) == .open)              // no meeting's window
+        #expect(tabs("Meet - Weekly sync 🔊", fronts: [a]) == .open)      // the call itself
+        #expect(tabs("Meet - Renamed 🔊", fronts: [a]) == .open)
+        var m = MeetingMove()
+        let r1 = m.check(active: true, tabs: .behindTalking, now: 0)
+        let r2 = m.check(active: true, tabs: .behindTalking, now: 2)
+        #expect(!r1 && r2)
+    }
+
+    // A Meet breakout room has its own code in the same tab, and is on no calendar: the same call.
+    @Test func aBreakoutRoomIsTheSameCall() {
+        let docs = "https://docs.google.com/x"
+        func tabs(own: Set<String> = ["meet:abc-defg-hij"], open: [String], before: [String], onCalendar: Bool = false) -> MeetingMove.Tabs {
+            MeetingMove.tabs(of: own, open: open, before: before, onCalendar: { _ in onCalendar }) { nil }
+        }
+        #expect(tabs(open: [docs, b], before: [docs, a]) == .breakout("meet:xyz-abcd-efg"))
+        #expect(tabs(open: [docs, b], before: [docs, a], onCalendar: true) == .gone)   // the next meeting, in the same tab
+        #expect(tabs(open: [b], before: [b, a]) == .gone)            // its tab closed, another meeting's was there
+        #expect(tabs(open: [docs, b], before: []) == .gone)
+        #expect(tabs(open: ["https://zoom.us/wc/1234567890/start"], before: [a]) == .gone)
+        var m = MeetingMove()
+        _ = m.check(active: true, tabs: .open, open: [docs, a], now: 0)
+        for t in 1..<4 {
+            let r = m.check(active: true, tabs: .breakout("meet:xyz-abcd-efg"), open: [docs, b], now: Double(t * 2))
+            #expect(!r)
+        }
+        #expect(m.rooms == ["meet:xyz-abcd-efg"])
+        // Known from then on, there and back.
+        #expect(tabs(own: m.rooms.union(["meet:abc-defg-hij"]), open: [docs, b], before: [docs, b]) == .open)
+        #expect(tabs(own: m.rooms.union(["meet:abc-defg-hij"]), open: [docs, a], before: [docs, b]) == .open)
+    }
+
+    // The Zoom app runs a new process of its own for each meeting.
+    @Test func zoomsNextMeetingIsAnotherCall() {
+        var m = MeetingMove()
+        func at(_ t: Double, active: Bool = true, _ pid: pid_t) -> Bool { m.check(active: active, tabs: .unknown, helper: pid, now: t) }
+        let same = [at(0, 0), at(2, 500), at(4, active: false, 500), at(6, 500), at(8, 500)]
+        #expect(same == [false, false, false, false, false])
+        let next = [at(10, active: false, 0), at(12, 0), at(14, 900), at(16, 900)]
+        #expect(next == [false, false, false, true])
+        // Started again with the sound never gone: the app's own doing.
+        var n = MeetingMove()
+        let own = [n.check(active: true, tabs: .unknown, helper: 500, now: 0), n.check(active: true, tabs: .unknown, helper: 900, now: 2),
+                   n.check(active: true, tabs: .unknown, helper: 900, now: 4)]
+        #expect(own == [false, false, false])
+        #expect(CallDetector.helperPID("no such process here") == 0)
     }
 
     func world(_ procs: [(String, Bool, Bool)], titles: [(String, String)] = [], open: [String] = [], fronts: [String]? = nil) -> CallDetector.World {

@@ -451,6 +451,7 @@ extension AppController {
         pendingCandidate = nil; candidateSeen = 0
         Log.write("auto-recording paused" + (pausedUntil.map { " until \($0)" } ?? ""))
         if let a = askingCall { Log.write("\(a.service) call: paused before an answer; not recorded"); dropAsk() }
+        dropNextHeld()
         discardHeld()   // also a call not asked about yet
         refreshIcon()
     }

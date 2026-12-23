@@ -143,6 +143,9 @@ enum CallDetector {
         /// Addresses of the tabs in front of that browser's windows; nil when it can't be asked
         /// (may ask the browser: slow, so only when a call was found by a tab's address).
         var frontTabs: (pid_t) -> [String]? = { _ in nil }
+        /// The process a native call app started for the meeting it is in, by the app's bundle-id
+        /// prefix (0: none).
+        var meetingHelper: (String) -> pid_t = { _ in 0 }
 
         static func now() -> World {
             World(procs: audioProcesses(), titles: windowTitles(),
@@ -152,7 +155,8 @@ enum CallDetector {
                       return ownerApp(prefix: prefix, holder: holder, apps: apps, parent: parentPID)
                   },
                   tabs: { pid in NSRunningApplication(processIdentifier: pid)?.bundleIdentifier.map(tabURLs) ?? [] },
-                  frontTabs: { pid in frontTabURLs(pid: pid) })
+                  frontTabs: { pid in frontTabURLs(pid: pid) },
+                  meetingHelper: { key in meetingHelpers.first { key.hasPrefix($0.key) }.map { helperPID($0.value) } ?? 0 })
         }
     }
 
@@ -171,6 +175,41 @@ enum CallDetector {
             p = parent(p); hops += 1
         }
         return fits.first { $0.bundle == prefix }?.pid ?? shortest.pid
+    }
+
+    /// Processes an app runs only while it is in a meeting, a new one for each, by the app's
+    /// bundle-id prefix: Zoom's CptHost.
+    static let meetingHelpers = ["us.zoom": "CptHost"]
+
+    /// The pid of the running process with this name (0: none, or more than one).
+    static func helperPID(_ name: String) -> pid_t {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: getuid())]
+        var size = 0
+        guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0, size > 0 else { return 0 }
+        let stride = MemoryLayout<kinfo_proc>.stride
+        var procs = [kinfo_proc](repeating: kinfo_proc(), count: size / stride + 16)
+        size = procs.count * stride
+        guard sysctl(&mib, u_int(mib.count), &procs, &size, nil, 0) == 0 else { return 0 }
+        let found = procs.prefix(size / stride).filter { p in
+            withUnsafeBytes(of: p.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) } == name
+        }
+        return found.count == 1 ? found[0].kp_proc.p_pid : 0
+    }
+
+    /// Whether one of the browser's windows (`titles`) shows a meeting playing sound that isn't the
+    /// one titled `own`: the browser marks the window whose front tab plays sound ("Meet - Weekly
+    /// sync 🔊"). A meeting's waiting page is silent.
+    static func otherTalking(titles: [String], own: String, patterns: [String: String]) -> Bool {
+        titles.contains { t in
+            guard t.range(of: "[\u{1F508}\u{1F509}\u{1F50A}]", options: .regularExpression) != nil else { return false }
+            return patterns.keys.contains { t.localizedCaseInsensitiveContains($0) } && plainTitle(t) != plainTitle(own)
+        }
+    }
+
+    /// A window's title without the browser's mute/sound mark and the space around it.
+    static func plainTitle(_ t: String) -> String {
+        t.replacingOccurrences(of: "[\u{1F507}\u{1F508}\u{1F509}\u{1F50A}]", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
     }
 
     /// The pid of the process that started this one (0: unknown).
@@ -273,10 +312,7 @@ enum CallDetector {
     /// the address is what the call is known by (its calendar event, a rejoin of the same meeting).
     static func callTabURL(title: String, service: String, patterns: [String: String], in windows: [TabWindow]) -> String {
         // Ignoring the mute/sound badge and the space around it, as Recorder.pickWindow does.
-        func norm(_ t: String) -> String {
-            t.replacingOccurrences(of: "[\u{1F507}\u{1F508}\u{1F509}\u{1F50A}]", with: "", options: .regularExpression)
-                .trimmingCharacters(in: .whitespaces)
-        }
+        let norm = plainTitle
         let n = norm(title)
         guard !n.isEmpty else { return "" }
         var named = windows.filter { norm($0.name) == n }
@@ -358,6 +394,23 @@ enum CallDetector {
         }
         scriptQ.sync { urlCache[bundle] = (Date(), urls) }
         return urls
+    }
+
+    /// The Zoom meetings (Identity.meeting) open as tabs in the running browsers this app may
+    /// already ask: never the reason macOS asks the owner for that permission. Blocking.
+    static func zoomTabs(_ config: Config) -> Set<String> {
+        var out: Set<String> = []
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            guard let b = app.bundleIdentifier, match(b, in: config.browsers) != nil, mayAsk(b) else { continue }
+            out.formUnion(tabURLs(b).compactMap { CallParts.Identity.meeting($0) }.filter { $0.hasPrefix("zoom:") })
+        }
+        return out
+    }
+
+    /// Whether the owner has already let this app ask that one (Automation), without asking now.
+    static func mayAsk(_ bundle: String) -> Bool {
+        guard let target = NSAppleEventDescriptor(bundleIdentifier: bundle).aeDesc else { return false }
+        return AEDeterminePermissionToAutomateTarget(target, typeWildCard, typeWildCard, false) == noErr
     }
 
     /// Addresses of the tabs in front of the browser's windows; nil when it couldn't be asked.
@@ -519,6 +572,10 @@ enum CallDetector {
         var interruptedBy: String?
         /// The meeting being recorded, by the browser's tabs (MeetingMove).
         var tabs = MeetingMove.Tabs.unknown
+        /// The browser's tabs that answer came from.
+        var openTabs: [String] = []
+        /// The call app's process for the meeting it is in (World.meetingHelper).
+        var helper: pid_t = 0
         /// The app behind the call is quiet and another app is in a call that is recorded by
         /// itself: the owner went on to that one, so the wait for a drop to pass isn't needed.
         var otherCall = false
@@ -526,9 +583,10 @@ enum CallDetector {
 
     /// May run AppleScript against the browser: call it off the main thread.
     /// `meetingURL`: the call's address, once known. `suppressed`: calls the owner stopped or
-    /// skipped (never the call they went on to: it won't be recorded). `askFront`: whether to ask the
-    /// browser what is in front (MeetingMove.needsFront).
-    static func status(of call: DetectedCall, meetingURL: String = "", suppressed: Set<String> = [], askFront: Bool = true,
+    /// skipped (never the call they went on to: it won't be recorded). `move`: what the
+    /// checks before found. `onCalendar`: whether an event going on now has that address (slow).
+    static func status(of call: DetectedCall, meetingURL: String = "", suppressed: Set<String> = [], move: MeetingMove = MeetingMove(),
+                       now: TimeInterval = ProcessInfo.processInfo.systemUptime, onCalendar: (String) -> Bool = { _ in false },
                        config: Config, in world: World = .now()) -> Status {
         let procs = world.procs
         var st = Status(shortGrace: call.ask)
@@ -546,8 +604,15 @@ enum CallDetector {
             st.shortGrace = askTabOpen(titles: titles, tabs: world.tabs(call.ownerPID), config: config)
         }
         if st.active, call.isBrowser, let meeting = CallParts.Identity.meeting(meetingURL) {
-            st.tabs = MeetingMove.tabs(of: meeting, open: world.tabs(call.ownerPID)) { askFront ? world.frontTabs(call.ownerPID) : nil }
+            let titles = world.titles.filter { $0.pid == call.ownerPID }.map(\.title)
+            let talking = otherTalking(titles: titles, own: call.title, patterns: config.meetingTitles)
+            st.openTabs = world.tabs(call.ownerPID)
+            st.tabs = MeetingMove.tabs(of: move.rooms.union([meeting]), open: st.openTabs, before: move.lastOpen,
+                                       talking: talking, onCalendar: onCalendar) {
+                talking || move.needsFront(now: now) ? world.frontTabs(call.ownerPID) : nil
+            }
         }
+        if st.active, !call.isBrowser { st.helper = world.meetingHelper(call.key) }
         if !st.active {
             // Not this app under another of its ids (Zoom's helper, Safari's web process).
             st.otherCall = calls(config: config, suppressed: suppressed, in: world).contains { c in

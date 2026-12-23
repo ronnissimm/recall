@@ -335,6 +335,18 @@ final class MeetingJoin {
                   connector: ConnectorCalendar.now(ConnectorCalendar.load(now: now), meetingURL: meetingURL, service: service, at: now))
     }
 
+    /// Whether a calendar event going on now (or about to start) has this meeting address: a
+    /// meeting of its own, not a breakout room. Blocking, like eventNow.
+    func onCalendar(_ url: String, service: String, at now: Date = Date()) -> Bool {
+        guard let e = eventNow(meetingURL: url, service: service, history: false, at: now) else { return false }
+        return Self.has(e.ids, url)
+    }
+
+    /// Whether one of an event's `ids` (start|address) is of the meeting at `url`.
+    static func has(_ ids: Set<String>, _ url: String) -> Bool {
+        CallParts.Identity.meeting(url).map { CallParts.Identity(eventIDs: ids).eventMeetings.contains($0) } ?? false
+    }
+
     /// The Mac's Calendar first, unless its event has no meeting link and the connector's has.
     static func pick(mac: EventNow?, connector: EventNow?) -> EventNow? {
         guard let mac else { return connector }
@@ -964,6 +976,13 @@ extension AppController {
         refreshNextCall()
     }
 
+    /// The address of the Zoom meeting joined from the Join card in the last 3 minutes, once ("" : none).
+    func takeJoined(now: Date = Date()) -> String {
+        defer { joinedZoom = nil }
+        guard let j = joinedZoom, now.timeIntervalSince(j.at) < 180 else { return "" }
+        return j.url
+    }
+
     func showJoin(_ m: MeetingJoin.Upcoming) {
         let secs = config.joinPopupSeconds
         guard secs > 0 else { return }
@@ -978,6 +997,7 @@ extension AppController {
         c.actions = [CardAction(title: "Join \(m.service)") { [weak self] in
             Log.write("join card: joining \(link.service) meeting")
             _ = NSWorkspace.shared.open(link.opening)
+            if link.service == "Zoom" { self?.joinedZoom = (link.url.absoluteString, Date()) }
             // Its brief now, when it is written: the call's sound may not start for a while.
             self?.showBriefAtJoin(ids: ids)
         }]

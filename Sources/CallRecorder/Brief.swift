@@ -22,7 +22,7 @@ extension AppController {
             let url = self.currentMeetingURL, contact = self.currentContact, join = self.meetingJoin
             let root = self.config.recordingsURL
             // Not told from the calendar alone while the browser is still being asked (linkEarlierPart).
-            let addressLooked = self.currentAddressLooked
+            let addressLooked = self.currentAddressLooked, zoomTabs = self.currentZoomTabs
             // Looked for without the meeting's address: once it comes, looked for again (repickEvent).
             self.eventPickedWithoutLink = url.isEmpty && contact == nil && call?.isBrowser == true
             DispatchQueue.global(qos: .userInitiated).async {
@@ -37,7 +37,7 @@ extension AppController {
                 let payload = input, key = event?.key
                 // The owner rejoined a meeting whose brief they had already seen: not shown again.
                 let me = CallParts.Identity(meetingURL: url, eventKey: event?.key ?? "", eventIDs: event?.ids ?? [],
-                                            eventLinked: event?.linked ?? false, app: call?.key ?? "", title: title)
+                                            eventLinked: event?.linked ?? false, app: call?.key ?? "", title: title, zoomTabs: zoomTabs)
                 let rejoined = call?.ask != true && !me.isEmpty && addressLooked
                     && CallParts.head(for: me, started: started, current: dir.lastPathComponent, among: CallParts.earlier(in: root)) != nil
                 DispatchQueue.main.async {

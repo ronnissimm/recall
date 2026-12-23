@@ -68,6 +68,21 @@ import Foundation
         #expect(id("Meet - New name", url: meet).same(as: id("Meet - Weekly sync", url: meet), gap: 30))
     }
 
+    // Two Zoom app calls, no address: a tab of another Zoom meeting opened since says it is that one.
+    @Test func aNewZoomLinkIsNotARejoinOfTheEventStillOn() {
+        func id(_ tabs: Set<String>) -> ID {
+            ID(eventKey: "e1", eventIDs: ["1800000000|acme.zoom.us/j/1234567890"], eventLinked: true, app: "us.zoom.xos", zoomTabs: tabs)
+        }
+        let first = id(["zoom:1112223334"])
+        #expect(first.eventMeetings == ["zoom:1234567890"])
+        #expect(id(["zoom:1112223334"]).same(as: first, gap: 30))                      // the old tab
+        #expect(id(["zoom:1112223334", "zoom:1234567890"]).same(as: first, gap: 30))   // the event's own link again
+        #expect(id([]).same(as: first, gap: 30))
+        #expect(!id(["zoom:1112223334", "zoom:9998887776"]).same(as: first, gap: 30))
+        #expect(MeetingJoin.has(first.eventIDs, "https://us02web.zoom.us/wc/1234567890/join"))
+        #expect(!MeetingJoin.has(first.eventIDs, "https://meet.google.com/abc-defg-hij"))
+    }
+
     @Test func headIsTheFirstPartOfTheLatestRecordingOfTheMeeting() {
         let me = ev("e1", url: meet)
         let a = earlier("2027-01-15_0800_Google-Meet", start: 0, end: 1800, url: meet, event: "e1")

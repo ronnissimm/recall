@@ -33,6 +33,8 @@ enum CallParts {
         var app = ""
         /// The title of the call's window when it was found (meta.json's "windowTitle").
         var title = ""
+        /// A Zoom app call: the meetings the browsers had tabs of when it began (meta.json's "zoomTabs").
+        var zoomTabs: Set<String> = []
 
         var meeting: String? { Self.meeting(meetingURL) }
         var hasEvent: Bool { eventLinked && !eventKey.isEmpty }
@@ -54,10 +56,15 @@ enum CallParts {
             return nil
         }
 
+        /// The meetings its event's links name.
+        var eventMeetings: Set<String> {
+            Set(eventIDs.compactMap { id in id.firstIndex(of: "|").flatMap { Self.meeting("https://" + id[id.index(after: $0)...]) } })
+        }
+
         /// The meeting a Google Meet window's title names ("Meet - Weekly sync 🔊": "weekly sync"),
         /// or nil: another service, or only a room code (a title can go from the code to the name).
         static func meetName(_ title: String) -> String? {
-            let t = title.replacingOccurrences(of: "[\u{1F507}\u{1F508}\u{1F509}\u{1F50A}]", with: "", options: .regularExpression)
+            let t = CallDetector.plainTitle(title)
             guard let r = t.range(of: #"^\s*Meet\s*[-–]\s*"#, options: .regularExpression) else { return nil }
             let name = t[r.upperBound...].trimmingCharacters(in: .whitespaces).lowercased()
             return name.isEmpty || name.range(of: #"^[a-z]{3}-[a-z]{4}-[a-z]{3}"#, options: .regularExpression) != nil ? nil : name
@@ -82,6 +89,9 @@ enum CallParts {
             // Only the event says so, and it may have been picked by the call's service alone: not
             // when the two windows name two different meetings (the browser may add its own name after one).
             if let x = Self.meetName(title), let y = Self.meetName(o.title), !x.hasPrefix(y), !y.hasPrefix(x) { return false }
+            // Nor when a tab of a Zoom meeting that isn't the event's was opened since: the link of the
+            // call the owner went on to.
+            if !zoomTabs.subtracting(o.zoomTabs).subtracting(eventMeetings).isEmpty { return false }
             return sameEvent(o) && !app.isEmpty && app == o.app && gap <= CallParts.sameLinkGap
         }
 
@@ -152,7 +162,8 @@ enum CallParts {
         Identity(meetingURL: m["meetingURL"] as? String ?? "", eventKey: m["eventKey"] as? String ?? "",
                  eventIDs: Set((m["eventIDs"] as? [Any] ?? []).compactMap { $0 as? String }),
                  eventLinked: m["eventLinked"] as? Bool ?? false, app: m["detectedBundle"] as? String ?? "",
-                 title: m["windowTitle"] as? String ?? "")
+                 title: m["windowTitle"] as? String ?? "",
+                 zoomTabs: Set((m["zoomTabs"] as? [Any] ?? []).compactMap { $0 as? String }))
     }
 
     /// The earlier recordings in `root` that may be parts of the same call (started in the last 12 h,
@@ -261,7 +272,8 @@ extension AppController {
     /// The identity of the call being recorded, as known so far.
     func currentIdentity(_ call: DetectedCall) -> CallParts.Identity {
         CallParts.Identity(meetingURL: currentMeetingURL, eventKey: currentEventKey, eventIDs: currentEventIDs,
-                           eventLinked: currentEventLinked, app: call.key, title: call.title)
+                           eventLinked: currentEventLinked, app: call.key, title: call.title,
+                           zoomTabs: currentZoomTabs)
     }
 
     /// A rejoin of this call can be told as one now: by its meeting's code or number, or by its

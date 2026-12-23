@@ -86,6 +86,7 @@ extension AppController {
             // Recorded only after asking (WhatsApp…): never taken for the first part of a rejoined call.
             "askFirst": call?.ask ?? false,
             "meetingURL": currentMeetingURL,
+            "zoomTabs": currentZoomTabs.sorted(),
             "detectedBundle": call?.key ?? "",
             "startedAt": iso.string(from: started),
             "timeZone": TimeZone.current.identifier,

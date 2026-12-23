@@ -116,9 +116,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     var quietSince: TimeInterval?
     /// Whether the owner went on to another meeting in the same browser (MeetingMove).
     var meetingMove = MeetingMove()
+    /// The start of the call the owner went on to, in memory while the recording of the one before
+    /// is closed: it goes at the front of the next recording, or is thrown away (dropNextHeld)
+    /// when none starts by itself by `nextHeldUntil` (awake clock).
+    var nextHeld: HeldCapture?
+    var nextHeldUntil: TimeInterval = 0
     /// The recording's meeting address was looked for (found or not): whether it is a rejoin is
     /// decided only then. By the calendar alone the next meeting can look like the one before.
     var currentAddressLooked = false
+    /// The Zoom meetings the browsers had tabs of when a Zoom app call with no known address began
+    /// (meta.json's "zoomTabs"): a tab of another meeting since the call before says this is that one.
+    var currentZoomTabs: Set<String> = []
+    /// The Zoom meeting last joined from the Join card, and when (takeJoined).
+    var joinedZoom: (url: String, at: Date)?
     /// When short calls kept for a rejoin (.short) were last looked at (CallParts.sweepShort).
     var lastShortSweep = Date.distantPast
     /// The first part of this call when the owner left the meeting and came back to it (CallParts):
@@ -401,6 +411,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         checkUpcomingMeetings()
         deleteOldVideosIfDue()
         sweepShortIfDue()
+        if nextHeld != nil, paused || ProcessInfo.processInfo.systemUptime > nextHeldUntil { dropNextHeld() }
         if !suppressedKeys.isEmpty, Date().timeIntervalSince(stoppedSavedAt) >= 60 { saveStopped() }
         notePermissions()
         if paused, let u = pausedUntil, Date() >= u { paused = false; pausedUntil = nil; savePause(); refreshIcon(); Log.write("auto-recording resumed") }
@@ -425,7 +436,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
             guard !checking else { return }
             checking = true
             let cfg = config, address = currentMeetingURL, suppressed = suppressedKeys
-            let askFront = meetingMove.needsFront(now: ProcessInfo.processInfo.systemUptime)
+            let move = meetingMove, join = meetingJoin
             DispatchQueue.global(qos: .userInitiated).async {
                 guard let call else {
                     // A manual recording stops only by hand, or when a call that must be asked about starts.
@@ -433,7 +444,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                     DispatchQueue.main.async { self.checking = false; self.handleManual(started, interruptedBy: ask) }
                     return
                 }
-                let st = CallDetector.status(of: call, meetingURL: address, suppressed: suppressed, askFront: askFront, config: cfg)
+                let st = CallDetector.status(of: call, meetingURL: address, suppressed: suppressed, move: move,
+                                             onCalendar: { join.onCalendar($0, service: call.service) }, config: cfg)
                 DispatchQueue.main.async { self.checking = false; self.handleRecording(call, started, st) }
             }
         }
@@ -512,15 +524,30 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         let base = known ? config.stopGraceSeconds : max(config.stopGraceSeconds, config.unknownStopGraceSeconds)
         let grace = st.shortGrace ? min(config.askStopGraceSeconds, base) : base
         let up = ProcessInfo.processInfo.systemUptime
-        // Another meeting in the same browser: this recording ends where that one began (lastActive
+        // Another meeting in the same app: this recording ends where that one began (lastActive
         // stays there while it is being made sure of), and the other is recorded as its own call.
-        if meetingMove.check(active: st.active, tabs: st.tabs, now: up) {
+        if meetingMove.check(active: st.active, tabs: st.tabs, open: st.openTabs, helper: st.helper, now: up) {
             if case .recording(_, _, let d, _) = state { Log.call(d, "call ended: \(call.service) (the owner went on to another meeting, \(Int(Date().timeIntervalSince(started))) s total)") }
-            // The other call was seen by these checks: one look more and it is recorded.
-            stopRecording { self.pendingCandidate = call; self.candidateSeen = 1 }
+            // The other call was seen by these checks: one look more and it is recorded, from the
+            // sound held since. What this recording took of it meanwhile is cut off.
+            let next = nextHeld
+            nextHeld = nil
+            stopRecording(endNow: true, trimLast: Self.interruptTrim(up - lastActiveUptime)) {
+                self.pendingCandidate = call; self.candidateSeen = 1
+                self.nextHeld = next
+                self.nextHeldUntil = ProcessInfo.processInfo.systemUptime + 15
+            }
             return
         }
+        if meetingMove.count == 0 { dropNextHeld() }
         if st.active, meetingMove.count > 0 {
+            // The other call's sound is kept in memory from here, for the start of its own recording.
+            if nextHeld == nil {
+                let h = HeldCapture(key: call.key), cfg = config
+                nextHeld = h
+                nextHeldUntil = .infinity
+                Task { await h.start(pid: call.ownerPID, config: cfg) }
+            }
             CallDetector.forgetTabs()   // made sure of with a new answer, not the same one again
             quietChecks = 0
             quietSince = nil
@@ -668,6 +695,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         if c.ask || c.staleTab || askingCall != nil {
             // Recorded only if the owner says so: ask once per call, then wait for the answer.
             guard askingCall == nil else { return }
+            dropNextHeld()   // held to be recorded by itself, not for a call that asks
             askingCall = c
             askedAt = Date()
             askMissed = 0
@@ -686,7 +714,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
             return
         }
         Log.write("call detected: \(c.service) '\(c.title)' [\(CallDetector.describe())]")
-        startRecording(c)
+        let first = nextHeld?.key == c.key && nextHeld?.listening == true ? nextHeld : nil
+        if first != nil { nextHeld = nil }
+        startRecording(c, held: first)
     }
 
     /// Which detected call to act on, given the calls the owner stopped or skipped (`suppressed`).
@@ -786,6 +816,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         Log.write("\(w.service) call: holding its sound in memory until you answer (nothing is saved)")
         let cfg = config
         Task { await h.start(pid: w.ownerPID, config: cfg) }
+    }
+
+    /// The start of the next call isn't needed (the owner didn't go on to one, or it isn't recorded by itself).
+    func dropNextHeld() {
+        guard let h = nextHeld else { return }
+        nextHeld = nil
+        h.discard()
     }
 
     /// Throws the held sound away (zeroed) at once: Skip, no answer, the call over, Pause, Quit, the switch off.
@@ -893,6 +930,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         // Sound still held for a call that turned out to need no question (the one handed in here,
         // if any, was taken out by answerAsk): thrown away now, not kept through the recording.
         discardHeld()
+        dropNextHeld()
         // Too little room left to record: a call cut off by a full drive is lost whole.
         let space = RecordingSpace(config), free = RecordingSpace.freeBytes(at: config.recordingsURL)
         spaceWarned = false
@@ -959,7 +997,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                 self.quietChecks = 0
                 self.quietSince = nil
                 self.meetingMove = MeetingMove()
-                self.currentAddressLooked = call?.isBrowser != true
+                self.currentAddressLooked = call == nil
+                self.currentZoomTabs = []
                 self.currentContinues = ""
                 self.currentPart = 1
                 self.eventPickedWithoutLink = false
@@ -984,11 +1023,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                     // time, wait on the macOS Automation prompt). Needed only for meta.json, which
                     // is written again once it is known.
                     let cfg = self.config
+                    // The Zoom app doesn't say which meeting it is in: the one just joined from the Join card.
+                    let joined = c.key.hasPrefix("us.zoom") ? self.takeJoined() : ""
                     Task.detached {
-                        let u = Self.meetingURL(c, cfg)
+                        let u = c.isBrowser ? Self.meetingURL(c, cfg) : joined
+                        let zoomTabs = c.key.hasPrefix("us.zoom") && u.isEmpty ? CallDetector.zoomTabs(cfg) : []
                         await MainActor.run {
                             guard case .recording(_, let r, _, _) = self.state, r === rec else { return }
                             self.currentAddressLooked = true
+                            self.currentZoomTabs = zoomTabs
+                            if !zoomTabs.isEmpty { self.rewriteMeta(for: rec) }
                             if !u.isEmpty {
                                 self.currentMeetingURL = u
                                 self.rewriteMeta(for: rec)
@@ -1091,6 +1135,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         let auto = call != nil && !manual && !endNow
         // "Recording…" is over: with the Alerts style it would stay on screen after the call.
         clearNotification(Self.noteID("recording", dir))
+        dropNextHeld()
         // The live transcription stops before the files are finished and trimmed; what it did is kept.
         endLive()
         live.stop()
@@ -1206,6 +1251,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     func applicationWillTerminate(_ n: Notification) {
         liveLines?.end()
         LiveSession.removeFeedFile()
+        dropNextHeld()
         discardHeld()
         stopBriefHelpers()
         // A live Explain / Summarize helper runs in a process group of its own: stop it with the app.
