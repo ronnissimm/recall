@@ -52,6 +52,9 @@ def settings_language():
     return None if not isinstance(v, str) or v.strip().lower() in ("", "auto") else v.strip().lower()
 
 
+VOTE_MIN = 2.0   # s of speech (with the VAD's padding) a window needs to vote: a click or a cough has none
+
+
 def detect_language(audio):
     """Whisper guesses a track's language from its first 30 seconds, so a call that opens with
     English small talk and then switches to Hebrew came out in English (translated or garbled).
@@ -66,12 +69,27 @@ def detect_language(audio):
         clip = audio[st:st + win]
         if float(np.abs(clip).max()) < 0.01:
             continue
-        regions = vad.speech_regions(clip)
-        speech = win / SR if regions is None else sum(b - a for a, b in regions)
-        if speech:
-            lang = guess_language(clip)
+        try:
+            regions = vad.speech_regions(clip)
+            if regions is None:   # no VAD to tell speech from noise: how much Whisper writes does
+                lang, speech = transcribed_language(clip)
+            else:
+                speech = sum(b - a for a, b in regions)
+                lang = guess_language(clip) if speech >= VOTE_MIN else None
+        except Exception as e:   # one vote less, never a transcript less
+            print(f"language guess skipped: {e!r}")
+            continue
+        if lang and speech:
             votes[lang] = votes.get(lang, 0) + speech
     return max(votes, key=votes.get) if votes else None
+
+
+def transcribed_language(clip):
+    """(Whisper's language for this clip, how many characters it wrote)."""
+    import mlx_whisper
+    r = mlx_whisper.transcribe(clip, path_or_hf_repo=model_ref(), language=None, verbose=None,
+                               condition_on_previous_text=False, no_speech_threshold=0.6)
+    return r.get("language"), sum(len(s["text"].strip()) for s in r.get("segments", []))
 
 
 def guess_language(clip):
@@ -81,6 +99,8 @@ def guess_language(clip):
     from mlx_whisper.audio import N_FRAMES, log_mel_spectrogram, pad_or_trim
     from mlx_whisper.transcribe import ModelHolder
     model = ModelHolder.get_model(model_ref(), mx.float16)
+    if not model.is_multilingual:
+        return "en"
     mel = pad_or_trim(log_mel_spectrogram(clip, n_mels=model.dims.n_mels), N_FRAMES, axis=-2).astype(mx.float16)
     _, probs = model.detect_language(mel)
     return max(probs, key=probs.get)
@@ -165,7 +185,7 @@ def every_window(text="", rest=0.0):
 
     def options(**kw):
         nonlocal worked_from
-        if rest:
+        if rest and not kw.get("temperature"):   # not before Whisper's second tries at a window
             pause(min(REST_MAX, rest * (time.monotonic() - worked_from)))
             worked_from = time.monotonic()
         if text and not kw.get("prompt"):
