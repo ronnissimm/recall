@@ -102,6 +102,14 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
         return true
     }
 
+    /// Times the window was asked for in front, so a menu at the pointer can tell that its item did.
+    private(set) var timesShown = 0
+
+    /// After a menu at the pointer: whether the app used before gets the keyboard back.
+    nonisolated static func givesKeyboardBack(toOther: Bool, ourAppInFront: Bool, windowShown: Bool) -> Bool {
+        toOther && ourAppInFront && !windowShown
+    }
+
     /// After that menu: back behind the other apps' windows, unless a menu item showed it meanwhile.
     func stepBack() {
         steppedAside = false
@@ -141,6 +149,7 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
             window = w
         }
         if activate {
+            timesShown += 1
             NSApp.activate(ignoringOtherApps: true)
             window?.makeKeyAndOrderFront(nil)
         } else {
