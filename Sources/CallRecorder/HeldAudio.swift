@@ -85,6 +85,21 @@ struct HeldAudio {
         return chunks
     }
 
+    /// Throws away what was heard before `t` (capture clock seconds), zeroed: the call before's.
+    mutating func discard(before t: Double) {
+        while let f = chunks.first, f.end <= t {
+            zero(&chunks[0].samples, upTo: f.samples.count)
+            chunks.removeFirst()
+            count -= f.samples.count
+        }
+        guard let f = chunks.first, f.start < t else { return }
+        let n = min(f.samples.count, Int(((t - f.start) * Double(Self.rate)).rounded(.up)))
+        zero(&chunks[0].samples, upTo: n)
+        chunks[0].samples.removeFirst(n)
+        chunks[0].start += Double(n) / Double(Self.rate)
+        count -= n
+    }
+
     /// Throws away what is held: the samples are overwritten with zeros, then let go. Returns the seconds discarded.
     @discardableResult
     mutating func discard() -> Double {
@@ -180,6 +195,12 @@ final class HeldCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let first else { return nil }
         let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         return Date().addingTimeInterval(-min(now - first, Double(HeldAudio.maxSeconds)))
+    }
+
+    /// Keeps only what was heard in the last `seconds`.
+    func keep(last seconds: Double) {
+        let t = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) - seconds
+        q.sync { mic.discard(before: t); system.discard(before: t) }
     }
 
     /// Anything but Record: stops listening and zeroes what is held at once. Returns its seconds.

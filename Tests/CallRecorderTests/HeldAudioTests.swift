@@ -55,6 +55,21 @@ import AVFoundation
         #expect(h.drain().isEmpty)
     }
 
+    // Sound of the call before the one it is held for goes, to the sample.
+    @Test func soundFromBeforeATimeIsThrownAway() {
+        var h = HeldAudio()
+        h.append(tone(3), at: 10)
+        h.append(tone(1), at: 20)
+        h.discard(before: 11.5)
+        #expect(h.start == 11.5 && h.count == Int(2.5 * Double(HeldAudio.rate)))
+        h.discard(before: 5)
+        #expect(h.start == 11.5)
+        h.discard(before: 15)
+        #expect(h.start == 20 && h.seconds == 1)
+        h.discard(before: 30)
+        #expect(h.start == nil && h.count == 0)
+    }
+
     @Test func heldSoundIsCutWhereTheRecordingsOwnStarts() {
         var h = HeldAudio()
         h.append(tone(2.5), at: 10)   // 10.0 ... 12.5, in stretches 10-11, 11-12, 12-12.5

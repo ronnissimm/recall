@@ -536,12 +536,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
             // The tail goes with the other call: it may be filed for other people.
             let next = nextHeld
             nextHeld = nil
+            let tail = max(0, up - meetingMove.end(now: up))
+            next?.keep(last: tail)   // nothing of this call in the next one's
             // (Only when it is sure: a drop with the next meeting's page in front may still be this call.)
             if st.tabs == .gone || st.tabs == .behindTalking, let own = CallParts.Identity.meeting(currentMeetingURL) {
                 movedTo = (st.otherMeeting ?? "", meetingMove.rooms.union([own]), up + 60)
             }
             Log.write("moved on: tabs \(st.tabs), meeting process \(meetingMove.helper) -> \(st.helper)")
-            stopRecording(endNow: true, trimLast: max(0, min(up - meetingMove.end(now: up), 90))) {
+            stopRecording(endNow: true, trimLast: min(tail, 90)) {
                 self.pendingCandidate = call; self.candidateSeen = 1
                 self.nextHeld = next
                 self.nextHeldUntil = ProcessInfo.processInfo.systemUptime + 15
