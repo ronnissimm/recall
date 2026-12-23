@@ -45,7 +45,13 @@ struct MeetingMove {
     private(set) var lastOpen: [String] = []
     /// The process the call app started for this meeting (0: none seen).
     private(set) var helper: pid_t = 0
-    private var wasQuiet = false
+    /// Quiet checks in a row; one alone is a blip (AirPods connecting, a mic switch).
+    private var quiet = 0
+    /// When (awake clock) the call was last surely this one, and the same just before it last went quiet.
+    private var lastOwn: TimeInterval?
+    private var beforeQuiet: TimeInterval?
+    /// The move being made sure of began when the microphone was let go, not at the check that saw it.
+    private var fromQuiet = false
 
     /// `own`: what the recorded call's address names (CallParts.Identity.meeting), with its
     /// breakout rooms. `before`: the tabs at the check before. `fronts` asks the browser (slow):
@@ -83,7 +89,29 @@ struct MeetingMove {
     /// Whether what is in front matters at this check even with no other meeting heard: only just
     /// after the microphone was let go (asking means walking every window of the browser).
     func needsFront(now: TimeInterval) -> Bool {
-        wasQuiet || count > 0 || backAt.map { now - $0 <= Self.afterQuiet } ?? false
+        quiet > 0 || count > 0 || backAt.map { now - $0 <= Self.afterQuiet } ?? false
+    }
+
+    /// The sound may be another meeting's: one is being made sure of, or the microphone was let go
+    /// just before (a new Zoom meeting's process can come a while after its sound).
+    func unsure(now: TimeInterval) -> Bool {
+        count > 0 || backAt.map { now - $0 <= (helper != 0 ? Self.helperAfterQuiet : Self.afterQuiet) } ?? false
+    }
+
+    /// Where this call ended, once `check` said the owner moved on: before the microphone was let
+    /// go, when that was just before, else at the last check that found this meeting.
+    func end(now: TimeInterval) -> TimeInterval {
+        (fromQuiet ? beforeQuiet : nil) ?? lastOwn ?? now
+    }
+
+    /// The other meeting the tabs name, when there is only one it can be: the one in front, else
+    /// the only one open.
+    static func other(than own: Set<String>, open: [String], fronts: [String]?) -> String? {
+        for urls in [fronts ?? [], open] {
+            let o = urls.filter { CallParts.Identity.meeting($0).map { !own.contains($0) } ?? false }
+            if Set(o.compactMap { CallParts.Identity.meeting($0) }).count == 1 { return o.first }
+        }
+        return nil
     }
 
     /// One check of the recording. True: the owner is in another meeting now. While `count` isn't 0
@@ -96,23 +124,28 @@ struct MeetingMove {
         case .gone, .unknown: break
         }
         guard active else {   // quiet: the usual wait decides
-            wasQuiet = true
+            // Not while the sound may be the next meeting's already (its waiting page, then the meeting).
+            if quiet == 0, !unsure(now: now) { beforeQuiet = lastOwn }
+            quiet += 1
             count = 0
             return false
         }
-        if wasQuiet { backAt = now; wasQuiet = false }
+        if quiet >= 2 { backAt = now }
+        quiet = 0
         func since(_ limit: TimeInterval) -> Bool { backAt.map { now - $0 <= limit } ?? false }
         // Its tab open and the microphone held all along, and nothing heard from another meeting:
         // the owner is still in it, whatever is in front.
         var moved = (tabs == .gone && seen) || tabs == .behindTalking || (tabs == .behind && (since(Self.afterQuiet) || count > 0))
+        var window = Self.afterQuiet
         if helper != 0, now2 != 0, now2 != helper {
             // Another process for the meeting after the sound stopped: another meeting. Without
             // that, only the app's own doing.
-            if since(Self.helperAfterQuiet) || count > 0 { moved = true } else { helper = now2 }
+            if since(Self.helperAfterQuiet) || count > 0 { moved = true; window = Self.helperAfterQuiet } else { helper = now2 }
         } else if helper == 0 { helper = now2 }
+        if moved, count == 0 { fromQuiet = since(window) }
         count = moved ? count + 1 : 0
         // The list from before the move is kept while it is being made sure of.
-        if !moved, !open.isEmpty { lastOpen = open }
+        if !moved { lastOwn = now; if !open.isEmpty { lastOpen = open } }
         return count >= Self.checks
     }
 }

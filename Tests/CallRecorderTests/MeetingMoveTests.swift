@@ -47,12 +47,57 @@ import Foundation
         var m = MeetingMove()
         let r4 = m.check(active: true, tabs: .open, now: 0)
         #expect(!r4)
-        let r5 = m.check(active: false, tabs: .unknown, now: 2)
-        #expect(!r5)
-        let r6 = m.check(active: true, tabs: .behind, now: 4)
-        #expect(!r6)
-        let r7 = m.check(active: true, tabs: .behind, now: 6)
-        #expect(r7)
+        for t in [2.0, 4] {
+            let r5 = m.check(active: false, tabs: .unknown, now: t)
+            #expect(!r5)
+        }
+        #expect(!m.unsure(now: 4))
+        // Its page comes to the front a little after its sound: from the start the sound may be its own.
+        let r6 = m.check(active: true, tabs: .open, now: 6)
+        #expect(!r6 && m.unsure(now: 6))
+        let r7 = m.check(active: true, tabs: .behind, now: 12)
+        #expect(!r7)
+        let r12 = m.check(active: true, tabs: .behind, now: 14)
+        #expect(r12)
+        #expect(m.end(now: 14) == 0)   // all of it since the mic was let go is the other call's
+    }
+
+    // One quiet check is a blip (AirPods), also with the next meeting's page in front.
+    @Test func aBlipIsNotMoving() {
+        var m = MeetingMove()
+        _ = m.check(active: true, tabs: .open, now: 0)
+        _ = m.check(active: false, tabs: .unknown, now: 2)
+        for t in [4.0, 6, 8] {
+            let r = m.check(active: true, tabs: .behind, now: t)
+            #expect(!r && !m.unsure(now: t))
+        }
+        // With no quiet before, the call ends at the last check that found it.
+        _ = m.check(active: true, tabs: .gone, now: 10)
+        let r = m.check(active: true, tabs: .gone, now: 12)
+        #expect(r && m.end(now: 12) == 8)
+    }
+
+    // A real drop of this call a while before the move doesn't take what was said since off it.
+    @Test func theCutGoesBackOnlyToTheMove() {
+        var m = MeetingMove()
+        _ = m.check(active: true, tabs: .open, now: 0)
+        for t in [2.0, 4] { _ = m.check(active: false, tabs: .unknown, now: t) }
+        for t in stride(from: 6.0, through: 40, by: 2) { _ = m.check(active: true, tabs: .open, now: t) }
+        _ = m.check(active: true, tabs: .gone, now: 42)
+        let r = m.check(active: true, tabs: .gone, now: 44)
+        #expect(r && m.end(now: 44) == 40)
+    }
+
+    @Test func whichMeetingTheOwnerWentTo() {
+        let own: Set<String> = ["meet:abc-defg-hij"], c = "https://meet.google.com/ccc-cccc-ccc"
+        #expect(MeetingMove.other(than: own, open: [a, b], fronts: [b]) == b)
+        #expect(MeetingMove.other(than: own, open: [a, b, c], fronts: [c]) == c)
+        #expect(MeetingMove.other(than: own, open: [b], fronts: nil) == b)
+        #expect(MeetingMove.other(than: own, open: [b, c], fronts: nil) == nil)
+        #expect(MeetingMove.other(than: own, open: [a], fronts: [a]) == nil)
+        let meet = DetectedCall(key: chrome, service: "Google Meet", title: "Meet - Weekly sync", ownerPID: 30, isBrowser: true)
+        let w = world([(chrome, true, true)], titles: [(chrome, "Meet - Design review 🔊")], open: [a, b, c], fronts: [b])
+        #expect(CallDetector.status(of: meet, meetingURL: a, config: Config(), in: w).otherMeeting == b)
     }
 
     // Still in the meeting: looking at the next one's page doesn't end it.
@@ -63,6 +108,7 @@ import Foundation
             #expect(!r)
         }
         // A blip of the microphone long before doesn't make it so, nor one with the meeting in front.
+        _ = m.check(active: false, tabs: .unknown, now: 19)
         _ = m.check(active: false, tabs: .unknown, now: 20)
         let r8 = m.check(active: true, tabs: .open, now: 22)
         #expect(!r8)
@@ -81,6 +127,7 @@ import Foundation
         _ = m.check(active: true, tabs: .open, now: 0)
         #expect(!m.needsFront(now: 2))
         _ = m.check(active: false, tabs: .unknown, now: 2)
+        _ = m.check(active: false, tabs: .unknown, now: 3)
         #expect(m.needsFront(now: 4))
         _ = m.check(active: true, tabs: .open, now: 4)
         #expect(m.needsFront(now: 6) && !m.needsFront(now: 20))
@@ -136,10 +183,11 @@ import Foundation
     @Test func zoomsNextMeetingIsAnotherCall() {
         var m = MeetingMove()
         func at(_ t: Double, active: Bool = true, _ pid: pid_t) -> Bool { m.check(active: active, tabs: .unknown, helper: pid, now: t) }
-        let same = [at(0, 0), at(2, 500), at(4, active: false, 500), at(6, 500), at(8, 500)]
-        #expect(same == [false, false, false, false, false])
-        let next = [at(10, active: false, 0), at(12, 0), at(14, 900), at(16, 900)]
-        #expect(next == [false, false, false, true])
+        let same = [at(0, 0), at(2, 500), at(4, active: false, 500), at(5, active: false, 500), at(6, 500), at(8, 500)]
+        #expect(same == [false, false, false, false, false, false])
+        let next = [at(10, active: false, 0), at(11, active: false, 0), at(12, 0), at(14, 900), at(16, 900)]
+        #expect(next == [false, false, false, false, true])
+        #expect(m.end(now: 16) == 8)
         // Started again with the sound never gone: the app's own doing.
         var n = MeetingMove()
         let own = [n.check(active: true, tabs: .unknown, helper: 500, now: 0), n.check(active: true, tabs: .unknown, helper: 900, now: 2),

@@ -343,7 +343,13 @@ enum CallDetector {
     private static var urlCache: [String: (Date, [String])] = [:]
     private static var frontCache: [pid_t: (Date, [String]?)] = [:]
     /// The next look asks the browser for its tabs again instead of using the last answer.
-    static func forgetTabs() { scriptQ.async { urlCache = [:]; frontCache = [:] } }
+    /// (Kept as an old answer: it still stands in when the browser doesn't answer.)
+    static func forgetTabs() {
+        scriptQ.async {
+            urlCache = urlCache.mapValues { (min($0.0, Date().addingTimeInterval(-61)), $0.1) }
+            frontCache = [:]
+        }
+    }
     /// NSAppleScript is not thread-safe: every script runs on this one queue.
     private static let scriptQ = DispatchQueue(label: "callrecorder.applescript")
 
@@ -574,6 +580,8 @@ enum CallDetector {
         var tabs = MeetingMove.Tabs.unknown
         /// The browser's tabs that answer came from.
         var openTabs: [String] = []
+        /// The address of the other meeting those tabs say the owner is in, when it can be told.
+        var otherMeeting: String?
         /// The call app's process for the meeting it is in (World.meetingHelper).
         var helper: pid_t = 0
         /// The app behind the call is quiet and another app is in a call that is recorded by
@@ -607,9 +615,14 @@ enum CallDetector {
             let titles = world.titles.filter { $0.pid == call.ownerPID }.map(\.title)
             let talking = otherTalking(titles: titles, own: call.title, patterns: config.meetingTitles)
             st.openTabs = world.tabs(call.ownerPID)
-            st.tabs = MeetingMove.tabs(of: move.rooms.union([meeting]), open: st.openTabs, before: move.lastOpen,
-                                       talking: talking, onCalendar: onCalendar) {
-                talking || move.needsFront(now: now) ? world.frontTabs(call.ownerPID) : nil
+            let own = move.rooms.union([meeting])
+            var fronts: [String]?
+            st.tabs = MeetingMove.tabs(of: own, open: st.openTabs, before: move.lastOpen, talking: talking, onCalendar: onCalendar) {
+                fronts = talking || move.needsFront(now: now) ? world.frontTabs(call.ownerPID) : nil
+                return fronts
+            }
+            if [.gone, .behind, .behindTalking].contains(st.tabs) {
+                st.otherMeeting = MeetingMove.other(than: own, open: st.openTabs, fronts: fronts)
             }
         }
         if st.active, !call.isBrowser { st.helper = world.meetingHelper(call.key) }

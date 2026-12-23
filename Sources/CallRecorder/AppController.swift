@@ -121,6 +121,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     /// when none starts by itself by `nextHeldUntil` (awake clock).
     var nextHeld: HeldCapture?
     var nextHeldUntil: TimeInterval = 0
+    /// The meeting the owner went on to ("" when not told) and the one they left, for the next
+    /// recording if it starts by `until` (awake clock): the window looked at then may be the one left.
+    var movedTo: (url: String, left: Set<String>, until: TimeInterval)?
     /// The recording's meeting address was looked for (found or not): whether it is a rejoin is
     /// decided only then. By the calendar alone the next meeting can look like the one before.
     var currentAddressLooked = false
@@ -530,24 +533,28 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
             if case .recording(_, _, let d, _) = state { Log.call(d, "call ended: \(call.service) (the owner went on to another meeting, \(Int(Date().timeIntervalSince(started))) s total)") }
             // The other call was seen by these checks: one look more and it is recorded, from the
             // sound held since. What this recording took of it meanwhile is cut off.
+            // The tail goes with the other call: it may be filed for other people.
             let next = nextHeld
             nextHeld = nil
-            stopRecording(endNow: true, trimLast: Self.interruptTrim(up - lastActiveUptime)) {
+            if let own = CallParts.Identity.meeting(currentMeetingURL) {
+                movedTo = (st.otherMeeting ?? "", meetingMove.rooms.union([own]), up + 60)
+            }
+            stopRecording(endNow: true, trimLast: max(0, min(up - meetingMove.end(now: up), 90))) {
                 self.pendingCandidate = call; self.candidateSeen = 1
                 self.nextHeld = next
                 self.nextHeldUntil = ProcessInfo.processInfo.systemUptime + 15
             }
             return
         }
-        if meetingMove.count == 0 { dropNextHeld() }
+        if !meetingMove.unsure(now: up) { dropNextHeld() }
+        // Maybe another call's sound: kept in memory from here, for the start of its own recording.
+        else if st.active, nextHeld == nil, !paused {
+            let h = HeldCapture(key: call.key), cfg = config
+            nextHeld = h
+            nextHeldUntil = .infinity
+            Task { await h.start(pid: call.ownerPID, config: cfg) }
+        }
         if st.active, meetingMove.count > 0 {
-            // The other call's sound is kept in memory from here, for the start of its own recording.
-            if nextHeld == nil {
-                let h = HeldCapture(key: call.key), cfg = config
-                nextHeld = h
-                nextHeldUntil = .infinity
-                Task { await h.start(pid: call.ownerPID, config: cfg) }
-            }
             CallDetector.forgetTabs()   // made sure of with a new answer, not the same one again
             quietChecks = 0
             quietSince = nil
@@ -1024,13 +1031,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                     // is written again once it is known.
                     let cfg = self.config
                     // The Zoom app doesn't say which meeting it is in: the one just joined from the Join card.
+                    let moved = c.isBrowser ? self.movedTo.flatMap { ProcessInfo.processInfo.systemUptime < $0.until ? $0 : nil } : nil
+                    self.movedTo = nil
                     let joined = c.key.hasPrefix("us.zoom") ? self.takeJoined() : ""
                     Task.detached {
-                        let u = c.isBrowser ? Self.meetingURL(c, cfg) : joined
+                        let found = c.isBrowser ? Self.meetingURL(c, cfg) : joined
+                        // Not the meeting just left, whose tab may be in front for a moment.
+                        let left = moved.map { m in CallParts.Identity.meeting(found).map { m.left.contains($0) } ?? found.isEmpty } ?? false
+                        let u = left ? moved?.url ?? "" : found
                         let zoomTabs = c.key.hasPrefix("us.zoom") && u.isEmpty ? CallDetector.zoomTabs(cfg) : []
                         await MainActor.run {
                             guard case .recording(_, let r, _, _) = self.state, r === rec else { return }
                             self.currentAddressLooked = true
+                            if left, u.isEmpty { self.currentSeparate = true }   // another call, not known which
                             self.currentZoomTabs = zoomTabs
                             if !zoomTabs.isEmpty { self.rewriteMeta(for: rec) }
                             if !u.isEmpty {
