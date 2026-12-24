@@ -142,15 +142,48 @@ struct CardAction {
     var run: () -> Void = {}
 }
 
+/// A card's time left. Read from a clock rather than counted in ticks, so late or missed ticks can't
+/// leave the bar behind. `now` is seconds of `clock`, which stands still while the Mac sleeps.
+struct CardCountdown: Equatable {
+    let total: Double
+    /// Seconds left at `since`, or for good while paused.
+    private var left: Double
+    /// When it last started running; nil: paused.
+    private var since: Double?
+
+    static var clock: Double { ProcessInfo.processInfo.systemUptime }
+
+    init(total: Double, now: Double = clock) {
+        self.total = total
+        left = total
+        since = now
+    }
+
+    func left(now: Double = clock) -> Double { max(0, left - (since.map { max(0, now - $0) } ?? 0)) }
+    func fraction(now: Double = clock) -> Double { total > 0 ? left(now: now) / total : 0 }
+
+    mutating func pause(now: Double = clock) {
+        left = left(now: now)
+        since = nil
+    }
+
+    mutating func resume(now: Double = clock) {
+        if since == nil { since = now }
+    }
+
+    /// Seconds between redraws of the bar: about half a point of movement each, so it looks
+    /// continuous without redrawing more than it has to. Paused, it doesn't move.
+    var step: Double { since == nil ? 1 : min(1, max(1.0 / 30, total / (2 * PopupPanel.width))) }
+}
+
 /// The card an action belongs to, for actions made before their card is shown.
 final class CardRef { weak var panel: PopupPanel? }
 
 /// The card's state the view draws from; PopupPanel owns it and changes it.
 final class CardModel: ObservableObject {
     @Published var content: CardContent
-    /// Seconds left before it closes by itself, of `total`; total 0: no countdown.
-    @Published var remaining = 0
-    @Published var total = 0
+    /// The time before it closes by itself; nil: it stays.
+    @Published var countdown: CardCountdown?
     @Published var working = false
     @Published var hovering = false
     @Published var kept = false
@@ -189,7 +222,7 @@ final class CardModel: ObservableObject {
     var status: String {
         // The countdown itself is the bar along the bottom edge; words only when it stops.
         if working { return "Working…" }
-        if total > 0, hovering, !kept { return "Paused" }
+        if countdown != nil, hovering, !kept { return "Paused" }
         return ""
     }
 }
@@ -312,7 +345,7 @@ struct CardView: View {
             if !s.isEmpty {
                 Text(s).font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.tertiary).lineLimit(1)
             }
-            if model.total > 0 || model.kept {
+            if model.countdown != nil || model.kept {
                 iconButton(model.kept ? "pin.fill" : "pin", help: model.kept ? "Kept open until you close it" : "Keep open") { model.onKeep() }
                     .disabled(model.kept)
             }
@@ -385,12 +418,12 @@ struct CardView: View {
     }
 
     @ViewBuilder private func countdownBar(_ c: CardContent) -> some View {
-        if model.total > 0, !model.kept, !model.working {
-            GeometryReader { g in
+        if let countdown = model.countdown, !model.kept, !model.working {
+            TimelineView(.periodic(from: .now, by: countdown.step)) { _ in
                 Rectangle()
                     .fill(c.kind.tint.opacity(model.hovering ? 0.35 : 0.7))
-                    .frame(width: g.size.width * CGFloat(max(0, model.remaining)) / CGFloat(max(1, model.total)))
-                    .animation(.linear(duration: 1), value: model.remaining)
+                    .frame(width: PopupPanel.width * countdown.fraction())
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(height: 2)
         }
@@ -599,6 +632,8 @@ final class PopupPanel: NSPanel {
     let model: CardModel
     private let hosting: NSHostingView<CardView>
     private var timer: Timer?
+    /// Where the pointer was when last looked at, to tell a moving pointer from one left lying there.
+    private var lastPointer = NSEvent.mouseLocation
     /// The pointer was on the card at some time (Keep open and the buttons need it there too).
     private var touched = false
     /// Run when the countdown closes the card and the owner never touched it: nobody may have seen it.
@@ -655,11 +690,7 @@ final class PopupPanel: NSPanel {
         bg.layer?.masksToBounds = true
         bg.layer?.borderWidth = 0.5
         bg.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
-        bg.onHover = { [weak self] inside in
-            guard let self else { return }
-            self.model.hovering = inside
-            if inside { self.touched = true }
-        }
+        bg.onPointer = { [weak self] in self?.checkPointer() }
         contentView = bg
         hosting.translatesAutoresizingMaskIntoConstraints = false
         bg.addSubview(hosting)
@@ -675,7 +706,7 @@ final class PopupPanel: NSPanel {
         model.onReveal = { [weak self] in
             guard let self, self.isShown, let details = self.model.content.reveal?() else { return }
             self.touched = true
-            self.update(details, countdown: self.model.total)
+            self.update(details, countdown: self.model.countdown.map { Int($0.total) }, working: self.model.working)
         }
         model.onAction = { [weak self] a in
             self?.touched = true
@@ -687,19 +718,27 @@ final class PopupPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
+    /// Before the event does its work, so a card whose menu it opens is held by then.
+    override func sendEvent(_ event: NSEvent) {
+        if [.leftMouseDown, .rightMouseDown, .scrollWheel].contains(event.type) { checkPointer(used: true) }
+        super.sendEvent(event)
+    }
+
     /// Replace the card's content; a countdown (seconds) starts the timer, nil leaves it as it is
     /// waiting (working, by default: a spinner shows).
     func update(_ content: CardContent, countdown: Int?, working: Bool? = nil) {
         model.set(content)
         model.working = working ?? (countdown == nil)
         if let c = countdown, !model.kept {
-            model.total = c
-            model.remaining = c
+            model.countdown = CardCountdown(total: Double(c))
+            checkPointer()
             timer?.invalidate()
-            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tickDown() }
+            let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
+            RunLoop.main.add(t, forMode: .common)   // also while a menu is open or a card is dragged
+            timer = t
         } else if countdown == nil {
             timer?.invalidate(); timer = nil   // working again (pressed again): no closing meanwhile
-            model.total = 0
+            model.countdown = nil
         }
         fit()
     }
@@ -735,10 +774,35 @@ final class PopupPanel: NSPanel {
         resizeToContent()
     }
 
-    private func tickDown() {
-        guard !model.hovering, !model.kept else { return }
-        model.remaining -= 1
-        if model.remaining <= 0 {
+    /// The pointer pauses the countdown while it is on the card. Looked up each time instead of kept
+    /// from enter and exit events: macOS can leave out the exit when the card moves, resizes or hides
+    /// under the pointer, and the countdown then stayed paused for good.
+    /// `used`: the owner clicked or scrolled on the card, which holds it like moving the pointer there.
+    private func checkPointer(used: Bool = false) {
+        let pointer = NSEvent.mouseLocation
+        let on = Self.pointerHolds(held: model.hovering, inside: isVisible && frame.contains(pointer),
+                                   moved: used || pointer != lastPointer,
+                                   tracking: RunLoop.current.currentMode == .eventTracking)
+        lastPointer = pointer
+        if on { touched = true }
+        if on != model.hovering { model.hovering = on }
+        guard var c = model.countdown else { return }
+        if on { c.pause() } else { c.resume() }
+        if c != model.countdown { model.countdown = c }
+    }
+
+    /// Whether the pointer holds the card open: it has to have moved, clicked or
+    /// scrolled on the card. A card that opens
+    /// under a pointer left lying there counts down as usual. `tracking`: a menu is open or the card
+    /// is being dragged; a card already held stays held, as its own menu can reach outside it.
+    nonisolated static func pointerHolds(held: Bool, inside: Bool, moved: Bool, tracking: Bool = false) -> Bool {
+        (held && tracking) || (inside && (held || moved))
+    }
+
+    private func tick() {
+        checkPointer()
+        guard !model.hovering, !model.kept, let c = model.countdown else { return }
+        if c.left() <= 0 {
             // A covered brief (hideBriefDetails) never revealed wasn't seen, whatever the pointer did.
             let unseen = touched && model.content.reveal == nil ? nil : onUnseen
             dismiss()
@@ -787,14 +851,19 @@ private final class FirstClickHostingView: NSHostingView<CardView> {
 }
 
 private final class HoverView: NSVisualEffectView {
-    var onHover: ((Bool) -> Void)?
+    /// The pointer moved on the card or left it.
+    var onPointer: (() -> Void)?
+    private var area: NSTrackingArea?
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                       owner: self, userInfo: nil))
+        guard area == nil else { return }   // .inVisibleRect: it follows the view's size by itself
+        let a = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                               owner: self, userInfo: nil)
+        addTrackingArea(a)
+        area = a
     }
-    override func mouseEntered(with event: NSEvent) { onHover?(true) }
-    override func mouseExited(with event: NSEvent) { onHover?(false) }
+    override func mouseEntered(with event: NSEvent) { onPointer?() }
+    override func mouseMoved(with event: NSEvent) { onPointer?() }
+    override func mouseExited(with event: NSEvent) { onPointer?() }
 }
 

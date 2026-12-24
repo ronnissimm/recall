@@ -44,8 +44,11 @@ enum CLI {
                 MainActor.assumeIsolated {   // at start, on the main thread
                 for (name, c) in cards {
                     let m = CardModel(c.content)
-                    m.total = c.countdown ?? 0
-                    m.remaining = (c.countdown ?? 0) * 2 / 3
+                    m.countdown = c.countdown.map { s in   // a third of it gone
+                        var d = CardCountdown(total: Double(s), now: 0)
+                        d.pause(now: Double(s) / 3)
+                        return d
+                    }
                     m.working = c.countdown == nil && c.working
                     m.closable = name != "record"
                     let view = CardView(model: m)

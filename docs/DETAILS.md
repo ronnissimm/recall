@@ -53,7 +53,7 @@ If anything fails (offline, Claude busy, Notion not reachable), the call is retr
 
 During a recorded call, press **⌃E** (Control-E), or use the menu's *Explain what was just said*, or the button on the "Recording…" notification. The app takes the last 30 seconds of both sides from memory, transcribes them on the Mac and asks Claude (Sonnet, on your login, no tools) what you probably didn't catch: a term, acronym, product, regulation or reference, with Whisper mishearings corrected ("ICTO mesh" → Istio mesh). A small card appears top-right, over the call, without taking focus: the term and a one-line definition, what it means in what was just said, why it matters, and a follow-up question you could ask. It takes about 8–12 seconds for the last 30 seconds; longer stretches take longer.
 
-Cards stack and close after 45 seconds (the countdown pauses while the pointer is on a card; *Keep open* stops it). Every explanation is also saved to `explains.md` in the call folder, and the filing session uses them in the summary and feedback. Change the model with `explainModel` in settings. Test it without a call: `CallRecorder --explain-test <guest-audio-file> [your-audio-file]`.
+Cards stack and close after 45 seconds (moving the pointer onto a card pauses the countdown until it leaves; a card that opens under a still pointer counts down; *Keep open* stops it). Every explanation is also saved to `explains.md` in the call folder, and the filing session uses them in the summary and feedback. Change the model with `explainModel` in settings. Test it without a call: `CallRecorder --explain-test <guest-audio-file> [your-audio-file]`.
 
 ## Summarize the last minute (live)
 
