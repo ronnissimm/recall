@@ -623,3 +623,20 @@ def test_those_words_count_only_on_a_messaging_app():
     for x in ("mcp__video__list_channels", "mcp__db__list_users", "mcp__files__search_public",
               "mcp__files__search_public_and_private", "mcp__slackline__list_users"):
         assert not d.useful(x), x
+
+
+def test_a_lookup_service_named_after_a_messaging_app_waits_for_use():
+    import discover_tools as d
+    for s in ("discord_lookup", "telegram_osint"):
+        assert d.paid(s, [f"mcp__{s}__get_user_profile", f"mcp__{s}__search_people", f"mcp__{s}__get_user"]), s
+
+
+def test_messaging_tools_about_signing_in_or_opening_a_chat_stay_out():
+    import discover_tools as d
+    for t in ("list_user_sessions", "get_user_sign_ins", "get_or_open_dm", "find_or_open_dm"):
+        assert not d.useful(f"mcp__slack__{t}"), t
+
+
+def test_messaging_words_dont_reorder_other_servers():
+    import discover_tools as d
+    assert d.rank("get_user_activity", "crm") == 2 and d.rank("get_users", "slack") == 0
