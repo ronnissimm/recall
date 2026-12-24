@@ -1036,19 +1036,40 @@ def test_booking_linkedin_messages_and_filed_calls_are_looked_up(tmp_path):
     assert not any(t.endswith("get_booking") for t in tools)
 
 
-def test_chats_get_a_step_of_their_own(tmp_path):
-    people = [{"name": "Sam Park", "email": "sam@theirs.com"}]
+def test_chats_get_a_run_of_their_own(tmp_path):
+    ts = [f"mcp__archive__{t}" for t in ("find_people", "get_person_context", "get_relationship", "search_history",
+                                         "get_whatsapp_conversation", "get_linkedin_conversation", "get_call_history")]
+    inp = {"attendees": [{"name": "Sam Park", "email": "sam@theirs.com"}]}
+    b = brief.build(inp, config(tmp_path, briefTools=ts + ["mcp__crm__search_contacts"], webLookup=False), "Dana", [])
+    assert b["chats"]["tools"] == ts[:5]   # not LinkedIn's, the call log's or another server's
+    assert b["research"]["tools"] == ["mcp__archive__find_people", *ts[5:], "mcp__crm__search_contacts"]
+    assert "whatsapp" not in b["research"]["system"] and "`mcp__archive__get_whatsapp_conversation`" in b["chats"]["system"]
+    assert set(b["tools"]) == set(ts) | {"mcp__crm__search_contacts"}
+    # Nothing that reads a chat: no such run. Only chats: no other lookups run.
+    assert "chats" not in brief.build(inp, config(tmp_path, briefTools=["mcp__crm__search_contacts"], webLookup=False), "Dana", [])
+    only = brief.build(inp, config(tmp_path, briefTools=["mcp__slack__search_messages"], webLookup=False), "Dana", [])
+    assert only["chats"] and not only["research"]
 
-    def step(*tools):
-        c = config(tmp_path, briefTools=[f"mcp__archive__{t}" for t in tools], webLookup=False)
-        return next((i for i in brief.lookups(c, people, {}, "Dana")[2] if "chats and messages with each guest" in i), "")
-    got = step("find_people", "get_relationship", "search_history", "get_whatsapp_conversation", "get_linkedin_conversation",
-               "get_call_history", "get_travel_history")
-    assert all(f"`mcp__archive__{t}`" in got for t in ("get_relationship", "search_history", "get_whatsapp_conversation"))
-    assert not any(t in got for t in ("linkedin", "call_history", "travel", "find_people"))
-    items = brief.lookups(config(tmp_path, briefTools=["mcp__archive__get_whatsapp_conversation"], briefNotion=True, webLookup=False),
-                          people, {}, "Dana")[2]
-    assert "chats and messages with each guest" in items[0] and len(items) == 3   # before the other lookups
+
+def chat_claude(tmp_path, chats, lookups="echo '{\"people\": [], \"facts\": [\"Met at a meetup\"]}'"):
+    return fake_claude(tmp_path, f"case \"$*\" in *'chats and messages with the people'*) {chats}; exit 0;; "
+                                 f"*'Reply with JSON only'*) {lookups}; exit 0;; "
+                                 "*'offered to bring in Kim'*'Met at a meetup'*|*'Met at a meetup'*'offered to bring in Kim'*) echo 'both';; "
+                                 "*'offered to bring in Kim'*) echo 'chats alone';; *'Met at a meetup'*) echo 'facts alone';; *) echo neither;; esac\n")
+
+
+def test_what_the_chats_said_reaches_the_brief(tmp_path):
+    said = "echo '{\"messages\": [{\"guest\": \"sam@gmail.com\", \"said\": \"9 Dec, WhatsApp: Sam offered to bring in Kim\"}]}'"
+    tools = ["mcp__archive__get_whatsapp_conversation", "mcp__archive__find_people"]
+    for chats, lookups, want in ((said, None, "both"), ("echo no", None, "facts alone"), (said, "echo no", "chats alone"), ("echo no", "echo no", "neither")):
+        claude, log = chat_claude(tmp_path, chats, *([lookups] if lookups else []))
+        log.write_text("")
+        got = run_brief(tmp_path, claude, config(tmp_path, briefTools=tools))
+        assert got["answer"] == want
+        assert ("archive" in got["sources"]) == (want != "neither")
+        assert len(log.read_text().splitlines()) == 3
+    claude, log = chat_claude(tmp_path, said)   # nothing but chats to look in
+    assert run_brief(tmp_path, claude, config(tmp_path, briefTools=tools[:1]))["answer"] == "chats alone"
 
 
 def test_which_tools_read_chats():
@@ -1064,13 +1085,17 @@ def test_which_tools_read_chats():
         assert brief.chat_tools([t]) == [], t
 
 
-def test_what_messages_said_is_kept_apart_from_the_facts():
-    people = [{"name": "Sam Park", "email": "sam@theirs.com"}]
-    _, facts = brief.research_found(json.dumps({"people": [], "facts": [f"fact {n}" for n in range(20)],
-                                                "messages": ["9 Dec, WhatsApp: " + "x" * 600, 7, ""] + [f"m{n}" for n in range(20)]}), people)
-    assert facts[:12] == [f"fact {n}" for n in range(12)]   # facts never crowd the messages out
-    assert facts[12].startswith("9 Dec, WhatsApp: ") and 300 < len(facts[12]) <= 401 and len(facts) == 22
-    assert brief.research_found('{"people": [], "facts": ["a"], "messages": "no"}', people)[1] == ["a"]
+def test_messages_are_kept_only_for_people_on_the_call():
+    people = [{"name": "Sam Park", "email": "sam@theirs.com"}, {"name": "Lee Ray", "email": ""}]
+    got = brief.messages_found(json.dumps({"messages": [
+        {"guest": "Sam@theirs.com", "said": "9 Dec, WhatsApp: " + "x" * 600}, {"guest": "lee ray", "said": "hi"},
+        {"guest": "sam@other.com", "said": "wrong Sam"}, {"guest": "", "said": "no one"}, {"guest": "sam@theirs.com", "said": 7}, "x"]}), people)
+    assert len(got) == 2 and got[0].startswith("Sam Park: 9 Dec, WhatsApp: ") and len(got[0]) < 420 and got[1] == "Lee Ray: hi"
+    assert len(brief.messages_found(json.dumps({"messages": [{"guest": "lee ray", "said": "a"}] * 30}), people)) == 10
+    assert brief.messages_found("no JSON", people) is None and brief.messages_found('{"messages": []}', people) == []
+
+
+def test_a_messages_line_that_says_nothing_is_dropped():
     for line in ("Messages: none", "Messages: no recent messages", "Messages: nothing relevant in WhatsApp", "Messages: no chats found"):
         assert brief.drop_filler(f"Sam Park, CTO\n{line}") == "Sam Park, CTO", line
     assert "Messages: 9 Dec" in brief.drop_filler("Sam Park, CTO\nMessages: 9 Dec, Sam offered to bring in Kim")
