@@ -171,6 +171,19 @@ REST_MAX = 6.0        # s
 pause = time.sleep    # how it rests, given the seconds (live_transcribe.py also lets others use Whisper then)
 
 
+def looped(text):
+    """Whether a text says one phrase (up to 20 words) three or more times in a row, 8 words or more in
+    all: Whisper stuck, not someone's "no, no, no"."""
+    w = _words(text)
+    for n in range(1, 21):
+        same = 0   # how many words in a row equal the one n before them
+        for a, b in zip(w, w[n:]):
+            same = same + 1 if a == b else 0
+            if same >= 2 * n and same + n >= 8:
+                return True
+    return False
+
+
 @contextlib.contextmanager
 def every_window(text="", rest=0.0):
     """Give Whisper `text` as its prompt on every 30-second window (its first try at it), and `rest`
@@ -199,7 +212,9 @@ def every_window(text="", rest=0.0):
         again = kw.get("temperature") or 0.0   # over 0: Whisper's second, third... try at a window it was unsure of
         if text and not again and not kw.get("prompt"):
             kw["prompt"] = text
-        plain = bool(text) and again == FIRST_RETRY
+        elif text and again and not decode:
+            kw["prompt"] = text   # another mlx-whisper: a good try without them couldn't be kept (decoded)
+        plain = bool(text and decode) and again == FIRST_RETRY
         if plain:
             # The names themselves can throw it off (a stretch came out as noise and was dropped, 23 s
             # of a real call): first the same try without them, and none of the later ones has them.
@@ -210,7 +225,10 @@ def every_window(text="", rest=0.0):
         res = decode(self, *args, **kw)
         # Whisper is sure of it and it is only a little repetitive (Hebrew often is, by this measure):
         # speech, which mlx-whisper would throw away for a worse try.
-        if plain and COMPRESSION < res.compression_ratio <= PLAIN_COMPRESSION and res.avg_logprob > PLAIN_LOGPROB:
+        if (plain and COMPRESSION < res.compression_ratio <= PLAIN_COMPRESSION and res.avg_logprob > PLAIN_LOGPROB
+                and not looped(res.text)):
+            print(f"kept a window's try without the names (compression {res.compression_ratio:.2f}, "
+                  f"logprob {res.avg_logprob:.2f})")
             res = dataclasses.replace(res, compression_ratio=COMPRESSION)
         return res
 

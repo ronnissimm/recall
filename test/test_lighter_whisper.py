@@ -142,7 +142,10 @@ def test_a_stop_during_a_rest_is_not_taken_for_a_failed_hint(monkeypatch):
 def test_a_window_whisper_is_unsure_of_is_tried_again_without_the_names(monkeypatch):
     mod = types.ModuleType("mlx_whisper.transcribe")
     mod.DecodingOptions = dict
+    model = types.ModuleType("mlx_whisper.whisper")
+    model.Whisper = type("Whisper", (), {"decode": lambda self, options: None})
     monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", mod)
+    monkeypatch.setitem(sys.modules, "mlx_whisper.whisper", model)
     with transcribe.every_window("Dana Cohen"):
         tries = [mod.DecodingOptions(temperature=t, prompt=[]) for t in (0.0, 0.2, 0.4, 1.0, 0.0)]
     assert [(t["temperature"], t["prompt"]) for t in tries] == [
@@ -155,6 +158,7 @@ def test_a_window_whisper_is_unsure_of_is_tried_again_without_the_names(monkeypa
 class Decoded:
     compression_ratio: float
     avg_logprob: float
+    text: str = "one thing and then another"
 
 
 def test_a_good_try_without_the_names_is_not_thrown_away_as_a_loop(monkeypatch):
@@ -168,15 +172,23 @@ def test_a_good_try_without_the_names_is_not_thrown_away_as_a_loop(monkeypatch):
     monkeypatch.setitem(sys.modules, "mlx_whisper.whisper", model)
     real, w = Whisper.decode, Whisper()
 
-    def accepted(temperature, ratio, logprob):
-        w.result = Decoded(ratio, logprob)
+    def accepted(temperature, ratio, logprob, text="one thing and then another"):
+        w.result = Decoded(ratio, logprob, text)
         return w.decode(mod.DecodingOptions(temperature=temperature)).compression_ratio <= transcribe.COMPRESSION
     with transcribe.every_window("Dana Cohen"):
         assert accepted(0.2, 2.6, -0.22)
         assert not accepted(0.2, 3.5, -0.1)    # a real loop
+        assert not accepted(0.2, 2.6, -0.1, "So we agreed. " + "I think so. " * 10)
         assert not accepted(0.2, 2.6, -0.8)    # Whisper isn't sure
         assert not accepted(0.0, 2.6, -0.22)   # with the names
         assert not accepted(0.4, 2.6, -0.22)
     assert Whisper.decode is real
     with transcribe.every_window(rest=1.0):
         assert not accepted(0.2, 2.6, -0.22)
+
+
+def test_what_counts_as_a_loop():
+    for text in ("yeah " * 20, "אני חושב שכן. " * 6, "ok then " + "we should look at the numbers again next week " * 3):
+        assert transcribe.looped(text)
+    for text in ("no, no, no, that is fine", "I think so, I think so, but let me check the numbers", "", "bye"):
+        assert not transcribe.looped(text)
