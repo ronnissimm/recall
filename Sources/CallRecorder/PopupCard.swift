@@ -336,7 +336,7 @@ struct CardView: View {
             if !s.isEmpty {
                 Text(s).font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.tertiary).lineLimit(1)
             }
-            if model.total > 0 || model.kept {
+            if model.countdown != nil || model.kept {
                 iconButton(model.kept ? "pin.fill" : "pin", help: model.kept ? "Kept open until you close it" : "Keep open") { model.onKeep() }
                     .disabled(model.kept)
             }
