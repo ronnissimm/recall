@@ -130,7 +130,7 @@ Reply in plain text, about {words} words: more is fine when every extra line is 
   - "Last time (<date>): " the gist of the most recent earlier call or exchange in one line, if there was one.
   - "Messages: " what they and {owner} wrote each other since then, or lately, that matters for this call and no other line says, with its date, in one or two sentences: first anything offered or still awaited (an intro, an answer), then news they sent. Keep who said, asked or owes what exactly as the source has it.
   - "Deal: " only when a CRM (or {owner}'s own notes source) returned a deal or opportunity that is clearly theirs: stage, amount, next step and last activity, in a few words, whichever it gives.
-  - "Open, you: " what {owner} promised them and hasn't shown done; "Open, them: " only what they themselves promised to do or send; never what {owner} offered or suggested for them (an intro {owner} proposed is "Open, you"), and never what came from someone else. Use "Open items from earlier calls" and the earlier calls' actions; drop an item a later call, email, message or lookup shows done, or that this call itself settles (an offer to introduce a guest who is on it), or that is vague or stale (housekeeping, "follow up", "stay in touch"). At most two a side, the most concrete first, each with when it was promised ("12 Nov").
+  - "Open, you: " what {owner} promised them and hasn't shown done; "Open, them: " only what they themselves promised to do or send (with more than one guest, start each with the name of the guest who promised it, as the source has it; when it doesn't say which, don't pick one); never what {owner} offered or suggested for them (an intro {owner} proposed is "Open, you"), and never what came from someone else. Use "Open items from earlier calls" and the earlier calls' actions; drop an item a later call, email, message or lookup shows done, or that this call itself settles (an offer to introduce a guest who is on it), or that is vague or stale (housekeeping, "follow up", "stay in touch"). At most two a side, the most concrete first, each with when it was promised ("12 Nov").
 - "## To raise", then two or three lines that each start with "- ": a question or point worth bringing up in this call, the most useful first, each from something the notes or lookups say about them or their company (something they said, promised, wrote, launched or work on). Never one that only asks their role, their company or what they want from the call; when you have none, leave the section out.
 Every line after the first is optional: write it only when it says something specific and useful. Never write a line or a phrase to say there is nothing ("Open, you: none", "Deal: not found", "no CRM record", "role unknown", "the web turned up nothing"), and never pad. Keep each line to one or two short sentences. Never write anything about someone's health, family or private life, also not as the reason for something: a call moved because of a doctor's visit is just "moved". An assistant or colleague works where their email address says; when nothing says, don't say whose they are. Speak to {owner} as "you", never by name.
 Write about the people in "Who it is with" only, never {owner}'s teammates who are on the earlier calls too. When there is more than one guest, give the first line for each of the two who matter most (one line each), then the rest once, and write the sections about them together. If nothing says anything about them, the first line alone is the brief (adding "first call" only when the notes show none before), nothing invented. Write dates as "12 Nov". Never invent facts; mark guesses with "probably", and never guess from an email handle or username. Refer to a guest by name or "they" unless a source says which pronoun is theirs; a first name says nothing about it. {language}
@@ -749,7 +749,8 @@ def done_key(text):
 
 def open_loops(calls, people, owner, side, now=None):
     """What was promised on earlier calls with these same people (the last LOOPS_DAYS days, at most
-    LOOPS_CALLS calls), newest first, marked whose it is: [{when, who: "you"|"them", text, due}].
+    LOOPS_CALLS calls), newest first, marked whose it is: [{when, who: "you"|"them", name, text, due}]
+    (`name`: which guest, for theirs).
     An action whose owner is neither side ("unassigned", someone else) is left out: it isn't a
     promise to bring up. Claude drops what later notes show done."""
     now = now or time.time()
@@ -812,7 +813,9 @@ def open_loops(calls, people, owner, side, now=None):
             else:
                 continue
             seen.add(norm(text))
-            out.append({"when": time.strftime("%Y-%m-%d", time.localtime(x["when"])), "who": side_, "text": text,
+            # Which guest it is, as the call's notes name them: "them" alone made the brief guess with two guests.
+            whose = {"name": clip(a.get("owner"), 60)} if side_ == "them" else {}
+            out.append({"when": time.strftime("%Y-%m-%d", time.localtime(x["when"])), "who": side_, **whose, "text": text,
                         **({"due": clip(a.get("due"), 30)} if a.get("due") else {})})
     return out[:MOST_LOOPS]
 
@@ -1062,7 +1065,7 @@ def build(inp, c, owner, calls=None):
              "Earlier calls with them on this Mac, best match first (from their filed notes):\n"
              + (json.dumps(past, ensure_ascii=False, indent=1) if past else "none found")]
     if loops:
-        parts.append("Open items from earlier calls with them (who: you = " + owner + "'s side, them = theirs; "
+        parts.append("Open items from earlier calls with them (who: you = " + owner + "'s side, them = theirs, name = which of them; "
                      "a later call may have closed some):\n" + json.dumps(loops, ensure_ascii=False, indent=1))
     if history:
         parts.append("Earlier calendar meetings with them:\n" + json.dumps(history, ensure_ascii=False, indent=1))

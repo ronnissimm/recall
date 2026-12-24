@@ -471,6 +471,15 @@ def test_open_items_say_whose_they_are_and_leave_out_the_rest(tmp_path):
     assert got[0]["due"] == "Friday"
 
 
+def test_a_guest_s_promise_says_which_guest(tmp_path):
+    both = [{"name": "Sam Park", "email": "sam@theirs.com"}, {"name": "Kim Ross", "email": "kim@theirs.com"}]
+    a_call(str(tmp_path / "calls"), "2026-11-20_1000_Zoom", recent(10), people=both,
+           actions=[{"text": "Send the company's name", "owner": "Kim"}, {"text": "Ask the banks", "owner": "Sam Park"},
+                    {"text": "Share a plan", "owner": "Dana"}])
+    got = brief.open_loops(brief.scan(config(tmp_path), {}), [{**p, "company": ""} for p in both], "Dana Levi", set())
+    assert [(x["who"], x.get("name")) for x in got] == [("them", "Kim"), ("them", "Sam Park"), ("you", None)]
+
+
 def test_a_teammate_s_promise_counts_as_yours(tmp_path):
     root = str(tmp_path / "calls")
     a_call(root, "2026-11-20_1000_Zoom", recent(10), people=[{"name": "Sam Park", "email": "sam@theirs.com"}],
