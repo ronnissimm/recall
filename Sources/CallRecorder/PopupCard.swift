@@ -78,6 +78,8 @@ struct CardContent {
         var symbol: String
         var text: String
         var tint: Color = .secondary
+        /// Lines shown at most; 0: all of it (a warning the owner decides on is never cut).
+        var lines = 3
     }
 
     var kind: Kind
@@ -133,7 +135,11 @@ private struct ChoicesView: View {
 
 struct CardAction {
     var title: String
-    var run: () -> Void
+    /// The card stays, and the action changes what it shows (Share with team… asks on the same card).
+    var staysOpen = false
+    /// In a menu: a submenu with these, instead of an action of its own.
+    var children: [CardAction] = []
+    var run: () -> Void = {}
 }
 
 /// A card's time left. Read from a clock rather than counted in ticks, so late or missed ticks can't
@@ -166,9 +172,12 @@ struct CardCountdown: Equatable {
     }
 
     /// Seconds between redraws of the bar: about half a point of movement each, so it looks
-    /// continuous without redrawing more than it has to.
-    var step: Double { min(1, max(1.0 / 30, total / (2 * PopupPanel.width))) }
+    /// continuous without redrawing more than it has to. Paused, it doesn't move.
+    var step: Double { since == nil ? 1 : min(1, max(1.0 / 30, total / (2 * PopupPanel.width))) }
 }
+
+/// The card an action belongs to, for actions made before their card is shown.
+final class CardRef { weak var panel: PopupPanel? }
 
 /// The card's state the view draws from; PopupPanel owns it and changes it.
 final class CardModel: ObservableObject {
@@ -285,7 +294,7 @@ struct CardView: View {
             if let ch = c.choices { ChoicesView(choices: ch) }
             ForEach(Array(c.notes.enumerated()), id: \.offset) { _, n in
                 Label {
-                    Text(n.text).font(.system(size: 11.5)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    Text(n.text).font(.system(size: 11.5)).lineLimit(n.lines > 0 ? n.lines : nil).fixedSize(horizontal: false, vertical: true)
                 } icon: {
                     Image(systemName: n.symbol).foregroundStyle(n.tint)
                 }
@@ -586,21 +595,29 @@ enum CardMenu {
     }
 
     static func pop(_ actions: [CardAction], then: @escaping (CardAction) -> Void) {
+        let menu = make(actions, then)
+        // After the click is over, so the same mouse-up doesn't close it again.
+        RunLoop.main.perform(inModes: [.common]) {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+    }
+
+    private static func make(_ actions: [CardAction], _ then: @escaping (CardAction) -> Void) -> NSMenu {
         let menu = NSMenu()
-        var targets: [Target] = []
         for a in actions {
+            if !a.children.isEmpty {
+                let item = NSMenuItem(title: a.title, action: nil, keyEquivalent: "")
+                item.submenu = make(a.children, then)
+                menu.addItem(item)
+                continue
+            }
             let t = Target(a, then)
-            targets.append(t)
             let item = NSMenuItem(title: a.title, action: #selector(Target.fire), keyEquivalent: "")
             item.target = t
             item.representedObject = t   // the menu keeps its target alive
             menu.addItem(item)
         }
-        // After the click is over, so the same mouse-up doesn't close it again.
-        RunLoop.main.perform(inModes: [.common]) {
-            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-            _ = targets
-        }
+        return menu
     }
 }
 
@@ -693,13 +710,19 @@ final class PopupPanel: NSPanel {
         }
         model.onAction = { [weak self] a in
             self?.touched = true
-            self?.dismiss()
+            if !a.staysOpen { self?.dismiss() }
             a.run()
         }
     }
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    /// Before the event does its work, so a card whose menu it opens is held by then.
+    override func sendEvent(_ event: NSEvent) {
+        if [.leftMouseDown, .rightMouseDown, .scrollWheel].contains(event.type) { checkPointer(used: true) }
+        super.sendEvent(event)
+    }
 
     /// Replace the card's content; a countdown (seconds) starts the timer, nil leaves it as it is
     /// waiting (working, by default: a spinner shows).
@@ -754,10 +777,11 @@ final class PopupPanel: NSPanel {
     /// The pointer pauses the countdown while it is on the card. Looked up each time instead of kept
     /// from enter and exit events: macOS can leave out the exit when the card moves, resizes or hides
     /// under the pointer, and the countdown then stayed paused for good.
-    private func checkPointer() {
+    /// `used`: the owner clicked or scrolled on the card, which holds it like moving the pointer there.
+    private func checkPointer(used: Bool = false) {
         let pointer = NSEvent.mouseLocation
         let on = Self.pointerHolds(held: model.hovering, inside: isVisible && frame.contains(pointer),
-                                   moved: pointer != lastPointer,
+                                   moved: used || pointer != lastPointer,
                                    tracking: RunLoop.current.currentMode == .eventTracking)
         lastPointer = pointer
         if on { touched = true }
@@ -767,7 +791,8 @@ final class PopupPanel: NSPanel {
         if c != model.countdown { model.countdown = c }
     }
 
-    /// Whether the pointer holds the card open: it has to have moved on the card. A card that opens
+    /// Whether the pointer holds the card open: it has to have moved, clicked or
+    /// scrolled on the card. A card that opens
     /// under a pointer left lying there counts down as usual. `tracking`: a menu is open or the card
     /// is being dragged; a card already held stays held, as its own menu can reach outside it.
     nonisolated static func pointerHolds(held: Bool, inside: Bool, moved: Bool, tracking: Bool = false) -> Bool {

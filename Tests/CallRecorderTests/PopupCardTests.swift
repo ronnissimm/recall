@@ -75,6 +75,36 @@ import Foundation
         #expect((long.place?.text.count ?? 0) <= "Filed to ".count + 40)
     }
 
+    @Test func changeCardSaysWhatChangesAndNeverCutsTheWarning() {
+        let warning = String(repeating: "Read this. ", count: 40)
+        let plan = RefilePlan(ok: true, error: "", needsChoice: false, choices: [], action: "move", lines: ["It moves.", "It is sent to crm."], warning: warning)
+        let c = AppController.changeCard("Acme", type: "other_business", choice: "shared", placeOnly: true, plan: plan)
+        #expect(c.eyebrow == "Share with your team?")
+        #expect(c.body == "It moves.\nIt is sent to crm." && c.bodyLines == 0)
+        #expect(c.notes.first?.text == warning && c.notes.first?.lines == 0)
+        #expect(AppController.changeCard("Acme", type: "other_business", choice: nil, placeOnly: false, plan: nil).eyebrow == "Change to “other business”?")
+        // Refused: says why, no "Share" wording that sounds done.
+        #expect(AppController.changeCard("Acme", type: "sales", choice: nil, placeOnly: false, plan: .failed("no such type")).body == "No such type.")
+        #expect(AppController.changeButton(choice: "private", placeOnly: true) == "Make private")
+        #expect(AppController.changeButton(choice: "private", placeOnly: false) == "Change it")
+    }
+
+    @Test func typeMenuLeavesOutTheCallsOwnType() {
+        #expect(AppController.typeChoices(["sales", "personal", "investor"], except: "Sales") == ["investor", "personal"])
+        #expect(AppController.typeChoices(["sales", "investor"], except: "") == ["investor", "sales", "personal"])
+    }
+
+    @MainActor @Test func anActionThatStaysKeepsItsCard() {
+        var c = CardContent(kind: .info)
+        c.title = "x"
+        let p = PopupPanel.show(c, countdown: 60)
+        var ran = 0
+        p.model.onAction(CardAction(title: "a", staysOpen: true) { ran += 1 })
+        #expect(p.isShown && ran == 1)
+        p.model.onAction(CardAction(title: "b") { ran += 1 })
+        #expect(!p.isShown && ran == 2)
+    }
+
     @Test func briefLabelsAreBoldOnlyForShortLabels() {
         #expect(CardView.label(of: "Last time (2 Dec): asked about pricing.")?.0 == "Last time (2 Dec): ")
         #expect(CardView.label(of: "Raise: the pilot.")?.1 == "the pilot.")

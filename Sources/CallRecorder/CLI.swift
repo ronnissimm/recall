@@ -210,10 +210,10 @@ enum CardDemo {
         ready.subtitle = "Sun 13 Dec, 15:02 · 47 min · Zoom"
         ready.body = "Agreed to send a revised three-year quote by Thursday; they want volume tiers above 500 seats and a pilot for the EMEA team before signing."
         ready.bodyLines = 4
-        ready.chips = [.init(symbol: "tag.fill", text: team.type ?? "", tint: .blue, menu: [CardAction(title: "Change type…", run: none)]),
+        ready.chips = [.init(symbol: "tag.fill", text: team.type ?? "", tint: .blue, menu: [CardAction(title: "Change type", run: none)]),
                        .init(symbol: team.place!.symbol, text: team.place!.text, tint: team.place!.tint, menu: [CardAction(title: "Make private", run: none)])]
         ready.actions = [CardAction(title: "Review", run: none), CardAction(title: "Notion", run: none), CardAction(title: "Follow-up", run: none)]
-        ready.more = [CardAction(title: "Make private", run: none), CardAction(title: "Change type…", run: none)]
+        ready.more = [CardAction(title: "Make private", run: none), CardAction(title: "Change type", run: none)]
         ready.notes = [.init(symbol: "envelope.fill", text: "Follow-up email drafted: “Revised quote and next steps”. Nothing is sent: Follow-up opens it in your email app to check and send.", tint: .blue)]
         out.append(("ready-team", Sample(content: ready, countdown: 180)))
 
@@ -222,10 +222,10 @@ enum CardDemo {
         priv.title = "Coffee chat with Dana"
         priv.subtitle = "Sun 13 Dec, 11:30 · 25 min · Google Meet"
         priv.body = "Dana is raising a seed fund; asked for an intro to two founders in climate."
-        priv.chips = [.init(symbol: "tag.fill", text: mine.type ?? "", tint: .blue, menu: [CardAction(title: "Change type…", run: none)]),
+        priv.chips = [.init(symbol: "tag.fill", text: mine.type ?? "", tint: .blue, menu: [CardAction(title: "Change type", run: none)]),
                       .init(symbol: mine.place!.symbol, text: mine.place!.text, tint: mine.place!.tint, menu: [CardAction(title: "Share with team…", run: none)])]
         priv.actions = [CardAction(title: "Review", run: none), CardAction(title: "Notion", run: none)]
-        priv.more = [CardAction(title: "Share with team…", run: none), CardAction(title: "Change type…", run: none)]
+        priv.more = [CardAction(title: "Share with team…", run: none), CardAction(title: "Change type", run: none)]
         priv.notes = [.init(symbol: "exclamationmark.triangle.fill", text: "Couldn't send it to crm-webhook yet; trying again later.", tint: .yellow)]
         out.append(("ready-private", Sample(content: priv, countdown: 60)))
 
@@ -236,8 +236,22 @@ enum CardDemo {
         ask.body = "Claude couldn't tell what kind of call this was.\nSam's agency resells tools to mid-size studios and wants a referral fee."
         ask.footer = "No answer in a day keeps it private."
         ask.actions = [CardAction(title: "It's partner (team)", run: none), CardAction(title: "Keep private", run: none)]
-        ask.more = [CardAction(title: "Other type…", run: none)]
+        ask.more = [CardAction(title: "Other type", run: none)]
         out.append(("ask", Sample(content: ask, countdown: 3600)))
+
+        // Share with team… on the Ready card: the question, the change under way, and one that failed.
+        let plan = RefilePlan(ok: true, error: "", needsChoice: false, choices: [], action: "move",
+                              lines: ["Its Notion page moves to your team database (the link stays the same). Your team can see it there."],
+                              warning: "crm-webhook already got this call, and the recorder can't take it back from there.")
+        var share = AppController.changeCard("Coffee chat with Dana", type: "investor", choice: "shared", placeOnly: true, plan: plan)
+        share.actions = [CardAction(title: "Share with team"), CardAction(title: "Cancel")]
+        out.append(("share", Sample(content: share, countdown: 120)))
+        var failed = CardContent(kind: .problem)
+        failed.eyebrow = "The change didn't go through"
+        failed.title = "Coffee chat with Dana"
+        failed.body = "Couldn't change it: the page couldn't be read in one of your call databases"
+        failed.actions = [CardAction(title: "Try again"), CardAction(title: "Back")]
+        out.append(("share-failed", Sample(content: failed, countdown: 300)))
 
         var join = CardContent(kind: .join)
         join.eyebrow = "Meeting starting"

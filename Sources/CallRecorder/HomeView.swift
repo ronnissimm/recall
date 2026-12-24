@@ -78,7 +78,7 @@ struct RefileSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let a = model.refileAsk, a.type.isEmpty {
-                // Change type… from a notice or card: pick the type for this call first.
+                // Change type… from a call's menu: pick the type for this call first.
                 Text("Change this call's type").font(.title3.bold())
                 Text(a.call.title).foregroundStyle(.secondary).lineLimit(2)
                 if !a.call.callType.isEmpty {
