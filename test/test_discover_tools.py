@@ -595,3 +595,48 @@ def test_leaderboards_are_not_leads():
     import discover_tools as d
     assert not d.useful("mcp__x__get_ai_gateway_leaderboard")
     assert d.useful("mcp__x__list_leads")
+
+
+SLACK = [f"mcp__claude_ai_Slack__{t}" for t in (
+    "slack_search_public", "slack_search_public_and_private", "slack_search_channels", "slack_search_users",
+    "slack_read_channel", "slack_read_thread", "slack_read_user_profile")]
+
+
+def test_a_messaging_apps_search_is_turned_on(write_config):
+    """Slack's search and channel tools never say "message": without them the brief can't find a guest's chat."""
+    import brief
+    import discover_tools as d
+    more = [f"mcp__claude_ai_Slack__{t}" for t in (
+        "slack_send_message", "slack_send_message_draft", "slack_schedule_message", "slack_create_canvas",
+        "slack_read_canvas", "slack_search_emojis", "slack_search_public_and_send", "slack_get_user_token",
+        "slack_list_user_groups")]
+    o = d.offer(SLACK + more)
+    assert set(o["claude_ai_Slack"]) == set(SLACK)
+    assert not d.paid("claude_ai_Slack", SLACK + more)
+    assert "mcp__claude_ai_Slack__slack_search_public_and_private" in brief.chat_tools(o["claude_ai_Slack"])
+    # One with only a way to find people and channels is the owner's own too, not a data service.
+    assert not d.paid("slack", ["mcp__slack__search_users", "mcp__slack__read_channel"])
+
+
+def test_those_words_count_only_on_a_messaging_app():
+    import discover_tools as d
+    for x in ("mcp__video__list_channels", "mcp__db__list_users", "mcp__files__search_public",
+              "mcp__files__search_public_and_private", "mcp__slackline__list_users"):
+        assert not d.useful(x), x
+
+
+def test_a_lookup_service_named_after_a_messaging_app_waits_for_use():
+    import discover_tools as d
+    for s in ("discord_lookup", "telegram_osint"):
+        assert d.paid(s, [f"mcp__{s}__get_user_profile", f"mcp__{s}__search_people", f"mcp__{s}__get_user"]), s
+
+
+def test_messaging_tools_about_signing_in_or_opening_a_chat_stay_out():
+    import discover_tools as d
+    for t in ("list_user_sessions", "get_user_sign_ins", "get_or_open_dm", "find_or_open_dm"):
+        assert not d.useful(f"mcp__slack__{t}"), t
+
+
+def test_messaging_words_dont_reorder_other_servers():
+    import discover_tools as d
+    assert d.rank("get_user_activity", "crm") == 2 and d.rank("get_users", "slack") == 0
