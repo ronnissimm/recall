@@ -1042,7 +1042,7 @@ def test_chats_get_a_run_of_their_own(tmp_path):
     inp = {"attendees": [{"name": "Sam Park", "email": "sam@theirs.com"}]}
     b = brief.build(inp, config(tmp_path, briefTools=ts + ["mcp__crm__search_contacts"], webLookup=False), "Dana", [])
     assert b["chats"]["tools"] == ts[:5]   # not LinkedIn's, the call log's or another server's
-    assert b["research"]["tools"] == ["mcp__archive__find_people", *ts[5:], "mcp__crm__search_contacts"]
+    assert b["research"]["tools"] == [*ts[:4], *ts[5:], "mcp__crm__search_contacts"]   # who they are, in both
     assert "whatsapp" not in b["research"]["system"] and "`mcp__archive__get_whatsapp_conversation`" in b["chats"]["system"]
     assert set(b["tools"]) == set(ts) | {"mcp__crm__search_contacts"}
     # Nothing that reads a chat: no such run. Only chats: no other lookups run.
@@ -1056,6 +1056,14 @@ def chat_claude(tmp_path, chats, lookups="echo '{\"people\": [], \"facts\": [\"M
                                  f"*'Reply with JSON only'*) {lookups}; exit 0;; "
                                  "*'offered to bring in Kim'*'Met at a meetup'*|*'Met at a meetup'*'offered to bring in Kim'*) echo 'both';; "
                                  "*'offered to bring in Kim'*) echo 'chats alone';; *'Met at a meetup'*) echo 'facts alone';; *) echo neither;; esac\n")
+
+
+def test_checked_names_only_what_the_runs_that_worked_looked_in(tmp_path):
+    c = config(tmp_path, briefTools=["mcp__slack__search_messages", "mcp__crm__search_contacts"], webLookup=False)
+    ok = "echo '{\"messages\": []}'"
+    for chats, lookups, want in ((ok, None, ["crm", "slack"]), ("echo no", None, ["crm"]), (ok, "echo no", ["slack"]), ("echo no", "echo no", [])):
+        claude, _ = chat_claude(tmp_path, chats, *([lookups] if lookups else []))
+        assert sorted(x for x in run_brief(tmp_path, claude, c)["sources"] if x in ("crm", "slack")) == want
 
 
 def test_what_the_chats_said_reaches_the_brief(tmp_path):
@@ -1079,10 +1087,16 @@ def test_which_tools_read_chats():
     for t in chat:
         assert brief.chat_tools([t]) == [t], t
     for t in ["mcp__docs__get_document_text", "mcp__files__read_text", "mcp__crm__search_full_text", "mcp__github__get_commit_message",
-              "mcp__claude_ai_Outlook__search_messages", "mcp__ms365__list_messages", "mcp__x__search_email_messages",
+              "mcp__claude_ai_Outlook__search_messages", "mcp__ms365__list_messages", "mcp__fastmail__search_messages", "mcp__imap__list_messages", "mcp__x__search_email_messages",
               "mcp__claude_ai_Slack__slack_read_user_profile", "mcp__archive__get_whatsapp_group_conversation",
               "mcp__archive__get_linkedin_conversation", "mcp__archive__get_person_context", "mcp__archive__find_people"]:
         assert brief.chat_tools([t]) == [], t
+
+
+def test_a_tool_that_may_be_a_crm_stays_in_the_lookups_run():
+    assert brief.chat_app_tools(["mcp__hubspot__get_conversation", "mcp__slack__search_messages"]) == ["mcp__slack__search_messages"]
+    slack = ["mcp__slack__slack_search_users", "mcp__slack__slack_search_public"]
+    assert brief.chat_tools(slack) == slack   # finding the person, too
 
 
 def test_messages_are_kept_only_for_people_on_the_call():
