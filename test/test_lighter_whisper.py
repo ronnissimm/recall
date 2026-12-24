@@ -136,3 +136,15 @@ def test_a_stop_during_a_rest_is_not_taken_for_a_failed_hint(monkeypatch):
     with pytest.raises(live_transcribe.Stopped):
         transcribe.run_whisper(None, "en")
     assert len(ran) == 1
+
+
+def test_a_window_whisper_is_unsure_of_is_tried_again_without_the_names(monkeypatch):
+    mod = types.ModuleType("mlx_whisper.transcribe")
+    mod.DecodingOptions = dict
+    monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", mod)
+    with transcribe.every_window("Dana Cohen"):
+        tries = [mod.DecodingOptions(temperature=t, prompt=[]) for t in (0.0, 0.2, 0.4, 1.0, 0.0)]
+    assert [(t["temperature"], t["prompt"]) for t in tries] == [
+        (0.0, "Dana Cohen"), (0.0, []), (0.4, []), (1.0, []), (0.0, "Dana Cohen")]
+    with transcribe.every_window(rest=1.0):   # no names: the tries stay Whisper's own
+        assert mod.DecodingOptions(temperature=0.2)["temperature"] == 0.2

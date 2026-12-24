@@ -162,13 +162,14 @@ def set_hint(d):
 # How long to rest after each stretch of Whisper's work, as a share of how long that took. 0: never.
 # live_transcribe.py sets it, so that during a call the GPU is never kept busy for long at a time.
 REST = 0.0
+FIRST_RETRY = 0.2     # the temperature of mlx-whisper's second try at a window
 REST_MAX = 6.0        # s
 pause = time.sleep    # how it rests, given the seconds (live_transcribe.py also lets others use Whisper then)
 
 
 @contextlib.contextmanager
 def every_window(text="", rest=0.0):
-    """Give Whisper `text` as its prompt on every 30-second window, and `rest` before each one (see
+    """Give Whisper `text` as its prompt on every 30-second window (its first try at it), and `rest` before each one (see
     REST). Its own initial_prompt reaches only the first window when condition_on_previous_text is
     off (which it must be: on, Whisper loops on long silences), so each window's empty prompt is
     filled in instead (mlx-whisper 0.4.3, pinned in requirements.txt). Not for threads: each process
@@ -188,8 +189,13 @@ def every_window(text="", rest=0.0):
         if rest and not kw.get("temperature"):   # not before Whisper's second tries at a window
             pause(min(REST_MAX, rest * (time.monotonic() - worked_from)))
             worked_from = time.monotonic()
-        if text and not kw.get("prompt"):
+        again = kw.get("temperature") or 0.0   # over 0: Whisper's second, third... try at a window it was unsure of
+        if text and not again and not kw.get("prompt"):
             kw["prompt"] = text
+        elif text and again == FIRST_RETRY:
+            # The names themselves can throw it off (a stretch came out as noise and was dropped, 23 s
+            # of a real call): first the same try without them, and none of the later ones has them.
+            kw["temperature"] = 0.0
         return orig(**kw)
 
     mod.DecodingOptions = options
