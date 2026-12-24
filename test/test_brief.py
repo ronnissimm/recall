@@ -1070,6 +1070,25 @@ def test_only_tools_that_answered_count_as_looked_in():
     assert brief.tools_answered("plain answer") is None
 
 
+def test_a_lookups_run_that_looked_nothing_up_is_run_once_more(tmp_path):
+    use = json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "1", "name": "mcp__crm__search_contacts"}]}})
+    back = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": "x"}]}})
+
+    def result(text):
+        return json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": text})
+    lazy = json.dumps({"type": "assistant", "message": {"content": []}}) + "\n" + result('{"people": [], "facts": []}')
+    (tmp_path / "lazy").write_text(lazy)
+    (tmp_path / "good").write_text("\n".join([use, back, result('{"people": [], "facts": ["Met at a meetup"]}')]))
+    c = config(tmp_path, briefTools=["mcp__crm__search_contacts"], webLookup=False)
+    for second, want, checked in (("good", "facts alone", True), ("lazy", "neither", False)):
+        claude, log = fake_claude(tmp_path, f"case \"$*\" in *'You have the tools named above'*) cat {tmp_path / second};; "
+                                            f"*'Reply with JSON only'*) cat {tmp_path / 'lazy'};; *'Met at a meetup'*) echo 'facts alone';; *) echo neither;; esac\n")
+        log.write_text("")
+        got = run_brief(tmp_path, claude, c)
+        assert got["answer"] == want and ("crm" in got["sources"]) == checked
+        assert len(log.read_text().splitlines()) == 3   # twice, never a third time, then the brief
+
+
 def test_an_unknown_title_goes_with_its_adjective():
     assert "exact" not in brief.drop_filler("Sam Park, investor\nBackground: Product roles at Acme. His exact title isn't confirmed. And sites say Senior Associate.")
     assert "current" not in brief.drop_filler("Sam Park, investor\nBackground: Acme before. Their current role is unclear. Irregular lists them.")

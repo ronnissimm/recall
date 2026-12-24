@@ -147,7 +147,7 @@ RESEARCH = """You look things up for {owner}'s brief before a call. About {owner
 
 You get who the call is with and what is already known about them.{lookups}
 
-Always use every lookup listed above before you answer, even when the notes seem to say enough: search each one by the guest's full name, each of their `other_names`, their surname and their email. An answer written without looking anything up is wrong.
+Always use every lookup listed above before you answer, even when the notes seem to say enough: search each one by the guest's full name, each of their `other_names`, their surname and their email. An answer written without looking anything up is wrong, also when there was an earlier call with them. The tools are there: when they have to be loaded first, load all of them in one go before the first lookup.
 
 Reply with JSON only, nothing before or after it:
 {{"people": [{{"email": "<their address from the invite>", "name": "<their full name, when the invite gives none or only a first name>", "company": "<their current company, as people write it>", "role": "<their current role>", "other_names": ["<another full name they go by>"], "place": "<the city they are based in>", "linkedin": "<their LinkedIn profile link, when a lookup gives one>"}}],
@@ -1093,7 +1093,7 @@ def build(inp, c, owner, calls=None):
     def look(its, most):
         return LOOKUPS.format(n=most, owner=owner, items="\n".join(i.replace("{owner}", owner) for i in its)) if its else ""
     fill = dict(owner=owner, about=about(c), language=language_rule(c), words=words, most=ceiling)
-    write = f"Write {owner}'s brief for this call."
+    write = f"Write {owner}'s brief for this call. In it, {owner} is \"you\"."
     b = {"system": SYSTEM.format(lookups=look(items, n), **fill), "plain": SYSTEM.format(lookups="", **fill),
          "user": "\n\n".join(parts + linked + [write]), "linked": linked, "tools": tools, "web": web, "sources": sources, "lookups": looked_up,
          "people": people, "turns": 2 * n + 4 + (4 * min(len(people), 4) if chrome and web else 0), "parts": parts,
@@ -1906,6 +1906,13 @@ def main():
                 return "", False
             x = {**b, "web": False, "chrome": False, **r}
             got = run(x, 100, keep=105)
+            if got[1] and x.get("answered") is not None and not x["answered"] & set(x["tools"]):
+                # Now and then a run answers without calling (or loading) any tool: once more.
+                trace(f"{x.get('tag', '')}no lookup answered: once more")
+                again = {**x, "user": x["user"] + "\n\nYou have the tools named above. Load them if they aren't loaded yet, and call them before you answer."}
+                more = run(again, 100, keep=105)
+                if more[1]:
+                    got, x = more, again
             answered[k] = x.get("answered")
             return got
         # Side by side, so reading the chats adds no wait and neither takes the other's time.
