@@ -293,7 +293,7 @@ R="$T/recs"; mkdir -p "$R/2026-12-01_1000_zoom-us" "$R/2026-12-02_1100_Google-Me
 : > "$R/2026-12-01_1000_zoom-us/meta.json"; : > "$R/2026-12-02_1100_Google-Meet-2/meta.json"; : > "$R/notes.txt"; : > "$T/elsewhere/meta.json"
 : > "$R/web-project/meta.json"   # not named like a call: kept although it has a meta.json
 ln -s "$T/elsewhere" "$R/2026-12-04_1200_link"
-got="$(callrec_call_folders "$R" | sed "s#^$R/##" | sort | tr '\n' '|')"
+got="$(callrec_call_folders "$R" | sed "s#^$R/##" | LC_ALL=C sort | tr '\n' '|')"
 if [ "$got" = "2026-12-01_1000_zoom-us|2026-12-02_1100_Google-Meet-2|_record-test|" ]; then ok "uninstall: only call folders count as recordings"; else bad "uninstall: only call folders count as recordings" "got '$got'"; fi
 
 # install.sh run in a copy older than the installed version (a clone never pulled): refused before

@@ -37,7 +37,9 @@ if [ $DRY = 0 ] && [ -d "$SUPPORT" ] && declare -F callrec_lock >/dev/null; then
 fi
 
 # Where the recordings are (the app reports its folder in state.json).
-REC="$(/usr/bin/plutil -extract recordings.0 raw "$SUPPORT/state.json" 2>/dev/null || echo "$HOME/CallRecordings")"
+# macOS 15's plutil writes its errors to stdout, so only a path counts as an answer.
+REC="$(/usr/bin/plutil -extract recordings.0 raw "$SUPPORT/state.json" 2>/dev/null)" || REC=""
+[[ "$REC" == /* && -f "$SUPPORT/state.json" ]] || REC="$HOME/CallRecordings"
 
 # Claude Code keeps a record of each session it runs (what it read, the transcript among it) in
 # ~/.claude/projects/<the folder it ran in, with every other character than a letter or digit as ->.
