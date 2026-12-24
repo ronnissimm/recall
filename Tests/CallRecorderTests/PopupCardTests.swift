@@ -5,6 +5,34 @@ import Foundation
 /// The popup cards: what the Ready card's chips say (the call's type, where it went, which one-click
 /// change it offers), and how card text is cut and labelled.
 @Suite struct PopupCardTests {
+    @Test func countdownRunsByTheClockAndPausesInBetween() {
+        var c = CardCountdown(total: 60, now: 100)
+        #expect(c.fraction(now: 100) == 1)
+        #expect(c.left(now: 115) == 45)   // no ticks needed in between
+        c.pause(now: 120)
+        c.pause(now: 125)                 // paused already: nothing more is taken off
+        #expect(c.left(now: 500) == 40)
+        c.resume(now: 500)
+        c.resume(now: 505)                // running already: no time given back
+        #expect(c.left(now: 510) == 30)
+        #expect(c.fraction(now: 510) == 0.5)
+        #expect(c.left(now: 1000) == 0)
+    }
+
+    @Test func onlyAPointerThatMovedOnTheCardHoldsItOpen() {
+        // The card opened (or moved) under a pointer left lying there: it counts down.
+        #expect(!PopupPanel.pointerHolds(held: false, inside: true, moved: false))
+        #expect(PopupPanel.pointerHolds(held: false, inside: true, moved: true))
+        // Still reading, hand off the mouse.
+        #expect(PopupPanel.pointerHolds(held: true, inside: true, moved: false))
+        // The card moved away from under the pointer, with no exit event: it goes on.
+        #expect(!PopupPanel.pointerHolds(held: true, inside: false, moved: false))
+        #expect(!PopupPanel.pointerHolds(held: true, inside: false, moved: true))
+        // In the card's own ⋯ menu, which reaches outside the card.
+        #expect(PopupPanel.pointerHolds(held: true, inside: false, moved: true, tracking: true))
+        #expect(!PopupPanel.pointerHolds(held: false, inside: false, moved: true, tracking: true))
+    }
+
     @Test func teamCallOffersMakePrivateWhenThereIsAPrivateDatabase() {
         let r = AppController.readyChips(place: "shared", type: "sales", teamSetUp: true, privateSetUp: true)
         #expect(r.type == "Sales")
