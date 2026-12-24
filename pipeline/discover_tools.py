@@ -75,6 +75,9 @@ SKIP = re.compile(r"^(notion|gmail|google[-_ ]?calendar|callrec|codex[-_]?\w*|cl
 USEFUL = re.compile(r"person|people|contact|compan|account|deal|lead(?!er)|opportunit|crm|customer|client|candidate|"
                     r"prospect|relationship|conversation|thread|message|chat|email|mail|meeting|"
                     r"call|interaction|activit|history|profile|recently[-_]?met|member", re.I)
+# A messaging app's own words for where its messages are and who wrote them: useful only on a server
+# named after one (chat_server), as "slack_search_public" and "slack_read_channel" never say "message".
+CHAT_USEFUL = re.compile(r"^(channels?|users?|public|private|dms?)$", re.I)
 # Words that make it about the server's own machinery (or money), whatever else the name says: any
 # word of the tool's name (split at _ and -) that starts with one of these ("deployments", not "profile").
 MACHINERY = re.compile(r"^(schema|deploy|domain|dns|cert|env|branch|repo|commit|pull|build|sandbox|flag|firewall|"
@@ -116,9 +119,10 @@ def machinery(tool):
 
 
 # The most telling first, so the cap per server keeps the best.
-RANK = (re.compile(r"person|people|contact|relationship|profile|recently[-_]?met", re.I),
+RANK = (re.compile(r"person|people|contact|relationship|profile|recently[-_]?met|(?<![a-z])users?(?![a-z])", re.I),
         re.compile(r"compan|account|deal|lead(?!er)|opportunit|crm|customer|client|candidate|prospect", re.I),
-        re.compile(r"conversation|thread|message|chat|email|mail|history|interaction|activit|call", re.I))
+        re.compile(r"conversation|thread|message|chat|email|mail|history|interaction|activit|call|"
+                   r"(?<![a-z])(channels?|public|private|dms?)(?![a-z])", re.I))
 
 # Lookups that may cost money: a paid data service, a server with a tool whose name says it spends
 # credits (every tool of that server then), or a server not known here that only looks people and
@@ -195,6 +199,11 @@ def tool_label(tool):
     return re.sub(r"[_-]+", " ", tool).strip()[:60]
 
 
+def chat_server(server):
+    """Whether a server is a messaging app's, by its name (Slack, WhatsApp…: build_prompt.CHAT_APP)."""
+    return bool(bp.CHAT_APP.search(re.sub(r"[-_]+", " ", plain(server))))
+
+
 def useful(name):
     """Whether a full tool name (mcp__server__tool) is offered for the brief: it reads (the briefTools
     rule, and no word that writes anywhere in its own name), it is about people, and it is short."""
@@ -208,6 +217,9 @@ def useful(name):
     own = {w.lower() for w in re.split(r"[-_]+", plain(server)) if w}
     if words and words[0] in own and len(words) > 1:
         words = words[1:]
+    chat = chat_server(server)
+    if chat and "public_and_private" in tool.lower():   # where it searches, not a second thing it does
+        words.remove("and")
     # Its first word reads; nothing after it acts ("search_and_email_leads", "mark_read_messages").
     if not words or words[0] not in READ_FIRST or any(DOES.match(w) for w in words[1:]):
         return False
@@ -216,7 +228,9 @@ def useful(name):
         return False
     if SKIP.match(bare) or bp.WEB.search(f"mcp__{bare}__{tool}"):   # a web search connector, through claude.ai or ChatGPT too
         return False
-    return bool(USEFUL.search(tool)) and not machinery(tool)
+    if not USEFUL.search(tool) and not (chat and any(CHAT_USEFUL.match(w) for w in words[1:])):
+        return False
+    return not machinery(tool)
 
 
 def rank(tool):
@@ -236,7 +250,7 @@ def offer(tools):
 def lookup_only(server, tools):
     """Whether a server not known here offers nothing but people and company lookups (no deal,
     conversation, meeting or customer tool): it may be a data service that charges for each one."""
-    if OWN_RECORDS_SERVER.search(plain(server)):
+    if OWN_RECORDS_SERVER.search(plain(server)) or chat_server(server):   # the owner's own chats
         return False
     offered = [split(x)[1] for x in tools if useful(x)]
     return bool(offered) and not any(own_records(t) for t in offered)

@@ -229,7 +229,7 @@ CHATS_DEEP = 2        # guests whose chats are read in full
 MOST_MESSAGES = 10
 # Messaging apps, in the tool's name or its server's ("mcp__slack__search"); and words for a chat, in
 # the tool's name alone (whole words; names are split at _ - and .).
-CHAT_APP = re.compile(r"\b(?:whats ?app|imessage|telegram|slack|sms|discord)\b", re.I)
+CHAT_APP = bp.CHAT_APP
 CHAT_WORD = re.compile(r"\b(?:chats?|messages|conversations?|text messages?)\b", re.I)
 # Tools that say who someone is to the owner, read together with the chats.
 RELATION_TOOL = re.compile(r"\b(?:relationship|person context|search history)\b", re.I)
