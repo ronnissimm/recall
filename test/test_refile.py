@@ -899,7 +899,7 @@ def test_a_trash_is_checked_by_a_fetch_after(rf, conf, tmp_path, fake_claude):
     assert "look there to check" in open(os.path.join(d, "pipeline.log")).read()
     (tmp_path / "c").mkdir()
     prompt = rf.session_prompt(conf, rf.plan(conf, call(tmp_path / "c", filed()), "personal"), rf.bp.routing(conf, None, hold=False), PAGE)
-    assert "notion-fetch" in prompt.split("notion-delete-pages")[1]
+    assert "notion-fetch" in prompt.split("user_confirmed")[1]
 
 
 def test_file_again_doesnt_wait_for_other_macs(rf, conf, tmp_path):
@@ -911,6 +911,60 @@ def test_file_again_doesnt_wait_for_other_macs(rf, conf, tmp_path):
     assert '[ ! -f "$DIR/.deferred" ]' in sh
 
 
+def slow_notion(rf, monkeypatch, tmp_path, fake_claude, misses):
+    """A Claude Code whose Notion connection isn't ready in its first `misses` sessions."""
+    import ai
+    real, count = ai.path({}), tmp_path / "count"
+    exe = tmp_path / "slow"
+    exe.write_text(f"""#!/bin/bash
+echo x >> {count}
+env | grep MCP_ >> {tmp_path}/env
+[ "$(wc -l < {count})" -le {misses} ] && {{ echo "the Notion tools aren't available"; exit 0; }}
+exec {real} "$@"
+""")
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(ai, "path", lambda c: str(exe))
+    monkeypatch.setattr(rf, "RETRY_PAUSE", 0)
+    return lambda: len(count.read_text().splitlines())
+
+
+def test_a_session_that_never_reached_notion_is_run_again(rf, conf, tmp_path, fake_claude, monkeypatch):
+    import cfg
+    tries = slow_notion(rf, monkeypatch, tmp_path, fake_claude, 2)
+    d = call(tmp_path, filed())
+    fake_claude(move_steps(id_line(cfg.mac_number())))
+    assert rf.run(conf, d, "investor") == 0, fake_claude.log()
+    assert tries() == 3
+    assert json.load(open(os.path.join(d, "result.json")))["destination"] == "private"
+    # Claude Code is told to wait for its connectors before the first turn.
+    assert "MCP_CONNECTION_NONBLOCKING=0" in (tmp_path / "env").read_text()
+
+
+def test_notion_never_reached_is_said_as_that(rf, conf, tmp_path, fake_claude, monkeypatch, capsys):
+    tries = slow_notion(rf, monkeypatch, tmp_path, fake_claude, 99)
+    d = call(tmp_path, filed())
+    fake_claude([])
+    assert rf.run(conf, d, "investor") == rf.EXIT_NOTION
+    assert tries() == rf.TRIES
+    assert "not changed: Notion couldn't be reached" in capsys.readouterr().out
+    assert json.load(open(os.path.join(d, "result.json")))["call_type"] == "sales"
+
+
+def test_a_page_that_was_read_and_refused_is_not_tried_again(rf, conf, tmp_path, fake_claude, monkeypatch):
+    tries = slow_notion(rf, monkeypatch, tmp_path, fake_claude, 0)
+    d = call(tmp_path, filed())
+    fake_claude(move_steps(id_line(999999)))
+    assert rf.run(conf, d, "investor") == rf.EXIT_NOTION
+    assert tries() == 1
+
+
+def test_the_session_can_load_its_tools_and_only_those():
+    import session_settings
+    p = session_settings.refile_settings("/py", "/g/notion_guard.py")["permissions"]
+    assert "ToolSearch" not in p["deny"]   # denied, Claude Code couldn't load a connector's tools
+    assert all(t.startswith(N) for t in p["allow"]) and {"Bash", "Read", "Edit", "WebFetch"} <= set(p["deny"])
+
+
 def test_the_session_runs_on_the_filing_model_in_one_empty_folder(rf, write_config, tmp_path, monkeypatch):
     import ai
     import cfg
@@ -920,6 +974,7 @@ def test_the_session_runs_on_the_filing_model_in_one_empty_folder(rf, write_conf
     exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setattr(ai, "path", lambda c: str(exe))
     monkeypatch.setenv("FAKE_SEEN", str(tmp_path / "seen.json"))
+    monkeypatch.setattr(rf, "RETRY_PAUSE", 0)
     work = os.path.join(cfg.SUPPORT, rf.WORK)
     os.makedirs(os.path.join(work, ".claude"))
     open(os.path.join(work, "CLAUDE.md"), "w").write("planted")

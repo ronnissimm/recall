@@ -58,6 +58,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_prompt as bp  # noqa: E402
 import cfg  # noqa: E402
 import notion_ids  # noqa: E402
+from notion_ids import TOOL_PREFIX  # noqa: E402
 import type_hints  # noqa: E402
 import util  # noqa: E402
 
@@ -72,6 +73,12 @@ EXIT_NEEDS_CHOICE = 23   # the type's place is "ask": run again with shared or p
 EXIT_NOT_MOVED = 22   # the type changed here, but the Notion page isn't this Mac's to move
 EXIT_PARTWAY = 31   # an error of the recorder's own while changing it, or a page retyped but not moved: the page or the folder may be half changed
 SESSION_LIMIT = 600
+# Claude Code starts a headless session's first turn without waiting for the claude.ai connectors
+# (and says "the Notion tools aren't available" 3 s in). These make it wait for them, 15 s at most.
+MCP_WAIT = {"MCP_CONNECTION_NONBLOCKING": "0", "MCP_CONNECT_TIMEOUT_MS": "15000", "CLAUDE_CODE_MCP_STARTUP_WAIT_MS": "15000"}
+TRIES = 3   # sessions at most, while none of them read anything in Notion
+RETRY_PAUSE = 3   # seconds between them
+NOT_REACHED = "Notion couldn't be reached from this Mac just now"
 WORDS = {"shared": "your team database", "private": "your private database", "local": "this Mac only", "ask": "ask"}
 SHORT = {"shared": "Team", "private": "Private", "local": "This Mac"}
 
@@ -481,7 +488,11 @@ def session_prompt(c, p, r, pid):
     owner = bp.owner_name(c.get("ownerName"), "the owner")
     act = p["action"]
     page = f"https://www.notion.so/{pid}"   # built from the id alone: nothing a session wrote reaches these instructions
-    steps = [f"1. Fetch the call's page with notion-fetch: {page}"]
+    need = ["notion-fetch"] + (["notion-delete-pages"] if act != "move" else
+                               ["notion-move-pages"] + (["notion-update-page"] if retype(p) else []))
+    steps = [f"1. Fetch the call's page with notion-fetch: {page} (if the Notion tools aren't loaded, load them first with "
+             f"ToolSearch, query \"select:{','.join(TOOL_PREFIX + t for t in need)}\"; if it finds none, Notion is "
+             "still connecting: search again, up to five times, before you give up)"]
     if act == "move":
         move = ("with notion-move-pages: page_or_database_ids = [the page's id], "
                 'new_parent = {"type": "data_source_id", "data_source_id": "<that data source id>"}, '
@@ -538,6 +549,19 @@ def work_dir():
 
 
 def notion_change(c, d, p, r, pid=None):
+    """_notion_change, again when the session ended without reading anything in Notion (its connection
+    wasn't ready): the guard lets nothing be changed before a read, so nothing was."""
+    for n in range(1, TRIES + 1):
+        done, why = _notion_change(c, d, p, r, pid)
+        if done or why != NOT_REACHED:
+            break
+        log(d, f"the session didn't reach Notion (try {n} of {TRIES})")
+        if n < TRIES:
+            time.sleep(RETRY_PAUSE)
+    return done, why
+
+
+def _notion_change(c, d, p, r, pid=None):
     """Move or trash the call's page (and set its Type property) in a short guarded session.
     Returns (done, why): done is "moved", "moved?" (Notion said it moved, but it wasn't seen there
     after), "trashed", "trashed?" (Notion said it trashed it, but no fetch after showed it gone)
@@ -567,7 +591,7 @@ def notion_change(c, d, p, r, pid=None):
         return "", f"couldn't prepare a folder to work in ({type(e).__name__})"
     # The same lighter model the filing session runs on (cfg.filing_model: "filingModel").
     model = cfg.filing_model(c)
-    env = {**os.environ, "CALLREC_GUARD_FILE": files["pages.json"], "CALLREC_SCOPE_FILE": files["scope.json"],
+    env = {**os.environ, **MCP_WAIT, "CALLREC_GUARD_FILE": files["pages.json"], "CALLREC_SCOPE_FILE": files["scope.json"],
            "CALLREC_ROLE": "refile", "PATH": os.path.dirname(claude) + ":" + os.environ.get("PATH", "")}
     env.pop("CALLREC_VOICE_FILE", None)
     env.pop("CALLREC_CALL_DIR", None)
@@ -602,6 +626,8 @@ def notion_change(c, d, p, r, pid=None):
         import notion_guard
         lists = notion_guard.read_state(files["pages.json"]) or {}   # read as the guard writes it
         if pid not in lists.get("refile_ok", set()):
+            if not late and not any(lists.values()):
+                return "", NOT_REACHED
             if pid in lists.get("legacy", set()):
                 return "", ("its Notion page was filed by an older version of the recorder (its ID line has no Mac "
                             "number), so this Mac can't tell the page is its own: move or delete it in Notion")
