@@ -1,4 +1,5 @@
 """What keeps transcription light on the Mac: audio without a voice isn't given to Whisper, the language vote runs no transcription, and during a call Whisper rests between windows."""
+import dataclasses
 import sys
 import types
 
@@ -148,3 +149,34 @@ def test_a_window_whisper_is_unsure_of_is_tried_again_without_the_names(monkeypa
         (0.0, "Dana Cohen"), (0.0, []), (0.4, []), (1.0, []), (0.0, "Dana Cohen")]
     with transcribe.every_window(rest=1.0):   # no names: the tries stay Whisper's own
         assert mod.DecodingOptions(temperature=0.2)["temperature"] == 0.2
+
+
+@dataclasses.dataclass(frozen=True)
+class Decoded:
+    compression_ratio: float
+    avg_logprob: float
+
+
+def test_a_good_try_without_the_names_is_not_thrown_away_as_a_loop(monkeypatch):
+    """The real case: with the names one bad word, without them good text at compression 2.6."""
+    class Whisper:
+        def decode(self, options):
+            return self.result
+    mod, model = types.ModuleType("mlx_whisper.transcribe"), types.ModuleType("mlx_whisper.whisper")
+    mod.DecodingOptions, model.Whisper = dict, Whisper
+    monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", mod)
+    monkeypatch.setitem(sys.modules, "mlx_whisper.whisper", model)
+    real, w = Whisper.decode, Whisper()
+
+    def accepted(temperature, ratio, logprob):
+        w.result = Decoded(ratio, logprob)
+        return w.decode(mod.DecodingOptions(temperature=temperature)).compression_ratio <= transcribe.COMPRESSION
+    with transcribe.every_window("Dana Cohen"):
+        assert accepted(0.2, 2.6, -0.22)
+        assert not accepted(0.2, 3.5, -0.1)    # a real loop
+        assert not accepted(0.2, 2.6, -0.8)    # Whisper isn't sure
+        assert not accepted(0.0, 2.6, -0.22)   # with the names
+        assert not accepted(0.4, 2.6, -0.22)
+    assert Whisper.decode is real
+    with transcribe.every_window(rest=1.0):
+        assert not accepted(0.2, 2.6, -0.22)

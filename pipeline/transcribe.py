@@ -8,6 +8,7 @@ session folder, writes transcript.md and transcript.json. Nothing leaves the Mac
 """
 import bisect
 import contextlib
+import dataclasses
 import difflib
 import json
 import os
@@ -162,6 +163,9 @@ def set_hint(d):
 # How long to rest after each stretch of Whisper's work, as a share of how long that took. 0: never.
 # live_transcribe.py sets it, so that during a call the GPU is never kept busy for long at a time.
 REST = 0.0
+COMPRESSION = 2.4         # a window whose text compresses better than this is a loop to Whisper: tried again...
+PLAIN_COMPRESSION = 2.8   # ... except the try without the names, up to this,
+PLAIN_LOGPROB = -0.5      # when Whisper is this sure of it
 FIRST_RETRY = 0.2     # the temperature of mlx-whisper's second try at a window
 REST_MAX = 6.0        # s
 pause = time.sleep    # how it rests, given the seconds (live_transcribe.py also lets others use Whisper then)
@@ -169,8 +173,8 @@ pause = time.sleep    # how it rests, given the seconds (live_transcribe.py also
 
 @contextlib.contextmanager
 def every_window(text="", rest=0.0):
-    """Give Whisper `text` as its prompt on every 30-second window (its first try at it), and `rest` before each one (see
-    REST). Its own initial_prompt reaches only the first window when condition_on_previous_text is
+    """Give Whisper `text` as its prompt on every 30-second window (its first try at it), and `rest`
+    before each one (see REST). Its own initial_prompt reaches only the first window when condition_on_previous_text is
     off (which it must be: on, Whisper loops on long silences), so each window's empty prompt is
     filled in instead (mlx-whisper 0.4.3, pinned in requirements.txt). Not for threads: each process
     runs one Whisper at a time (and the Mac-wide whisper lock keeps the live and final
@@ -183,26 +187,42 @@ def every_window(text="", rest=0.0):
         yield
         return
     worked_from = time.monotonic()
+    plain = False   # the try now being made is the one again without the names
+    whisper = getattr(sys.modules.get("mlx_whisper.whisper"), "Whisper", None)
+    decode = getattr(whisper, "decode", None)
 
     def options(**kw):
-        nonlocal worked_from
+        nonlocal worked_from, plain
         if rest and not kw.get("temperature"):   # not before Whisper's second tries at a window
             pause(min(REST_MAX, rest * (time.monotonic() - worked_from)))
             worked_from = time.monotonic()
         again = kw.get("temperature") or 0.0   # over 0: Whisper's second, third... try at a window it was unsure of
         if text and not again and not kw.get("prompt"):
             kw["prompt"] = text
-        elif text and again == FIRST_RETRY:
+        plain = bool(text) and again == FIRST_RETRY
+        if plain:
             # The names themselves can throw it off (a stretch came out as noise and was dropped, 23 s
             # of a real call): first the same try without them, and none of the later ones has them.
             kw["temperature"] = 0.0
         return orig(**kw)
 
+    def decoded(self, *args, **kw):
+        res = decode(self, *args, **kw)
+        # Whisper is sure of it and it is only a little repetitive (Hebrew often is, by this measure):
+        # speech, which mlx-whisper would throw away for a worse try.
+        if plain and COMPRESSION < res.compression_ratio <= PLAIN_COMPRESSION and res.avg_logprob > PLAIN_LOGPROB:
+            res = dataclasses.replace(res, compression_ratio=COMPRESSION)
+        return res
+
     mod.DecodingOptions = options
+    if text and decode:
+        whisper.decode = decoded
     try:
         yield
     finally:
         mod.DecodingOptions = orig
+        if text and decode:
+            whisper.decode = decode
 
 
 def run_whisper(audio, language):
@@ -228,7 +248,7 @@ def _whisper(mlx_whisper, audio, language):
         condition_on_previous_text=False,  # stops whisper looping on long silences
         no_speech_threshold=0.6,
         logprob_threshold=-1.0,
-        compression_ratio_threshold=2.4,
+        compression_ratio_threshold=COMPRESSION,
         word_timestamps=True,  # segment starts follow the first word, not leading silence
         verbose=None,
     )
