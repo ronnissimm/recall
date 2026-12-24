@@ -73,6 +73,8 @@ def main():
         print("usage: review.py <call dir>   (writes review.html in that call folder)", file=sys.stderr)
         sys.exit(2)
     d = os.path.abspath(sys.argv[1])
+    import util
+    deleted = util.deleted_data(d)
     meta = json.load(open(os.path.join(d, "meta.json")))
     try:
         tr = json.load(open(os.path.join(d, "transcript.json")))
@@ -83,7 +85,6 @@ def main():
         names = {k: v for k, v in names.items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
     except Exception:
         names = {}
-    import util
     names = util.with_fixes(names, d)   # the owner's own fixes (Fix speaker names) win
     try:
         result = json.load(open(os.path.join(d, "result.json")))
@@ -150,8 +151,10 @@ def main():
             "TOKENS": tokens, "DATA": js}
     page = re.sub(r"\{\{(TITLE|WHEN|TOKENS|DATA)\}\}", lambda m: vals[m.group(1)], TEMPLATE)
     out = os.path.join(d, "review.html")
+    if util.deleted_data(d) != deleted:   # what this page was made from was just deleted
+        print("the call's files were deleted meanwhile", file=sys.stderr)
+        sys.exit(1)
     # Private like the rest of the call folder: the page holds the whole transcript.
-    import util
     util.atomic_write_bytes(out, page.encode("utf-8"))
     print(out)
 

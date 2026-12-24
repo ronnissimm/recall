@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import stat
 import sys
 import time
@@ -29,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cfg  # noqa: E402
 import merge_parts  # noqa: E402
 import prep  # noqa: E402
+import redo  # noqa: E402
 import refile  # noqa: E402
 import util  # noqa: E402
 
@@ -46,7 +48,7 @@ TRANSCRIPT = {"transcript.json", "transcript.md", "transcript.txt", ".transcript
               ".voices.json", "audio_analysis.md", ".trim.json"}
 SUMMARY = {"summary.md", "notes.json", "feedback.md", "moments.json", "followup.json", "call.json", "personal.json", ".personal-remarks.json", "ask.json", "analysis_output.json",
            "claude_output.json", "analysis/done.json", "earlier.md", "linkedin-matches.json",
-           ".gmail-draft.json", ".send-ask.json", ".send-answers.json"}
+           ".gmail-draft.json"}
 AUDIO = re.compile(r"[.]?(?:mic|system)(?:[-.](?:part)?[0-9]+|[.](?:16k|feat))?[.](?:wav|m4a)")
 TEMP = r"[.]tmp[0-9]+[.][a-f0-9]{16}"
 FRAME = r"(?:who-(?:speaker-|(?:speaker-)?in-the-room-)(?:[0-9]+-)?)?(?:[0-9]+-)?[0-9]{2}-[0-9]{2}[.]jpg"
@@ -62,6 +64,7 @@ class Refused(Exception):
     """Only fixed messages may reach the UI."""
 
 
+AGAIN = "Not everything could be deleted. Delete it again to finish."
 CHANGED = "The call changed, so nothing was deleted. Preview it again."
 
 
@@ -70,6 +73,10 @@ def category(path, choices):
         return "left"
     if "forget" in choices:
         return "forget"
+    if path.startswith(".analysis-redo/"):   # a new version of the notes being kept (redo.py)
+        return "summary"
+    if path.startswith(".trim-"):   # a recording being shortened (TailTrim)
+        return "media"
     name = path.removeprefix("analysis/").removesuffix(".copying")
     if name == "keyframes.json" or re.fullmatch(
             rf"(?:frames|keyframes)/(?:{FRAME}|index[.]md|[.](?:times|stills)[.]json)", path):
@@ -190,11 +197,12 @@ class Folder:
 
     def verify(self):
         """Nothing else in the folder changed, and what was set aside is what was previewed."""
-        expected, there = set(self.items) - set(self.moved), set()
+        # The marker this run itself wrote (_remember) aside.
+        expected, there = set(self.items) - set(self.moved) - {util.DELETED_DATA}, set()
         for prefix, fd in self.parents.items():
             for name in os.listdir(fd):
                 path = prefix + name
-                if path in (".lock", self.stage):
+                if path in (".lock", self.stage, util.DELETED_DATA):
                     continue
                 now, then = _signature(_stat(fd, name)), self.items.get(path)
                 if path not in expected or (now != then and not (stat.S_ISDIR(now[2]) and now[:3] == then[:3])):
@@ -215,12 +223,15 @@ class Folder:
             os.unlink(str(slot), dir_fd=self.temp)
         os.rmdir(self.stage, dir_fd=self.fd)
         for prefix in reversed(list(self.parents)):
-            ours = prefix in ("frames/", "keyframes/", ".live/", "analysis/") or prefix.startswith(".removing-")
+            ours = prefix in ("frames/", "keyframes/", ".live/", "analysis/", ".analysis-redo/") or prefix.startswith(".removing-")
             if prefix and (whole or (ours and any(p.startswith(prefix) for p in self.targets))) \
                     and not os.listdir(self.parents[prefix]):
                 parent, name = self._at(prefix[:-1])
                 if os.path.samestat(_stat(parent, name), os.fstat(self.parents[prefix])):
                     os.rmdir(name, dir_fd=parent)
+        # Something written here meanwhile (a log line, Finder): the call stays listed, to delete again.
+        if self.last() and set(os.listdir(self.fd)) - set(self.last()) - {".lock"}:
+            raise Refused(AGAIN)
         for name in self.last():
             os.unlink(name, dir_fd=self.fd)
 
@@ -245,13 +256,13 @@ def _check(head, choices):
             raise Refused("You rejoined this meeting: wait until that part is filed with it.")
     if "forget" in choices:
         # Cut off by a crash (no .recorded) it can go too, but not while it is being recorded.
-        newest = max(head.items[p][4] for p in files) / 1e9
+        newest = max((head.items[p][4] for p in files if category(p, {"media"}) == "media"), default=0) / 1e9
         if ".recorded" not in files and time.time() - newest < STILL_WRITING:
             raise Refused("This call was still being recorded a moment ago. Try again in two minutes.")
         return
     if not {".recorded", ".filed"} <= files:
         raise Refused("Wait until this call is filed, or delete the whole call.")
-    if ".deliver-pending" in files and choices != {"media"}:
+    if files & {".deliver-pending", ".send-ask.json"} and choices != {"media"}:
         raise Refused("This call still has to reach one of your other places. Delete only its audio and "
                       "video, wait until it is sent, or delete the whole call.")
 
@@ -269,6 +280,10 @@ def _parts(head):
     return out
 
 
+STAYS = ("Its notes in Notion or your other places stay, and so do Claude Code's or Codex's own session "
+         "records and what Recall learned from the call.")
+
+
 def _lines(folders, choices, saved, done):
     lines = ["Permanently deleted" if done else "Selected for permanent deletion"]
     found = [key for f in folders for key in f.targets.values()]
@@ -277,26 +292,37 @@ def _lines(folders, choices, saved, done):
     if "forget" in choices:
         lines.append(f"The entire call folder, including all {len(found)} files and any personal additions.")
         if saved:
-            lines.append("The copy of its meeting brief that Recall keeps.")
-        lines.append("Its notes in Notion or your other places stay, and so does what Recall learned from it.")
+            lines.append("The copies of its brief or notes that Recall keeps elsewhere on this Mac.")
+        lines.append(STAYS)
         return lines
     for key, label in LABELS.items():
         if key in choices:
-            n = found.count(key) + (1 if key == "brief" and saved else 0)
+            n = found.count(key) + (sum(p.endswith(".md") for p in saved) if key == "brief" else 0)
             lines.append(f"{label}: {n} file{'' if n == 1 else 's'}")
     if "left" in found:
         lines.append(f"Left over from a deletion that didn't finish: {found.count('left')} files")
     lines.append("The call stays in the list, with its title and where it was filed. Its logs may contain excerpts.")
     if choices & {"transcript", "summary"}:
         lines.append("It can't be filed again after this.")
-    lines.append("Its notes in Notion or your other places stay, and so does what Recall learned from it.")
+    lines.append(STAYS)
     return lines
 
 
-def _remember(head, choices):
-    gone = sorted(util.deleted_data(head.path) | (choices & {"transcript", "summary"}))
+def _remember(head, gone):
+    path = os.path.join(head.path, util.DELETED_DATA)
     if gone:
-        util.atomic_write_json(os.path.join(head.path, util.DELETED_DATA), gone)
+        util.atomic_write_json(path, sorted(gone))
+    elif os.path.lexists(path):
+        os.remove(path)
+
+
+def _kept(folders, choices):
+    """What Recall itself keeps of the call outside its folder: the brief of each part, and the
+    copy an unfinished Redo with another AI works on."""
+    out = [prep.brief_file(f.path) for f in folders] if "brief" in choices else []
+    if choices & {"transcript", "summary"}:
+        out += [redo.work(f.path) for f in folders]
+    return [p for p in out if os.path.lexists(p)]
 
 
 def run(folder, selections, token=""):
@@ -320,10 +346,8 @@ def run(folder, selections, token=""):
         folders = [Folder(stack, base, str(root), n) for n in _parts(head)] + [head]
         for f in folders:
             f.choose(choices)
-        saved = prep.brief_file(head.path)
-        if "brief" not in choices or not os.path.isfile(saved) or os.path.islink(saved):
-            saved = ""
-        identity = [str(path), sorted(choices), bool(saved),
+        saved = _kept(folders, choices)
+        identity = [str(path), sorted(choices), saved,
                     [[f.name, _signature(os.fstat(f.fd))[:2], f.items, f.targets] for f in folders]]
         digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         if token and token != digest:
@@ -333,7 +357,11 @@ def run(folder, selections, token=""):
         report = {"token": digest, "lines": _lines(folders, choices, saved, bool(token))}
         if not token:
             return report
+        before = util.deleted_data(head.path)
         try:
+            # Before any file goes, so a run cut off after this still leaves it said.
+            if not whole:
+                _remember(head, before | (choices & {"transcript", "summary"}))
             for f in folders:
                 f.set_aside()
             for f in folders:
@@ -341,18 +369,18 @@ def run(folder, selections, token=""):
         except BaseException:
             for f in reversed(folders):
                 f.put_back()
+            if not whole:
+                _remember(head, before)
             raise
-        if not whole:
-            _remember(head, choices)
         try:
-            if saved:
-                os.unlink(saved)
+            for p in saved:
+                shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.unlink(p)
             for f in folders:
                 f.delete(whole)
                 if whole:
                     f.remove_folder()
         except OSError:
-            raise Refused("Not everything could be deleted. Delete it again to finish.")
+            raise Refused(AGAIN)
         return report
 
 

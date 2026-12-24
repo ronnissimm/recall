@@ -10,7 +10,9 @@ import pytest
 from conftest import PIPELINE, run_py
 import cfg
 import meeting_removal as removal
+import merge_parts
 import refile
+import util
 
 WHOLE = "media,screens,transcript,summary,brief,forget"
 FILES = {
@@ -169,8 +171,9 @@ def test_a_stuck_call_can_go_whole(call, marker):
     assert not call.exists()
 
 
-def test_a_call_still_owed_to_a_place_gives_up_only_its_audio_and_video(call):
-    (call / ".deliver-pending").touch()
+@pytest.mark.parametrize("marker", [".deliver-pending", ".send-ask.json"])
+def test_a_call_still_owed_to_a_place_gives_up_only_its_audio_and_video(call, marker):
+    (call / marker).touch()
     assert "reach one of your other places" in removal.main([call, "summary"])["error"]
     delete(call, "media")
     assert not (call / "mic.m4a").exists() and (call / "summary.md").exists()
@@ -292,3 +295,48 @@ def test_deleting_the_notes_never_files_the_call_twice(call, write_config):
     (call / "result.json").write_text(json.dumps({"filed": False, "local": True, "call_type": "sales"}))
     p = refile.plan(c, str(call), "sales", "shared")
     assert not p["ok"] and "you deleted" in p["error"]
+
+
+def test_a_note_deletion_cut_off_still_says_so(call):
+    token = removal.run(call, "transcript")["token"]
+    subprocess.run([sys.executable, "-c", DIES, "unlink", "2", str(call), "transcript", token], timeout=30,
+                   env={**os.environ, "PYTHONPATH": PIPELINE})
+    assert list(call.glob(".removing-*")) and util.deleted_data(str(call)) == {"transcript"}
+    assert "didn't finish" in " ".join(delete(call, "media")["lines"])
+    assert not list(call.glob(".removing-*"))
+
+
+def test_a_file_written_meanwhile_leaves_the_call_to_delete_again(call, monkeypatch):
+    token, unlink = removal.run(call, WHOLE)["token"], os.unlink
+
+    def late(name, **k):
+        (call / "pipeline.log").write_text("late")
+        return unlink(name, **k)
+    monkeypatch.setattr(os, "unlink", late)
+    assert "again to finish" in removal.main([call, WHOLE, token])["error"]
+    monkeypatch.undo()
+    assert (call / "meta.json").exists()
+
+
+def test_a_redo_copy_goes_with_the_notes(call, tmp_path, monkeypatch):
+    monkeypatch.setenv("CALLREC_CONFIG", cfg.config_path())
+    monkeypatch.setattr(cfg, "SUPPORT", str(tmp_path / "support"))
+    for n in (call.name, "2026-01-02_1000_Zoom"):
+        (tmp_path / "support" / "redo" / n / "frames").mkdir(parents=True)
+    delete(call, "media")
+    assert (tmp_path / "support" / "redo" / call.name).exists()
+    delete(call, "summary")
+    assert os.listdir(tmp_path / "support" / "redo") == ["2026-01-02_1000_Zoom"]
+
+
+@pytest.mark.parametrize("gone, joins", [(["transcript"], False), (["summary"], True)])
+def test_rejoining_a_call_with_files_deleted(call, gone, joins):
+    part = part_of(call)
+    (part / ".merged").unlink()
+    (call / ".parts.json").unlink()
+    (call / "meta.json").write_text(json.dumps({"startedAt": "2026-01-01T12:45:00Z", "endedAt": "2026-01-01T12:50:00Z"}))
+    (part / "meta.json").write_text(json.dumps({"continues": call.name, "startedAt": "2026-01-01T13:00:00Z",
+                                                "endedAt": "2026-01-01T13:10:00Z"}))
+    (call / ".deleted-data.json").write_text(json.dumps(gone))
+    assert (merge_parts.join(str(part)) == 0) == joins
+    assert (call / ".filed").exists() != joins and (call / ".deleted-data.json").exists() != joins

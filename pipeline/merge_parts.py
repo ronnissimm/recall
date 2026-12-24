@@ -170,8 +170,8 @@ def join(part):
         hmeta = _json(head, "meta.json")
         hs, ps = when(hmeta.get("startedAt")), when(meta.get("startedAt"))
         if not _has(head, ".recorded") or (_has(head, ".skipped") and not _has(head, ".filed")) or _has(head, MERGED) \
-                or not hs or not ps or not (hs < ps <= hs + datetime.timedelta(hours=13)):
-            # Nothing of it to file (no sound), it is itself a part of another call, or it isn't an
+                or "transcript" in util.deleted_data(head) or not hs or not ps or not (hs < ps <= hs + datetime.timedelta(hours=13)):
+            # Nothing of it to file (no sound, or the owner deleted its transcript), it is itself a part of another call, or it isn't an
             # earlier recording of the same day: this part is a call of its own.
             log(part, f"the earlier part {os.path.basename(head)} can't take another part: filed on its own")
             return EXIT_NO_HEAD
@@ -206,6 +206,7 @@ def join(part):
         if _has(head, ".filed"):
             _rm(head, ".claude_started")   # its page is retired: the next session starts afresh
         _rm(head, *FILED_FILES)
+        _rm(head, util.DELETED_DATA)   # its notes are written anew
         _rm(head, ".short")   # a short call kept for a rejoin: with this part it is a call to file
         shutil.rmtree(os.path.join(head, "analysis"), ignore_errors=True)
         _rm(head, "analysis")   # a link or a file by that name
