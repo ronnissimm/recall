@@ -66,7 +66,7 @@ def has_own_context(text):
 
 
 # The brief's other labels: never the first line of a team page.
-PRIVATE_LABELS = re.compile(r"^\s*(?:[-*•]\s*)?(?:met|why\s+now|deal|open\b[^:]{0,12}|raise|last\s+time[^:]{0,20}|background|also\s+there)\s*:", re.I)
+PRIVATE_LABELS = re.compile(r"^\s*(?:[-*•]\s*)?(?:met|why\s+now|deal|open\b[^:]{0,12}|raise|last\s+time[^:]{0,20}|background|also\s+there|messages)\s*:", re.I)
 WHOLE = "These notes stay with the owner, so it is the whole brief."
 
 

@@ -140,3 +140,9 @@ def test_a_team_page_gets_only_the_first_sentence_of_who_they_are(tmp_path, monk
     assert "Sam Park, CTO at Theirs;" in text and "unhappy" not in text
     d = setup(tmp_path, monkeypatch, brief="# Brief\n\nWhy now: a pricing review.\n## About\nCompany: Theirs.\n")
     assert prep.build(d, config(tmp_path, notionCallsURL=TEAM)) == ""
+
+
+def test_a_messages_line_never_reaches_a_team_page():
+    import prep
+    got = "\n".join(prep.team_part(["Messages: 9 Dec, Sam offered to bring in Kim.", "## About", "Company: Theirs sells pumps."]))
+    assert "Kim" not in got

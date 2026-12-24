@@ -1046,11 +1046,22 @@ def test_chats_get_a_step_of_their_own(tmp_path):
                "get_call_history", "get_travel_history")
     assert all(f"`mcp__archive__{t}`" in got for t in ("get_relationship", "search_history", "get_whatsapp_conversation"))
     assert not any(t in got for t in ("linkedin", "call_history", "travel", "find_people"))
-    assert step("search_messages") and step("read_chat") and step("slack_search_public")
-    # Nothing that reads a chat: no step (LinkedIn has its own; a context tool or mail alone isn't one).
-    assert not step("get_linkedin_conversation") and not step("get_person_context", "get_relationship")
-    assert brief.chat_tools(["mcp__claude_ai_Outlook__search_messages"]) == []
-    assert not step("search_email_messages", "find_context", "search_contacts")
+    items = brief.lookups(config(tmp_path, briefTools=["mcp__archive__get_whatsapp_conversation"], briefNotion=True, webLookup=False),
+                          people, {}, "Dana")[2]
+    assert "chats and messages with each guest" in items[0] and len(items) == 3   # before the other lookups
+
+
+def test_which_tools_read_chats():
+    chat = ["mcp__archive__search_messages", "mcp__x__read_chat", "mcp__imessage__search", "mcp__claude_ai_Slack__slack_search_public",
+            "mcp__codex_apps_slack__search", "mcp__slack__get_channel_history", "mcp__sms__list_threads",
+            "mcp__archive__find_chat_by_email", "mcp__archive__get_whatsapp_conversation"]
+    for t in chat:
+        assert brief.chat_tools([t]) == [t], t
+    for t in ["mcp__docs__get_document_text", "mcp__files__read_text", "mcp__crm__search_full_text", "mcp__github__get_commit_message",
+              "mcp__claude_ai_Outlook__search_messages", "mcp__ms365__list_messages", "mcp__x__search_email_messages",
+              "mcp__claude_ai_Slack__slack_read_user_profile", "mcp__archive__get_whatsapp_group_conversation",
+              "mcp__archive__get_linkedin_conversation", "mcp__archive__get_person_context", "mcp__archive__find_people"]:
+        assert brief.chat_tools([t]) == [], t
 
 
 def test_what_messages_said_is_kept_apart_from_the_facts():
@@ -1060,6 +1071,9 @@ def test_what_messages_said_is_kept_apart_from_the_facts():
     assert facts[:12] == [f"fact {n}" for n in range(12)]   # facts never crowd the messages out
     assert facts[12].startswith("9 Dec, WhatsApp: ") and 300 < len(facts[12]) <= 401 and len(facts) == 22
     assert brief.research_found('{"people": [], "facts": ["a"], "messages": "no"}', people)[1] == ["a"]
+    for line in ("Messages: none", "Messages: no recent messages", "Messages: nothing relevant in WhatsApp", "Messages: no chats found"):
+        assert brief.drop_filler(f"Sam Park, CTO\n{line}") == "Sam Park, CTO", line
+    assert "Messages: 9 Dec" in brief.drop_filler("Sam Park, CTO\nMessages: 9 Dec, Sam offered to bring in Kim")
 
 
 def test_the_booking_time_zone_and_the_lookups_give_a_place_for_the_search(tmp_path):
