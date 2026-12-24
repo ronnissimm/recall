@@ -35,13 +35,17 @@ import util  # noqa: E402
 SR = 16000
 VERSION = 1
 CHUNK = 120.0       # transcribe once this much new audio is there (s)
+MAX_CHUNK = 240.0   # but no more than this at a time, so what is done is kept often (s)
 SAFETY = 2.0        # the last bit of a growing file may not decode the same way yet (s)
 CUT_SEARCH = 20.0   # look for the quiet moment to cut at in this last stretch (s)
 CUT_WIN = 0.4       # length of that quiet moment (s)
 QUIET = 0.01        # RMS under this is a pause: nothing is said across the cut
 TOUCH = 1.0         # a segment ending this close to a cut that isn't a pause may be cut short (s)
 POLL = 5.0
+CACHE_LIMIT = 1 << 30   # working memory MLX may keep between steps (bytes)
 MAX_HOURS = 8
+REST = 3.0          # rest three times as long as each window took: a pass has two minutes, and the call needs the GPU too
+REST_FOR = 100.0    # ... but not once a pass has taken this long: a slow Mac must keep up with the call (s)
 
 
 def live_dir(d):
@@ -194,8 +198,8 @@ def advance(d, track, audio, started, model, settings_lang):
     if c is None or c["language"] != lang:
         c = {"segments": [], "covered": 0.0}
         covered = 0.0
-    lo = max(covered + CHUNK / 2, avail - CUT_SEARCH)
-    cut, rms = choose_cut(audio, lo, avail)
+    end = min(avail, covered + MAX_CHUNK)
+    cut, rms = choose_cut(audio, max(covered + CHUNK / 2, end - CUT_SEARCH), end)
     chunk = audio[int(round(covered * SR)):int(round(cut * SR))]
     transcribe.set_hint(d)   # each time: the invite's people can arrive after the call started
     segs, _ = transcribe.transcribe_audio(chunk, lang, levels=transcribe.track_levels(audio[:int(avail * SR)]))
@@ -266,34 +270,91 @@ def log(d, msg):
 
 
 def run_pass(d, started, model, settings_lang, stop=lambda: False):
-    """Both tracks, once. The Whisper lock is taken without waiting: busy means try later."""
+    """Both tracks, up to now. The Whisper lock is taken without waiting: busy means try later."""
     import transcribe
     lock = whisper_lock(wait=False)
     if lock is None:
         return False
+    began = time.monotonic()
+    transcribe.pause = lambda seconds: time.monotonic() - began < REST_FOR and give_way(lock, seconds, stop)
     try:
         os.makedirs(live_dir(d), mode=0o700, exist_ok=True)
-        for track in ("mic", "system"):
-            if stop():
-                return False
-            part, wav = (os.path.join(live_dir(d), f"{track}.{x}") for x in ("m4a", "wav"))
-            try:
-                src = os.path.join(d, f"{track}.m4a")
-                if not os.path.exists(src) or not complete_part(src, part) or not transcribe.to_wav(part, wav):
-                    continue
-                audio = transcribe.load_wav(wav)
-            except Exception as e:
-                log(d, f"{track}: not readable yet ({e})")
-                continue
-            finally:
-                remove_copies(part, wav)
-            t = time.time()
-            if advance(d, track, audio, started, model, settings_lang):
-                log(d, f"{track}: covered {load(d, track, started, model)['covered']:.0f} s "
-                       f"of {audio.size / SR:.0f} s in {time.time() - t:.0f} s")
-        return True
+        while one_round(d, started, model, settings_lang, stop):
+            pass
+        return not stop()
+    except Stopped:
+        return False
     finally:
+        transcribe.pause = time.sleep
         os.close(lock)
+        free_memory()
+
+
+def one_round(d, started, model, settings_lang, stop):
+    """The next chunk of each track. True when a track still has a chunk's worth waiting."""
+    import transcribe
+    behind = False
+    for track in ("mic", "system"):
+        if stop():
+            return False
+        part, wav = (os.path.join(live_dir(d), f"{track}.{x}") for x in ("m4a", "wav"))
+        try:
+            src = os.path.join(d, f"{track}.m4a")
+            if not os.path.exists(src) or not complete_part(src, part) or not transcribe.to_wav(part, wav):
+                continue
+            audio = transcribe.load_wav(wav)
+        except Exception as e:
+            log(d, f"{track}: not readable yet ({e})")
+            continue
+        finally:
+            remove_copies(part, wav)
+        t = time.time()
+        if advance(d, track, audio, started, model, settings_lang):
+            log(d, f"{track}: covered {load(d, track, started, model)['covered']:.0f} s "
+                   f"of {audio.size / SR:.0f} s in {time.time() - t:.0f} s")
+            behind = behind or audio.size / SR - SAFETY - load(d, track, started, model)["covered"] >= CHUNK
+    return behind
+
+
+class Stopped(BaseException):
+    """The call is over: what is left is transcribe.py's. Not an Exception: run_whisper() would take
+    it for a failed hint and start the chunk again."""
+
+
+def give_way(lock, seconds, stop=lambda: False):
+    """A rest between two windows: Whisper is free for whoever else wants it (the live transcript,
+    the call before this one), and it lasts until an "Explain that" is done."""
+    fcntl.flock(lock, fcntl.LOCK_UN)
+    time.sleep(seconds)
+    while explain_running() and not stop():
+        time.sleep(0.5)
+    while True:
+        if stop():
+            raise Stopped
+        try:
+            return fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            time.sleep(0.5)
+
+
+def limit_memory():
+    """MLX keeps freed working memory for reuse, several GB of it unless told otherwise: less for the
+    call and everything open beside it."""
+    try:
+        import mlx.core as mx
+        mx.set_cache_limit(CACHE_LIMIT)
+    except Exception:
+        pass
+
+
+def free_memory():
+    """Give back the working memory MLX keeps for its next run (the model stays loaded): the next
+    pass is two minutes away."""
+    try:
+        import mlx.core as mx
+        mx.clear_cache()
+    except Exception:
+        pass
 
 
 def remove_copies(*paths):
@@ -328,6 +389,8 @@ def main():
         return
     os.makedirs(live_dir(d), mode=0o700, exist_ok=True)
     import transcribe
+    transcribe.REST = REST
+    limit_memory()
     model, settings_lang = transcribe.MODEL, transcribe.settings_language()
     last, fails = time.time(), 0
     stop = lambda: finished(d, parent, t0)  # noqa: E731

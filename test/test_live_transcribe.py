@@ -274,7 +274,8 @@ def test_run_pass_reads_the_growing_files(call, whisper, monkeypatch):
     open(os.path.join(call, "mic.m4a"), "wb").write(box(b"ftyp") + box(b"moov") + box(b"moof") + box(b"mdat", b"a" * 99))
     monkeypatch.setattr(transcribe, "to_wav", lambda s, dst: s.endswith("mic.m4a") and (shutil.copy(src, dst) or True))
     assert lt.run_pass(call, STARTED, MODEL, None)
-    assert json.load(open(lt.cache_path(call, "mic")))["covered"] > 250
+    # In chunks of at most MAX_CHUNK, until less than a chunk's worth is left for the next pass.
+    assert 300 - json.load(open(lt.cache_path(call, "mic")))["covered"] - lt.SAFETY < lt.CHUNK
     assert not os.path.exists(lt.cache_path(call, "system"))
     assert not [f for f in os.listdir(os.path.join(call, ".live")) if f.endswith((".wav", ".m4a"))]
 
