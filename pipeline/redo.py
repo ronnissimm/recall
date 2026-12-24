@@ -133,6 +133,8 @@ def why_not(d):
         return "no such call"
     if not (os.path.isfile(os.path.join(d, "transcript.md")) or os.path.isfile(os.path.join(d, util.LABELS_MD))):
         return "this call has no transcript"
+    if util.deleted_data(d):   # its flagged personal remarks went with the notes: nothing says what to leave out
+        return "you deleted its transcript or notes from this Mac"
     res = _json(os.path.join(d, "result.json"), None)
     if not isinstance(res, dict) or not os.path.exists(os.path.join(d, ".filed")):
         return "only a call that has been filed (or kept on this Mac) can be redone"

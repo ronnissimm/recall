@@ -71,7 +71,7 @@ struct HomeView: View {
             }
         }
         .sheet(item: $removing) { RemovalSheet(call: $0) }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MeetingDeletionCompleted"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: DeletionBridge.completed)) { _ in
             model.refresh()
         }
     }

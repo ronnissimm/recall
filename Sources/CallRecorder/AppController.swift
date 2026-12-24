@@ -211,6 +211,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         term.setEventHandler { RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { NSApp.terminate(nil) } } }
         term.resume()
         sigterm = term
+        // A call deleted while a card about it is up: nothing is left to answer.
+        NotificationCenter.default.addObserver(forName: DeletionBridge.completed, object: nil, queue: .main) { [weak self] n in
+            guard let dir = n.object as? URL else { return }
+            MainActor.assumeIsolated { self?.dismissCards(ofDeleted: dir) }
+        }
         // One copy only: "Quit & Reopen" after granting Screen Recording, or a double-click,
         // must not leave two recorders racing for the same call.
         // The LaunchAgent copy always wins; any other copy (relaunched by macOS or double-clicked)

@@ -47,7 +47,7 @@ struct RemovalSheet: View {
                 Text(verbatim: call.title).font(.headline).lineLimit(2)
                 Text(verbatim: call.subtitle).foregroundStyle(.secondary)
             }
-            Text("Only files in this call’s folder on this Mac are affected. Learned data and copies elsewhere will remain.")
+            Text("Deletes files on this Mac, for good: they don’t go to the Trash.")
                 .fixedSize(horizontal: false, vertical: true)
             Divider()
             switch stage {
@@ -71,9 +71,11 @@ struct RemovalSheet: View {
                 }
             case .confirm(let report, _):
                 details(report)
+                copies
                 Text("Delete these files permanently? You cannot undo this.").font(.headline)
             case .complete(let report):
                 details(report)
+                copies
             }
             if let failure {
                 Text(verbatim: failure).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
@@ -98,6 +100,17 @@ struct RemovalSheet: View {
         .disabled(busy)
         .interactiveDismissDisabled(busy)
         .padding(24).frame(width: 510)
+    }
+
+    /// Where the call's notes stay, to delete them there by hand.
+    @ViewBuilder private var copies: some View {
+        if call.notion != nil || call.note != nil {
+            HStack(spacing: 10) {
+                Text("Its notes also stay here:").foregroundStyle(.secondary)
+                if let n = call.notion { Link("Notion page", destination: n) }
+                if let n = call.note { Link("Your note", destination: n) }
+            }
+        }
     }
 
     private func details(_ report: DeletionReport) -> some View {

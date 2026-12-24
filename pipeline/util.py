@@ -60,6 +60,7 @@ SPEAKER_FIXES = ".speaker-names.json"
 # The owner's answer to the personal-remarks question (Filing.swift): "omit" or "keep", and the
 # remarks the filing session found (its ask.json "personal", model output: data only).
 PERSONAL_DECISION = ".personal-decision"
+DELETED_DATA = ".deleted-data.json"   # what the owner deleted of a filed call (meeting_removal.py)
 PERSONAL_REMARKS = ".personal-remarks.json"
 
 
@@ -236,6 +237,12 @@ def meta_title(meta, default="Call"):
             people.append(p["name"])
     app = meta.get("app") if isinstance(meta.get("app"), str) else ""
     return call_name(title, app, people) or default
+
+
+def deleted_data(d):
+    """What the owner deleted of this call: "transcript", "summary", both, or nothing."""
+    v = read_json(os.path.join(d, DELETED_DATA), [])
+    return {x for x in v if x in ("transcript", "summary")} if isinstance(v, list) else set()
 
 
 def personal_decision(d):

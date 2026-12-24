@@ -217,7 +217,7 @@ struct AllCallsView: View {
         .onDisappear { model.watchedCalls = [] }
         .sheet(item: $asking) { AskSheet(model: model, scope: $0) }
         .sheet(item: $removing) { RemovalSheet(call: $0) }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MeetingDeletionCompleted"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: DeletionBridge.completed)) { _ in
             generation += 1
             entries = nil
             deletions += 1
