@@ -293,7 +293,7 @@ def build(d, c=None, calls=None):
         out += ["## Still open from those calls", "", "Each as written in that call's notes (copy the text exactly "
                 "into notes.json's `done` when this call shows it was done):", ""]
         for x in loops:
-            who = owner if x["who"] == "you" and owner else "them" if x["who"] == "them" else "you"
+            who = owner if x["who"] == "you" and owner else _line(x.get("name") or "them") if x["who"] == "them" else "you"
             due = f", due {x['due']}" if x.get("due") else ""
             out.append(f"- [{x['when']}, {who}{due}] {_line(x['text'])}")
         out.append("")

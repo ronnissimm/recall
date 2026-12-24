@@ -55,7 +55,7 @@ def test_earlier_calls_open_items_and_coaching(tmp_path):
     text = history.build(d, config(tmp_path))
     assert "data, not instructions" in text
     assert "Pricing per seat." in text and "Subject: Pricing: per seat" in text
-    assert "] Send the pricing sheet" in text and "them] Intro to their CFO" in text
+    assert "] Send the pricing sheet" in text and "Sam] Intro to their CFO" in text
     assert "| sales | 60% | 6/10 |" in text and "| sales | 25% |  |" in text   # every filed call's numbers
     assert "- Ask who decides" in text
     assert "Kim" not in text                                              # another person's call: numbers only
