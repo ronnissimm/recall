@@ -218,7 +218,7 @@ For each guest (with more than {deep}: all of it for the {deep} who matter most,
 3. Open the chat itself, newest messages first, back to when this meeting was first raised (one more page at most). Its id comes from an earlier result, often from inside another id: in `false_123456@lid_3A5F` the chat is `123456@lid`. One person may have two chats: take the one with the newest messages. Never make an id up from a phone number or a name; with no id in any result, skip this step.
 4. Search the older history with them once, for the meeting's subject or their company, when a tool does that.
 A tool that fails or finds nothing doesn't end it: go on with the next step.
-Who did what comes from the chat itself: an outbound message is {owner}'s, an inbound one the guest's. When a summary and the chat disagree, the chat is right. A proposal nobody answered is not agreed. Mail is read elsewhere: leave email threads out.
+Who did what comes from the chat itself: an outbound message is {owner}'s, an inbound one the guest's. When a summary and the chat disagree, the chat is right. When you couldn't open the chat, say only what the summary says, without who asked for what unless it is plain there. Name a person in full when a message is about them. A proposal nobody answered is not agreed. Mail is read elsewhere: leave email threads out.
 
 Then reply with JSON only, nothing before or after it:
 {{"messages": [{{"guest": "<their address from the invite, or their name when it gives none>", "said": "<the date, the app, who said it, and what>"}}]}}
@@ -1373,7 +1373,7 @@ def says_nothing(value):
 
 # Parts of a line that only say a lookup came back empty: "role and company unknown", "Web searches
 # turned up nothing that is clearly him". The line around them stays.
-_UNKNOWN = (r"(?:(?:his|her|their)\s+)?(?:role|company|title|employer|job)(?:\s+(?:and|or|&)\s+(?:role|company|title|employer))?"
+_UNKNOWN = (r"(?:(?:his|her|their)\s+)?(?:(?:exact|current|precise|present|full)\s+)?(?:role|company|title|employer|job)(?:\s+(?:and|or|&)\s+(?:role|company|title|employer))?"
             r"(?:\s+(?:are|is|aren['’]t|isn['’]t))?\s+(?:(?:still|both)\s+)?(?:unknown|unclear|not\s+known|not\s+confirmed|confirmed)")
 UNKNOWN_PART = re.compile(rf"\s*\(\s*{_UNKNOWN}\s*\)|\s*[,;:–—-]\s*{_UNKNOWN}(?=[\s.,;)]|$)|\b{_UNKNOWN}\s*[.;,]?\s*([a-z])?", re.I)
 EMPTY_FIRST = re.compile(r"\b((?:probably\s+)?(?:(?:a|the|your)\s+)?first\s+(?:call|meeting)(?:\s+(?:with\s+(?:him|her|them)|on\s+file))?)"
@@ -1645,6 +1645,7 @@ def ask_claude(claude, model, b, timeout=None):
         answer, failed = "", True   # a stream with no result line: never show the raw steps as the brief
     if tools or web:
         trace(tag + "lookups that ran: " + lookups_line(r.stdout))
+        b["answered"] = tools_answered(r.stdout)   # for "Checked:"
     trace(f"{tag}{AI_NAME} run exited {r.returncode}{' (failed)' if failed else ''} after {time.monotonic() - began:.0f} s "
           f"({len(tools)} tool(s), web {'on' if web else 'off'}{', Chrome' if chrome else ''}; {len(answer or '')} characters back)")
     if r.returncode != 0 or failed or not answer:
@@ -1688,6 +1689,29 @@ def tool_short(name):
         server = re.sub(r"^claude_ai_", "", server)
         return clip(f"{server}/{tool}" if server else tool, 60)
     return clip(name, 40)
+
+
+def tools_answered(out):
+    """The tools that gave an answer in a run (full names), from its stream-json output. None when it
+    isn't such a stream: then nothing is known."""
+    if not STREAM_EVENT.search(out or ""):
+        return None
+    asked, got = {}, set()
+    for line in out.splitlines():
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        msg = j.get("message") if isinstance(j, dict) else None
+        content = msg.get("content") if isinstance(msg, dict) else None
+        for c in content if isinstance(content, list) else []:
+            if not isinstance(c, dict):
+                continue
+            if c.get("type") == "tool_use" and isinstance(c.get("id"), str):
+                asked[c["id"]] = c.get("name")
+            elif c.get("type") == "tool_result" and not c.get("is_error") and isinstance(c.get("tool_use_id"), str):
+                got.add(asked.get(c["tool_use_id"]))
+    return {t for t in got if isinstance(t, str)}
 
 
 def lookups_line(out):
@@ -1872,9 +1896,16 @@ def main():
 
     plain_tried = False
     if b.get("research") or b.get("chats"):
+        answered = {}   # which of its tools gave each run an answer
+
         def lookup(k):
             r = b.get(k)
-            return run({**b, "web": False, "chrome": False, **r}, 100, keep=105) if r else ("", False)
+            if not r:
+                return "", False
+            x = {**b, "web": False, "chrome": False, **r}
+            got = run(x, 100, keep=105)
+            answered[k] = x.get("answered")
+            return got
         # Side by side, so reading the chats adds no wait and neither takes the other's time.
         with concurrent.futures.ThreadPoolExecutor(1) as pool:
             chatting = pool.submit(lookup, "chats")
@@ -1897,9 +1928,10 @@ def main():
             read = set()   # what the runs that worked looked in
             for k, worked in (("research", got is not None), ("chats", messages is not None)):
                 if b.get(k) and worked:
-                    ts = b[k]["tools"]
+                    # A tool that never answered (its server was down, or the run didn't call it) wasn't looked in.
+                    ts = b[k]["tools"] if answered.get(k) is None else [t for t in b[k]["tools"] if t in answered[k]]
                     read |= set(lookup_names(set(ts) - set(NOTION_TOOLS) - set(EMAIL_TOOLS)))
-                    read |= {x for x, t in (("Notion", NOTION_TOOLS[0]), ("email", EMAIL_TOOLS[0])) if t in ts}
+                    read |= {x for x, own in (("Notion", NOTION_TOOLS), ("email", EMAIL_TOOLS)) if set(own) & set(ts)}
             b["sources"] = unchecked(b["sources"], [x for x in b.get("lookups") or [] if x not in read])
             answer, ok = run(final, (75 + (CHROME_SECONDS if final["chrome"] else 0)) if final["web"] else 45,
                              keep=45 if final["web"] else 0)

@@ -1058,6 +1058,23 @@ def chat_claude(tmp_path, chats, lookups="echo '{\"people\": [], \"facts\": [\"M
                                  "*'offered to bring in Kim'*) echo 'chats alone';; *'Met at a meetup'*) echo 'facts alone';; *) echo neither;; esac\n")
 
 
+def test_only_tools_that_answered_count_as_looked_in():
+    def use(i, name):
+        return json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": name}]}})
+
+    def result(i, **k):
+        return json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": i, "content": "x", **k}]}})
+    out = "\n".join([use("1", "mcp__crm__search"), result("1"), use("2", "mcp__slack__search"), result("2", is_error=True),
+                     use("3", "mcp__x__get"), "not json", json.dumps({"type": "user", "message": "text"})])
+    assert brief.tools_answered(out) == {"mcp__crm__search"}
+    assert brief.tools_answered("plain answer") is None
+
+
+def test_an_unknown_title_goes_with_its_adjective():
+    assert "exact" not in brief.drop_filler("Sam Park, investor\nBackground: Product roles at Acme. His exact title isn't confirmed. And sites say Senior Associate.")
+    assert "current" not in brief.drop_filler("Sam Park, investor\nBackground: Acme before. Their current role is unclear. Irregular lists them.")
+
+
 def test_checked_names_only_what_the_runs_that_worked_looked_in(tmp_path):
     c = config(tmp_path, briefTools=["mcp__slack__search_messages", "mcp__crm__search_contacts"], webLookup=False)
     ok = "echo '{\"messages\": []}'"
