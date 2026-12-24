@@ -75,6 +75,13 @@ SKIP = re.compile(r"^(notion|gmail|google[-_ ]?calendar|callrec|codex[-_]?\w*|cl
 USEFUL = re.compile(r"person|people|contact|compan|account|deal|lead(?!er)|opportunit|crm|customer|client|candidate|"
                     r"prospect|relationship|conversation|thread|message|chat|email|mail|meeting|"
                     r"call|interaction|activit|history|profile|recently[-_]?met|member", re.I)
+# A messaging app's own words for where its messages are and who wrote them: useful only on a server
+# named after one (chat_server), as "slack_search_public" and "slack_read_channel" never say "message".
+CHAT_USEFUL = re.compile(r"^(channels?|users?|public|private|dms?)$", re.I)
+CHAT_PLACE = re.compile(r"^(channels?|public|private|dms?)$", re.I)   # those that say where messages are
+# ... unless another word is about signing in, or opens or leaves something ("list_user_sessions",
+# "get_or_open_dm").
+CHAT_NOT = re.compile(r"^(sessions?|sign\w*|devices?|or|open|join|leave|kick|ban)$", re.I)
 # Words that make it about the server's own machinery (or money), whatever else the name says: any
 # word of the tool's name (split at _ and -) that starts with one of these ("deployments", not "profile").
 MACHINERY = re.compile(r"^(schema|deploy|domain|dns|cert|env|branch|repo|commit|pull|build|sandbox|flag|firewall|"
@@ -195,6 +202,11 @@ def tool_label(tool):
     return re.sub(r"[_-]+", " ", tool).strip()[:60]
 
 
+def chat_server(server):
+    """Whether a server is a messaging app's, by its name (Slack, WhatsApp…: build_prompt.CHAT_APP)."""
+    return bool(bp.CHAT_APP.search(re.sub(r"[-_]+", " ", plain(server))))
+
+
 def useful(name):
     """Whether a full tool name (mcp__server__tool) is offered for the brief: it reads (the briefTools
     rule, and no word that writes anywhere in its own name), it is about people, and it is short."""
@@ -208,6 +220,9 @@ def useful(name):
     own = {w.lower() for w in re.split(r"[-_]+", plain(server)) if w}
     if words and words[0] in own and len(words) > 1:
         words = words[1:]
+    chat = chat_server(server)
+    if chat and "public_and_private" in tool.lower():   # where it searches, not a second thing it does
+        words.remove("and")
     # Its first word reads; nothing after it acts ("search_and_email_leads", "mark_read_messages").
     if not words or words[0] not in READ_FIRST or any(DOES.match(w) for w in words[1:]):
         return False
@@ -216,10 +231,19 @@ def useful(name):
         return False
     if SKIP.match(bare) or bp.WEB.search(f"mcp__{bare}__{tool}"):   # a web search connector, through claude.ai or ChatGPT too
         return False
-    return bool(USEFUL.search(tool)) and not machinery(tool)
+    if not USEFUL.search(tool) and not (chat and any(CHAT_USEFUL.match(w) for w in words[1:])
+                                        and not any(CHAT_NOT.match(w) for w in words)):
+        return False
+    return not machinery(tool)
 
 
-def rank(tool):
+def rank(tool, server=""):
+    if chat_server(server):   # finding the person, then reading and searching the messages
+        words = re.split(r"[-_]+", tool)
+        if any(re.match(r"users?$", w, re.I) for w in words):
+            return 0
+        if any(CHAT_PLACE.match(w) for w in words):
+            return 2
     return next((i for i, r in enumerate(RANK) if r.search(tool)), len(RANK))
 
 
@@ -230,7 +254,7 @@ def offer(tools):
     for name in tools:
         if useful(name):
             by.setdefault(split(name)[0], []).append(name)
-    return {s: sorted(set(ts), key=lambda n: (rank(split(n)[1]), n))[:PER_SERVER] for s, ts in sorted(by.items())}
+    return {s: sorted(set(ts), key=lambda n: (rank(split(n)[1], s), n))[:PER_SERVER] for s, ts in sorted(by.items())}
 
 
 def lookup_only(server, tools):
@@ -239,6 +263,8 @@ def lookup_only(server, tools):
     if OWN_RECORDS_SERVER.search(plain(server)):
         return False
     offered = [split(x)[1] for x in tools if useful(x)]
+    if chat_server(server) and any(CHAT_PLACE.match(w) for t in offered for w in re.split(r"[-_]+", t)):
+        return False   # it reads the owner's own channels and messages
     return bool(offered) and not any(own_records(t) for t in offered)
 
 

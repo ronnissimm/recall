@@ -5,6 +5,34 @@ import Foundation
 /// The popup cards: what the Ready card's chips say (the call's type, where it went, which one-click
 /// change it offers), and how card text is cut and labelled.
 @Suite struct PopupCardTests {
+    @Test func countdownRunsByTheClockAndPausesInBetween() {
+        var c = CardCountdown(total: 60, now: 100)
+        #expect(c.fraction(now: 100) == 1)
+        #expect(c.left(now: 115) == 45)   // no ticks needed in between
+        c.pause(now: 120)
+        c.pause(now: 125)                 // paused already: nothing more is taken off
+        #expect(c.left(now: 500) == 40)
+        c.resume(now: 500)
+        c.resume(now: 505)                // running already: no time given back
+        #expect(c.left(now: 510) == 30)
+        #expect(c.fraction(now: 510) == 0.5)
+        #expect(c.left(now: 1000) == 0)
+    }
+
+    @Test func onlyAPointerThatMovedOnTheCardHoldsItOpen() {
+        // The card opened (or moved) under a pointer left lying there: it counts down.
+        #expect(!PopupPanel.pointerHolds(held: false, inside: true, moved: false))
+        #expect(PopupPanel.pointerHolds(held: false, inside: true, moved: true))
+        // Still reading, hand off the mouse.
+        #expect(PopupPanel.pointerHolds(held: true, inside: true, moved: false))
+        // The card moved away from under the pointer, with no exit event: it goes on.
+        #expect(!PopupPanel.pointerHolds(held: true, inside: false, moved: false))
+        #expect(!PopupPanel.pointerHolds(held: true, inside: false, moved: true))
+        // In the card's own ⋯ menu, which reaches outside the card.
+        #expect(PopupPanel.pointerHolds(held: true, inside: false, moved: true, tracking: true))
+        #expect(!PopupPanel.pointerHolds(held: false, inside: false, moved: true, tracking: true))
+    }
+
     @Test func teamCallOffersMakePrivateWhenThereIsAPrivateDatabase() {
         let r = AppController.readyChips(place: "shared", type: "sales", teamSetUp: true, privateSetUp: true)
         #expect(r.type == "Sales")
@@ -45,6 +73,36 @@ import Foundation
         // A long database name is cut: the chip stays on the card.
         let long = AppController.readyChips(place: String(repeating: "x", count: 90), type: "", teamSetUp: false, privateSetUp: false)
         #expect((long.place?.text.count ?? 0) <= "Filed to ".count + 40)
+    }
+
+    @Test func changeCardSaysWhatChangesAndNeverCutsTheWarning() {
+        let warning = String(repeating: "Read this. ", count: 40)
+        let plan = RefilePlan(ok: true, error: "", needsChoice: false, choices: [], action: "move", lines: ["It moves.", "It is sent to crm."], warning: warning)
+        let c = AppController.changeCard("Acme", type: "other_business", choice: "shared", placeOnly: true, plan: plan)
+        #expect(c.eyebrow == "Share with your team?")
+        #expect(c.body == "It moves.\nIt is sent to crm." && c.bodyLines == 0)
+        #expect(c.notes.first?.text == warning && c.notes.first?.lines == 0)
+        #expect(AppController.changeCard("Acme", type: "other_business", choice: nil, placeOnly: false, plan: nil).eyebrow == "Change to “other business”?")
+        // Refused: says why, no "Share" wording that sounds done.
+        #expect(AppController.changeCard("Acme", type: "sales", choice: nil, placeOnly: false, plan: .failed("no such type")).body == "No such type.")
+        #expect(AppController.changeButton(choice: "private", placeOnly: true) == "Make private")
+        #expect(AppController.changeButton(choice: "private", placeOnly: false) == "Change it")
+    }
+
+    @Test func typeMenuLeavesOutTheCallsOwnType() {
+        #expect(AppController.typeChoices(["sales", "personal", "investor"], except: "Sales") == ["investor", "personal"])
+        #expect(AppController.typeChoices(["sales", "investor"], except: "") == ["investor", "sales", "personal"])
+    }
+
+    @MainActor @Test func anActionThatStaysKeepsItsCard() {
+        var c = CardContent(kind: .info)
+        c.title = "x"
+        let p = PopupPanel.show(c, countdown: 60)
+        var ran = 0
+        p.model.onAction(CardAction(title: "a", staysOpen: true) { ran += 1 })
+        #expect(p.isShown && ran == 1)
+        p.model.onAction(CardAction(title: "b") { ran += 1 })
+        #expect(!p.isShown && ran == 2)
     }
 
     @Test func briefLabelsAreBoldOnlyForShortLabels() {

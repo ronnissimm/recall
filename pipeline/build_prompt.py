@@ -80,6 +80,8 @@ def str_list(c, key):
 TOOL = re.compile(r"^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$")
 # Only tools whose name says they read: an added tool can never send, create, change or delete.
 READ = re.compile(r"__(?:[a-z0-9]+[-_])?(get|list|search|find|fetch|read|query|lookup)(?:[-_].*)?$", re.I)
+# A messaging app, by its name (the words of it: "_" and "-" as spaces).
+CHAT_APP = re.compile(r"\b(?:whats ?app|imessage|telegram|slack|sms|discord)\b", re.I)
 # Nor anything that reaches the open web: the filing session has read the call, so a web search or
 # page fetch would be a way out for it (only the analysis session searches, through search_guard.py).
 WEB = re.compile(r"^mcp__(fetch|exa|tavily\w*|brave[-_]?search|firecrawl\w*|serp\w*|perplexity\w*|puppeteer|playwright|browser\w*)__"

@@ -471,6 +471,15 @@ def test_open_items_say_whose_they_are_and_leave_out_the_rest(tmp_path):
     assert got[0]["due"] == "Friday"
 
 
+def test_a_guest_s_promise_says_which_guest(tmp_path):
+    both = [{"name": "Sam Park", "email": "sam@theirs.com"}, {"name": "Kim Ross", "email": "kim@theirs.com"}]
+    a_call(str(tmp_path / "calls"), "2026-11-20_1000_Zoom", recent(10), people=both,
+           actions=[{"text": "Send the company's name", "owner": "Kim"}, {"text": "Ask the banks", "owner": "Sam Park"},
+                    {"text": "Share a plan", "owner": "Dana"}])
+    got = brief.open_loops(brief.scan(config(tmp_path), {}), [{**p, "company": ""} for p in both], "Dana Levi", set())
+    assert [(x["who"], x.get("name")) for x in got] == [("them", "Kim"), ("them", "Sam Park"), ("you", None)]
+
+
 def test_a_teammate_s_promise_counts_as_yours(tmp_path):
     root = str(tmp_path / "calls")
     a_call(root, "2026-11-20_1000_Zoom", recent(10), people=[{"name": "Sam Park", "email": "sam@theirs.com"}],
@@ -1034,6 +1043,127 @@ def test_booking_linkedin_messages_and_filed_calls_are_looked_up(tmp_path):
     assert "(Noa Bar)" in calls and "collection://11111111" in calls and "noa@ours.com" not in calls
     tools, _, items = brief.lookups(c, people, {}, "Dana")   # no booking link: no booking lookup
     assert not any(t.endswith("get_booking") for t in tools)
+
+
+def test_chats_get_a_run_of_their_own(tmp_path):
+    ts = [f"mcp__archive__{t}" for t in ("find_people", "get_person_context", "get_relationship", "search_history",
+                                         "get_whatsapp_conversation", "get_linkedin_conversation", "get_call_history")]
+    inp = {"attendees": [{"name": "Sam Park", "email": "sam@theirs.com"}]}
+    b = brief.build(inp, config(tmp_path, briefTools=ts + ["mcp__crm__search_contacts"], webLookup=False), "Dana", [])
+    assert b["chats"]["tools"] == ts[:5]   # not LinkedIn's, the call log's or another server's
+    assert b["research"]["tools"] == [*ts[:4], *ts[5:], "mcp__crm__search_contacts"]   # who they are, in both
+    assert "whatsapp" not in b["research"]["system"] and "`mcp__archive__get_whatsapp_conversation`" in b["chats"]["system"]
+    assert set(b["tools"]) == set(ts) | {"mcp__crm__search_contacts"}
+    # Nothing that reads a chat: no such run. Only chats: no other lookups run.
+    assert "chats" not in brief.build(inp, config(tmp_path, briefTools=["mcp__crm__search_contacts"], webLookup=False), "Dana", [])
+    only = brief.build(inp, config(tmp_path, briefTools=["mcp__slack__search_messages"], webLookup=False), "Dana", [])
+    assert only["chats"] and not only["research"]
+
+
+def chat_claude(tmp_path, chats, lookups="echo '{\"people\": [], \"facts\": [\"Met at a meetup\"]}'"):
+    return fake_claude(tmp_path, f"case \"$*\" in *'chats and messages with the people'*) {chats}; exit 0;; "
+                                 f"*'Reply with JSON only'*) {lookups}; exit 0;; "
+                                 "*'offered to bring in Kim'*'Met at a meetup'*|*'Met at a meetup'*'offered to bring in Kim'*) echo 'both';; "
+                                 "*'offered to bring in Kim'*) echo 'chats alone';; *'Met at a meetup'*) echo 'facts alone';; *) echo neither;; esac\n")
+
+
+def test_only_tools_that_answered_count_as_looked_in():
+    def use(i, name):
+        return json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": name}]}})
+
+    def result(i, **k):
+        return json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": i, "content": "x", **k}]}})
+    out = "\n".join([use("1", "mcp__crm__search"), result("1"), use("2", "mcp__slack__search"), result("2", is_error=True),
+                     use("3", "mcp__x__get"), "not json", json.dumps({"type": "user", "message": "text"})])
+    assert brief.tools_answered(out) == {"mcp__crm__search"}
+    assert brief.tools_answered("plain answer") is None
+
+
+def test_a_lookups_run_that_looked_nothing_up_is_run_once_more(tmp_path):
+    use = json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "1", "name": "mcp__crm__search_contacts"}]}})
+    back = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": "x"}]}})
+
+    def result(text):
+        return json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": text})
+    lazy = json.dumps({"type": "assistant", "message": {"content": []}}) + "\n" + result('{"people": [], "facts": []}')
+    (tmp_path / "lazy").write_text(lazy)
+    (tmp_path / "good").write_text("\n".join([use, back, result('{"people": [], "facts": ["Met at a meetup"]}')]))
+    c = config(tmp_path, briefTools=["mcp__crm__search_contacts"], webLookup=False)
+    for second, want, checked in (("good", "facts alone", True), ("lazy", "neither", False)):
+        claude, log = fake_claude(tmp_path, f"case \"$*\" in *'You have the tools named above'*) cat {tmp_path / second};; "
+                                            f"*'Reply with JSON only'*) cat {tmp_path / 'lazy'};; *'Met at a meetup'*) echo 'facts alone';; *) echo neither;; esac\n")
+        log.write_text("")
+        got = run_brief(tmp_path, claude, c)
+        assert got["answer"] == want and ("crm" in got["sources"]) == checked
+        assert len(log.read_text().splitlines()) == 3   # twice, never a third time, then the brief
+    # Its calls failed (the server is down): not asked again, and not named as looked in.
+    (tmp_path / "down").write_text("\n".join([use, back.replace('"content": "x"', '"content": "x", "is_error": true'), result('{"people": [], "facts": []}')]))
+    claude, log = fake_claude(tmp_path, f"case \"$*\" in *'Reply with JSON only'*) cat {tmp_path / 'down'};; *) echo brief;; esac\n")
+    log.write_text("")
+    assert "crm" not in run_brief(tmp_path, claude, c)["sources"]
+    assert len(log.read_text().splitlines()) == 2
+
+
+def test_an_unknown_title_goes_with_its_adjective():
+    assert "exact" not in brief.drop_filler("Sam Park, investor\nBackground: Product roles at Acme. His exact title isn't confirmed. And sites say Senior Associate.")
+    assert "current" not in brief.drop_filler("Sam Park, investor\nBackground: Acme before. Their current role is unclear. Irregular lists them.")
+
+
+def test_checked_names_only_what_the_runs_that_worked_looked_in(tmp_path):
+    c = config(tmp_path, briefTools=["mcp__slack__search_messages", "mcp__crm__search_contacts"], webLookup=False)
+    ok = "echo '{\"messages\": []}'"
+    for chats, lookups, want in ((ok, None, ["crm", "slack"]), ("echo no", None, ["crm"]), (ok, "echo no", ["slack"]), ("echo no", "echo no", [])):
+        claude, _ = chat_claude(tmp_path, chats, *([lookups] if lookups else []))
+        assert sorted(x for x in run_brief(tmp_path, claude, c)["sources"] if x in ("crm", "slack")) == want
+
+
+def test_what_the_chats_said_reaches_the_brief(tmp_path):
+    said = "echo '{\"messages\": [{\"guest\": \"sam@gmail.com\", \"said\": \"9 Dec, WhatsApp: Sam offered to bring in Kim\"}]}'"
+    tools = ["mcp__archive__get_whatsapp_conversation", "mcp__archive__find_people"]
+    for chats, lookups, want in ((said, None, "both"), ("echo no", None, "facts alone"), (said, "echo no", "chats alone"), ("echo no", "echo no", "neither")):
+        claude, log = chat_claude(tmp_path, chats, *([lookups] if lookups else []))
+        log.write_text("")
+        got = run_brief(tmp_path, claude, config(tmp_path, briefTools=tools))
+        assert got["answer"] == want
+        assert ("archive" in got["sources"]) == (want != "neither")
+        assert len(log.read_text().splitlines()) == 3
+    claude, log = chat_claude(tmp_path, said)   # nothing but chats to look in
+    assert run_brief(tmp_path, claude, config(tmp_path, briefTools=tools[:1]))["answer"] == "chats alone"
+
+
+def test_which_tools_read_chats():
+    chat = ["mcp__archive__search_messages", "mcp__x__read_chat", "mcp__imessage__search", "mcp__claude_ai_Slack__slack_search_public",
+            "mcp__codex_apps_slack__search", "mcp__slack__get_channel_history", "mcp__sms__list_threads",
+            "mcp__archive__find_chat_by_email", "mcp__archive__get_whatsapp_conversation"]
+    for t in chat:
+        assert brief.chat_tools([t]) == [t], t
+    for t in ["mcp__docs__get_document_text", "mcp__files__read_text", "mcp__crm__search_full_text", "mcp__github__get_commit_message",
+              "mcp__claude_ai_Outlook__search_messages", "mcp__ms365__list_messages", "mcp__fastmail__search_messages", "mcp__imap__list_messages", "mcp__x__search_email_messages",
+              "mcp__claude_ai_Slack__slack_read_user_profile", "mcp__archive__get_whatsapp_group_conversation",
+              "mcp__archive__get_linkedin_conversation", "mcp__archive__get_person_context", "mcp__archive__find_people"]:
+        assert brief.chat_tools([t]) == [], t
+
+
+def test_a_tool_that_may_be_a_crm_stays_in_the_lookups_run():
+    assert brief.chat_app_tools(["mcp__hubspot__get_conversation", "mcp__slack__search_messages"]) == ["mcp__slack__search_messages"]
+    slack = ["mcp__slack__slack_search_users", "mcp__slack__slack_search_public"]
+    assert brief.chat_tools(slack) == slack   # finding the person, too
+
+
+def test_messages_are_kept_only_for_people_on_the_call():
+    people = [{"name": "Sam Park", "email": "sam@theirs.com"}, {"name": "Lee Ray", "email": ""}]
+    got = brief.messages_found(json.dumps({"messages": [
+        {"guest": "Sam@theirs.com", "said": "9 Dec, WhatsApp: " + "x" * 600}, {"guest": "lee ray", "said": "hi"},
+        {"guest": "sam@other.com", "said": "wrong Sam"}, {"guest": "", "said": "no one"}, {"guest": "sam@theirs.com", "said": 7}, "x"]}), people)
+    assert len(got) == 2 and got[0].startswith("Sam Park: 9 Dec, WhatsApp: ") and len(got[0]) < 420 and got[1] == "Lee Ray: hi"
+    assert len(brief.messages_found(json.dumps({"messages": [{"guest": "lee ray", "said": "a"}] * 30}), people)) == 10
+    assert brief.messages_found("no JSON", people) is None and brief.messages_found('{"messages": []}', people) == []
+
+
+def test_a_messages_line_that_says_nothing_is_dropped():
+    for line in ("Messages: none", "Messages: no recent messages", "Messages: nothing relevant in WhatsApp", "Messages: no chats found"):
+        assert brief.drop_filler(f"Sam Park, CTO\n{line}") == "Sam Park, CTO", line
+    assert "Messages: 9 Dec" in brief.drop_filler("Sam Park, CTO\nMessages: 9 Dec, Sam offered to bring in Kim")
 
 
 def test_the_booking_time_zone_and_the_lookups_give_a_place_for_the_search(tmp_path):

@@ -59,14 +59,16 @@ extension AppController {
                 let what = [chips.type, chips.place?.text ?? "Filed"].compactMap { $0 }.joined(separator: " · ")
                 // Filed to the team: the notice itself offers Make private (where there is a private database).
                 let unshare = dest == "shared" && privateSetUp
+                // Filed privately: it offers Share with team… (asked on a card first).
+                let share = Self.readyChips(place: dest, type: r["call_type"] as? String ?? "", teamSetUp: teamSetUp, privateSetUp: privateSetUp).move == .share
                 // One signal per call: the Ready card says where it went and offers Make private. With the
                 // card on, the notification goes quietly into Notification Center (no banner), for later.
                 // The card closed by itself and was never touched (the owner walked away): the same
                 // notice again, as a normal one that shows.
                 let body = line + deliveryNote(dir), url = r["notion_url"] as? String
                 let post = { [weak self] (quiet: Bool) -> Void in
-                    self?.notify(title, body, subtitle: what, url: url, category: unshare ? "filed-team" : nil,
-                                 dir: unshare ? dir : nil, about: dir, id: fid, quiet: quiet)
+                    self?.notify(title, body, subtitle: what, url: url, category: unshare ? "filed-team" : share ? "filed-private" : nil,
+                                 dir: unshare || share ? dir : nil, about: dir, id: fid, quiet: quiet)
                 }
                 post(config.readyPopupSeconds > 0)
                 showReady(dir, title: title, line: line, notion: url.flatMap(Self.notionURL),
@@ -96,7 +98,7 @@ extension AppController {
             notify("\(AI.cli) is signed out", "A Terminal window is open to sign in. Once you have, the waiting calls are filed by themselves.", action: "login", id: "login")
             if case .idle = state { openClaudeLogin(force: false) }
         } else if !ok {
-            notify("Couldn't finish processing a call", "\(dir.lastPathComponent): see pipeline.log in the call folder. It retries by itself; Recent calls → Try filing again also works.", id: fid)
+            notify("Couldn't finish processing a call", "\(dir.lastPathComponent): see pipeline.log in the call folder. It retries by itself; Try again does it now.", category: "failed", dir: dir, id: fid)
         }
         refreshIcon()
     }
@@ -109,8 +111,29 @@ extension AppController {
     /// `unseen`: run if the card closes by its countdown and the owner never touched it.
     func showReady(_ dir: URL, title: String, line: String, notion: URL?, place: String = "", type: String = "",
                    sentTo: [String] = [], unseen: (() -> Void)? = nil) {
-        var secs = config.readyPopupSeconds
-        guard secs > 0 else { return }
+        guard config.readyPopupSeconds > 0 else { return }
+        let ref = CardRef()
+        let (c, secs) = readyContent(dir, title: title, line: line, notion: notion, place: place, type: type, sentTo: sentTo, ref: ref)
+        ref.panel = PopupPanel.show(c, countdown: secs, onUnseen: unseen)
+    }
+
+    /// The Ready card for the call as it is filed now (after a change made on the card); nil when it
+    /// isn't filed (it is being filed again).
+    func readyAgain(_ dir: URL, _ ref: CardRef) -> (CardContent, Int)? {
+        guard FileManager.default.fileExists(atPath: dir.appendingPathComponent(".filed").path) else { return nil }
+        let r = CallMarkers.json(dir.appendingPathComponent("result.json"))
+        guard !r.isEmpty else { return nil }
+        let place = r["filed"] as? Bool == true ? r["destination"] as? String ?? "" : r["local"] as? Bool == true ? "local" : ""
+        return readyContent(dir, title: (r["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? Self.callName(dir),
+                            line: r["one_line"] as? String ?? "", notion: (r["notion_url"] as? String).flatMap(Self.notionURL),
+                            place: place, type: r["call_type"] as? String ?? "",
+                            sentTo: place == "local" ? Self.delivered(dir).filter { $0.ok }.map { $0.name } : [], ref: ref)
+    }
+
+    /// The Ready card and the seconds it stays. `ref`: the card it is shown on, for the changes made there.
+    private func readyContent(_ dir: URL, title: String, line: String, notion: URL?, place: String, type: String,
+                              sentTo: [String], ref: CardRef) -> (CardContent, Int) {
+        var secs = max(config.readyPopupSeconds, 1)
         var c = CardContent(kind: .ready)
         c.title = String(title.prefix(200))
         c.subtitle = CallItem.item(dir).subtitle
@@ -121,24 +144,31 @@ extension AppController {
         else if let note = Self.noteLink(dir) { c.actions.append(CardAction(title: "Note") { _ = NSWorkspace.shared.open(note) }) }
 
         // What the call is and where it went, each a chip, each a menu to change it (refile.py).
-        let chips = Self.readyChips(place: place, type: type, teamSetUp: !config.notionCallsURL.isEmpty || !config.notionCallsDatabase.isEmpty,
+        let chips = Self.readyChips(place: place, type: type, teamSetUp: teamSetUp,
                                     privateSetUp: privateSetUp, sentTo: sentTo)
-        let changeType = CardAction(title: "Change type…") { [weak self] in self?.pickType(dir) }
+        // Both happen on this card, which then shows the call as it is filed now.
+        let back = { [weak self] in self?.readyAgain(dir, ref) }
+        let types = chips.canChangeType ? typeMenu(dir, except: type, ref: ref, wait: 120, back: back) : []
         let move: CardAction? = switch chips.move {
-        case .makePrivate?: CardAction(title: "Make private") { [weak self] in self?.makePrivate(dir) }
-        // Sharing is the direction that can't be taken back: the confirm card first.
-        case .share?: CardAction(title: "Share with team…") { [weak self] in self?.confirmRefile(dir, type, "shared") }
+        case .makePrivate?: CardAction(title: "Make private", staysOpen: true) { [weak self] in
+            // Its type as it is now: it may have been changed on Home meanwhile.
+            self?.runChange(dir, CallItem.item(dir).callType, "private", ref: ref, wait: 120, back: back)
+        }
+        // Sharing is the direction that can't be taken back: asked first, on the same card.
+        case .share?: CardAction(title: "Share with team…", staysOpen: true) { [weak self] in
+            self?.askChange(dir, CallItem.item(dir).callType, "shared", ref: ref, wait: 120, back: back)
+        }
         case nil: nil
         }
         if let t = chips.type {
-            c.chips.append(CardContent.Chip(symbol: "tag.fill", text: t, tint: .blue, menu: chips.canChangeType ? [changeType] : [],
+            c.chips.append(CardContent.Chip(symbol: "tag.fill", text: t, tint: .blue, menu: types,
                                             help: "This call was filed as \(t)" + (chips.canChangeType ? ". Click to change its type." : ".")))
         }
         if let p = chips.place {
             c.chips.append(CardContent.Chip(symbol: p.symbol, text: p.text, tint: p.tint, menu: move.map { [$0] } ?? [], help: p.help))
             secs = max(secs, 60)   // time to read where it went and change it
         }
-        c.more = [move, chips.canChangeType ? changeType : nil].compactMap { $0 }
+        c.more = [move, types.isEmpty ? nil : CardAction(title: "Change type", children: types)].compactMap { $0 }
 
         if hasFollowUp(dir) {
             c.actions.append(CardAction(title: "Follow-up") { [weak self] in self?.openFollowUp(dir) })
@@ -150,7 +180,7 @@ extension AppController {
         }
         let failed = deliveryNote(dir).trimmingCharacters(in: .whitespaces)
         if !failed.isEmpty { c.notes.append(.init(symbol: "exclamationmark.triangle.fill", text: failed, tint: .yellow)) }
-        PopupPanel.show(c, countdown: secs, onUnseen: unseen)
+        return (c, secs)
     }
 
     /// What the Ready card's chips say: the call's type (nil for none and for "empty"), where it went,
@@ -195,8 +225,11 @@ extension AppController {
         }
     }
 
+    /// There is a team database to share calls in.
+    var teamSetUp: Bool { !config.notionCallsURL.isEmpty || !config.notionCallsDatabase.isEmpty }
+
     /// Calls can be kept private in a private database (without one, "private" is the Notion trash,
-    /// which only Change type… does, after asking).
+    /// which only a change of type does, after asking).
     var privateSetUp: Bool { !config.privateNotionURL.isEmpty || !config.privateNotionDatabase.isEmpty }
 
     /// "Make private" (the card, the notice): this call's page to the private database, type kept.
@@ -213,14 +246,6 @@ extension AppController {
         refile(dir, type, "private") { _, _ in }
     }
 
-    /// Change type…: Home, with the card open on this call and its type choices.
-    func pickType(_ dir: URL) {
-        DispatchQueue.main.async {
-            self.welcome.show(page: .home)
-            self.welcome.model.pickType(CallItem.item(dir))
-        }
-    }
-
     /// Where the call's guessed type goes, in a word for the card's button ("team", "private",
     /// "this Mac", a database's name), as the pipeline works it out from the settings as they are
     /// now (refile.py where prints it: the settings may have changed since the call asked); nil
@@ -233,15 +258,142 @@ extension AppController {
         return w.isEmpty ? nil : String(w.prefix(40))
     }
 
-    /// Home with the confirm card for this change (what it does, before anything changes).
+    // MARK: changing a call's place or type on a card, without opening the window
+
+    /// The types a call can be changed to, as a card's menu; picking one asks on the same card.
+    func typeMenu(_ dir: URL, except: String, ref: CardRef, wait: Int, back: @escaping () -> (CardContent, Int)?) -> [CardAction] {
+        Self.typeChoices(Array(Config.peek().callTypes.keys), except: except).map { t in
+            CardAction(title: t.replacingOccurrences(of: "_", with: " "), staysOpen: true) { [weak self] in
+                self?.askChange(dir, t, nil, ref: ref, wait: wait, back: back)
+            }
+        }
+    }
+
+    /// Every type but the call's own, by name, "personal" last. Pure, for the tests.
+    nonisolated static func typeChoices(_ types: [String], except: String) -> [String] {
+        (types.filter { $0 != "personal" }.sorted() + ["personal"]).filter { $0.caseInsensitiveCompare(except) != .orderedSame }
+    }
+
+    /// A card asking about this change (what it does, before anything changes), for a notice's button
+    /// or a type that turns out to ask where it goes.
     func confirmRefile(_ dir: URL, _ type: String?, _ choice: String?) {
         DispatchQueue.main.async {
-            self.welcome.show(page: .home)
-            let call = CallItem.item(dir)
-            let t = type ?? call.callType
+            let t = type ?? CallItem.item(dir).callType
             guard !t.isEmpty else { return }
-            self.welcome.model.askRefile(call, t, choice: choice)
+            let ref = CardRef()
+            self.askChange(dir, t, choice, ref: ref, wait: 120) { [weak self] in
+                if FileManager.default.fileExists(atPath: dir.appendingPathComponent(".asking").path) {
+                    self?.showQuestion(dir)   // not changed: its question again
+                    return nil
+                }
+                return self?.readyAgain(dir, ref)
+            }
         }
+    }
+
+    /// The change is Team or Private alone: the type stays.
+    private func placeOnly(_ dir: URL, _ type: String, _ choice: String?) -> Bool {
+        choice != nil && CallItem.item(dir).callType.caseInsensitiveCompare(type) == .orderedSame
+    }
+
+    /// What the change does (refile.py plan), then its button. `wait`: seconds the question stays.
+    /// `back`: what the card shows after (the call as it is filed then); nil closes it.
+    func askChange(_ dir: URL, _ type: String, _ choice: String?, ref: CardRef, wait: Int, back: @escaping () -> (CardContent, Int)?) {
+        let name = Self.callName(dir), only = placeOnly(dir, type, choice)
+        let checking = Self.changeCard(name, type: type, choice: choice, placeOnly: only, plan: nil)
+        let panel: PopupPanel
+        if let p = ref.panel, p.isShown { panel = p; p.update(checking, countdown: nil) }
+        else { panel = PopupPanel.show(checking, countdown: nil); ref.panel = panel }
+        panel.job += 1
+        let job = panel.job
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = Pipeline.run(script: "refile.py", args: ["plan", dir.path, type] + (choice.map { [$0] } ?? []), timeout: 120)
+            let plan = r.flatMap { try? JSONDecoder().decode(RefilePlan.self, from: $0.out) }
+                ?? RefilePlan.failed(r != nil ? "Couldn't work out what this changes" : "Couldn't run the recorder's pipeline: reinstall with scripts/install.sh")
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let panel = ref.panel, panel.isShown, panel.job == job else { return }
+                var c = Self.changeCard(name, type: type, choice: choice, placeOnly: only, plan: plan)
+                if plan.ok, plan.needsChoice {
+                    c.actions = plan.choices.map { ch in
+                        CardAction(title: ch.value == "shared" ? "File to team" : "Keep private", staysOpen: true) { [weak self] in
+                            self?.askChange(dir, type, ch.value, ref: ref, wait: wait, back: back)
+                        }
+                    }
+                } else if plan.ok, plan.action != "none" {
+                    c.actions = [CardAction(title: Self.changeButton(choice: choice, placeOnly: only), staysOpen: true) { [weak self] in
+                        self?.runChange(dir, type, choice, ref: ref, wait: wait, back: back)
+                    }]
+                }
+                c.actions.append(CardAction(title: c.actions.isEmpty ? "Back" : "Cancel", staysOpen: true) { Self.showBack(ref, back) })
+                panel.update(c, countdown: wait)
+            }
+        }
+    }
+
+    /// Do it (refile.py run), with the card saying so, then the call as it is filed now, or why not.
+    func runChange(_ dir: URL, _ type: String, _ choice: String?, ref: CardRef, wait: Int, back: @escaping () -> (CardContent, Int)?) {
+        guard let panel = ref.panel, panel.isShown else { return }
+        panel.job += 1
+        let name = Self.callName(dir), only = placeOnly(dir, type, choice)
+        var c = CardContent(kind: .info)
+        c.eyebrow = !only ? "Changing its type…" : choice == "private" ? "Making it private…" : "Sharing with your team…"
+        c.title = String(name.prefix(200))
+        c.body = "This usually takes under a minute. You can close this card: a notification says how it went."
+        panel.update(c, countdown: nil)
+        refile(dir, type, choice, card: panel) { [weak self] ok, line in
+            guard let self, panel.isShown else { return }
+            if ok {
+                if let (filed, secs) = self.readyAgain(dir, ref) {
+                    var now = filed
+                    if !line.isEmpty { now.notes.insert(.init(symbol: "checkmark.circle.fill", text: line, tint: .green), at: 0) }
+                    panel.update(now, countdown: secs)
+                } else if line.isEmpty {
+                    panel.dismiss()
+                } else {
+                    var done = CardContent(kind: .info)
+                    done.title = String(name.prefix(200))
+                    done.body = line
+                    panel.update(done, countdown: 10)
+                }
+                return
+            }
+            var p = CardContent(kind: .problem)
+            // The type did change here, only the page didn't move (refile.py, exit 22).
+            p.eyebrow = line.hasPrefix("Type changed, but") ? "Not moved in Notion" : "The change didn't go through"
+            p.title = String(name.prefix(200))
+            p.body = line
+            // Try again looks at the call as it is now first, then asks.
+            p.actions = [CardAction(title: "Try again", staysOpen: true) { [weak self] in
+                self?.askChange(dir, type, choice, ref: ref, wait: wait, back: back)
+            }, CardAction(title: "Back", staysOpen: true) { Self.showBack(ref, back) }]
+            panel.update(p, countdown: nil, working: false)   // stays until closed: its notice was a quiet one
+        }
+    }
+
+    private static func showBack(_ ref: CardRef, _ back: () -> (CardContent, Int)?) {
+        guard let panel = ref.panel, panel.isShown else { return }
+        panel.job += 1
+        if let (c, secs) = back() { panel.update(c, countdown: secs) } else { panel.dismiss() }
+    }
+
+    nonisolated static func changeButton(choice: String?, placeOnly: Bool) -> String {
+        !placeOnly ? "Change it" : choice == "private" ? "Make private" : "Share with team"
+    }
+
+    /// The question on the card: what changes, in refile.py's words (`plan` nil: still working it out).
+    /// Without its buttons. Pure, for the tests and --cards-demo.
+    nonisolated static func changeCard(_ call: String, type: String, choice: String?, placeOnly: Bool, plan: RefilePlan?) -> CardContent {
+        var c = CardContent(kind: .ask)
+        let label = type.replacingOccurrences(of: "_", with: " ")
+        c.eyebrow = !placeOnly ? "Change to “\(label)”?" : choice == "private" ? "Make it private?" : "Share with your team?"
+        c.title = String(call.prefix(200))
+        guard let plan else { c.body = "Checking what this changes…"; return c }
+        let error = plan.error.isEmpty ? "This call can't be changed now" : plan.error
+        c.body = ((plan.ok ? [] : [error.prefix(1).uppercased() + error.dropFirst() + "."]) + plan.lines).joined(separator: "\n")
+        if !plan.warning.isEmpty {
+            c.notes.append(.init(symbol: "exclamationmark.triangle.fill", text: plan.warning, tint: .orange, lines: 0))
+        }
+        return c
     }
 
     /// The draft's subject (model text from followup.json: shown only, kept short and on one line).
@@ -388,12 +540,28 @@ extension AppController {
     /// A call waiting for the owner: a notification with File to team / Keep private, and a card
     /// that stays on screen (the notification alone was easy to miss), also offering another type.
     func askWhere(_ dir: URL, remind: Bool = true) {
+        if remind {
+            let a = askInfo(dir)
+            if !PersonalRemarks.list(dir).isEmpty {
+                notify("You said something personal on this call", "Before it's shared: leave it out, share as is, or keep the call private? No answer in a day keeps it private.",
+                       subtitle: String(a.title.prefix(120)), category: "share-personal", dir: dir, id: Self.noteID("share", dir))
+            } else {
+                let why = a.unsure ? "\(AI.name) couldn't tell what kind of call this was\(a.guess.isEmpty ? "" : " (maybe \(a.guess))"). " : ""
+                notify("Where should this call go?", why + (a.line.isEmpty ? "" : a.line + " ") + "File to team or Keep private? No answer in a day keeps it private.",
+                       subtitle: String(a.title.prefix(120)), category: "share", dir: dir, id: Self.noteID("share", dir))
+            }
+            showQuestion(dir)
+        }
+        refreshIcon()
+    }
+
+    /// The question's card, also when its notification is clicked. Nothing for a call answered meanwhile.
+    func showQuestion(_ dir: URL) {
+        guard FileManager.default.fileExists(atPath: dir.appendingPathComponent(".asking").path) else { return }
         let a = askInfo(dir)
         let personal = PersonalRemarks.list(dir)
-        if remind, !personal.isEmpty {
-            notify("You said something personal on this call", "Before it's shared: leave it out, share as is, or keep the call private? No answer in a day keeps it private.",
-                   subtitle: String(a.title.prefix(120)), category: "share-personal", dir: dir, id: Self.noteID("share", dir))
-            askCards[dir.path]?.dismiss()
+        askCards[dir.path]?.dismiss()
+        if !personal.isEmpty {
             let type = (CallMarkers.json(dir.appendingPathComponent("ask.json"))["call_type"] as? String) ?? ""
             DispatchQueue.global(qos: .userInitiated).async {
                 // The places that ask every time for this type: answered on the same card.
@@ -403,22 +571,15 @@ extension AppController {
                     .filter { $0.range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression) != nil && seen.insert($0).inserted }
                 DispatchQueue.main.async { self.showPersonalCard(dir, a, personal, asks: asks) }
             }
-        } else if remind {
-            let why = a.unsure ? "\(AI.name) couldn't tell what kind of call this was\(a.guess.isEmpty ? "" : " (maybe \(a.guess))"). " : ""
-            notify("Where should this call go?", why + (a.line.isEmpty ? "" : a.line + " ") + "File to team or Keep private? No answer in a day keeps it private.",
-                   subtitle: String(a.title.prefix(120)), category: "share", dir: dir, id: Self.noteID("share", dir))
-            askCards[dir.path]?.dismiss()
-            if a.unsure, !a.guessType.isEmpty {
-                // Unsure of the type: the button names where the guess goes, worked out now.
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let goes = Self.placeWord(dir)
-                    DispatchQueue.main.async { self.showAskCard(dir, a, goes: goes) }
-                }
-            } else {
-                showAskCard(dir, a, goes: nil)
+        } else if a.unsure, !a.guessType.isEmpty {
+            // Unsure of the type: the button names where the guess goes, worked out now.
+            DispatchQueue.global(qos: .userInitiated).async {
+                let goes = Self.placeWord(dir)
+                DispatchQueue.main.async { self.showAskCard(dir, a, goes: goes) }
             }
+        } else {
+            showAskCard(dir, a, goes: nil)
         }
-        refreshIcon()
     }
 
     /// The card for a call that asks where it goes. `goes`: where its guessed type goes (placeWord).
@@ -427,6 +588,15 @@ extension AppController {
                              goes: String?) {
         guard FileManager.default.fileExists(atPath: dir.appendingPathComponent(".asking").path) else { return }
         askCards.removeValue(forKey: dir.path)?.dismiss()
+        let ref = CardRef()
+        let c = askContent(dir, a, goes: goes, ref: ref)
+        let card = PopupPanel.show(c, countdown: 3600)
+        ref.panel = card
+        askCards[dir.path] = card
+    }
+
+    private func askContent(_ dir: URL, _ a: (title: String, line: String, unsure: Bool, guess: String, guessType: String),
+                            goes: String?, ref: CardRef) -> CardContent {
         // What the recorder itself knows (when, how long, which app) beside the model's words.
         let facts = CallItem.item(dir).subtitle
         var c = CardContent(kind: .ask)
@@ -445,7 +615,7 @@ extension AppController {
             c.actions.append(CardAction(title: "It's \(a.guess)" + (goes.map { " (\($0))" } ?? "")) { [weak self] in
                 // Pressing it closes the card; if the change didn't go through, the question
                 // comes back, when the call still asks (a change that failed partway may have
-                // answered it). An "ask" type still needs Team or Private (exit 23, the card on Home).
+                // answered it). An "ask" type still needs Team or Private (exit 23, its own card).
                 self?.refile(dir, a.guessType, nil) { ok, _ in
                     guard !ok, FileManager.default.fileExists(atPath: dir.appendingPathComponent(".asking").path) else { return }
                     self?.askWhere(dir)
@@ -455,9 +625,12 @@ extension AppController {
             c.actions.append(CardAction(title: "File to team") { [weak self] in self?.decide(dir, "shared") })
         }
         c.actions.append(CardAction(title: "Keep private") { [weak self] in self?.decide(dir, "private") })
-        c.more = [CardAction(title: "Other type…") { [weak self] in self?.pickType(dir) }]
-        let card = PopupPanel.show(c, countdown: 3600)
-        askCards[dir.path] = card
+        // Another type: asked on this card; Cancel brings the question back.
+        c.more = [CardAction(title: "Other type", children: typeMenu(dir, except: a.unsure ? a.guessType : "", ref: ref, wait: 3600) { [weak self] in
+            guard let self, FileManager.default.fileExists(atPath: dir.appendingPathComponent(".asking").path) else { return nil }
+            return (self.askContent(dir, a, goes: goes, ref: ref), 3600)
+        })]
+        return c
     }
 
     /// The card for a call that may go where others read it with personal things the owner said:
@@ -619,7 +792,9 @@ extension AppController {
 
     /// pipeline/refile.py run: moves or trashes its Notion page, or files it again, so the call is
     /// where its new type goes. Never beside a filing of the same call (the folder lock, and here).
-    func refile(_ dir: URL, _ type: String, _ choice: String?, done: @escaping (Bool, String) -> Void) {
+    /// `card`: the card the change was made on, which says how it went: while it is still on screen the
+    /// notices go quietly into Notification Center.
+    func refile(_ dir: URL, _ type: String, _ choice: String?, card: PopupPanel? = nil, done: @escaping (Bool, String) -> Void) {
         guard !processor.holds(dir) else { done(false, "It is being filed right now: try again when it is done."); return }
         guard !refilesRunning.contains(dir.path) else { done(false, "Its type is being changed right now."); return }
         refilesRunning.insert(dir.path)
@@ -648,6 +823,7 @@ extension AppController {
                 if end?.isFailure ?? (rc != 1 && rc != -1) { Log.callError(dir, said) } else { Log.call(dir, said) }
                 self.refilesRunning.remove(dir.path)
                 let label = type.replacingOccurrences(of: "_", with: " ")
+                let quiet = card?.isShown == true
                 switch end {
                 case .notMoved?:
                     // The type changed here, but the Notion page isn't this Mac's to move: said
@@ -656,11 +832,12 @@ extension AppController {
                         self.processor.enqueue(dir)   // a destination failed: sent again later
                     }
                     let why = last.prefix(1).uppercased() + last.dropFirst()
-                    self.notify("Not moved in Notion", why, id: Self.noteID("filing", dir))
+                    self.notify("Not moved in Notion", why, about: dir, id: Self.noteID("filing", dir), quiet: quiet)
                     done(false, why)
                 case .needsChoice?:
-                    // This type asks where it goes: the confirm card on Home has Team and Private.
+                    // This type asks where it goes: its card has Team and Private.
                     self.clearNotification(Self.noteID("filing", dir))
+                    card?.dismiss()   // that card takes its place
                     self.confirmRefile(dir, type, nil)
                     done(true, "")
                 case .filed?, .deliveryFailed?:
@@ -668,17 +845,18 @@ extension AppController {
                     // Exit 0 with nothing done (it was already filed that way) is not a move.
                     let noChange = end == .filed && last.lowercased().hasPrefix("nothing to change")
                     let what = noChange ? "No change" : !placeOnly ? "Changed to \(label)" : choice == "private" ? "Made private" : "Moved to the team"
-                    self.notify(what, last.prefix(1).uppercased() + last.dropFirst() + ".", id: Self.noteID("filing", dir))
+                    let detail = last.prefix(1).uppercased() + last.dropFirst() + "."
+                    self.notify(what, detail, about: dir, id: Self.noteID("filing", dir), quiet: quiet)
                     self.askToSend(dir)   // a place the new type goes to may ask every time
-                    done(true, "")
+                    done(true, "\(what). \(detail)")
                 case .fileAgain?:
                     // Filed again from the start with this type (refile.py reset the folder). A
                     // question about it that was waiting is answered by this.
                     self.clearNotification(Self.noteID("share", dir))
                     self.clearNotification(Self.noteID("filing", dir))
-                    self.askCards.removeValue(forKey: dir.path)?.dismiss()
+                    if let asked = self.askCards.removeValue(forKey: dir.path), asked !== card { asked.dismiss() }
                     self.processor.enqueue(dir)
-                    done(true, "")
+                    done(true, "Filing it again as \(label). It takes a few minutes, and a card shows when it is done.")
                 case .partway?:
                     // refile.py itself failed while changing it, or the page's Type was set and the
                     // page then didn't move (its last line says which): the page or the folder may
@@ -686,7 +864,7 @@ extension AppController {
                     let why = last.isEmpty ? "Failed partway" : last.prefix(1).uppercased() + last.dropFirst()
                     self.notify("Couldn't change the call's type",
                                 why + ". Check the call in Notion and pipeline.log in the call's folder.",
-                                id: Self.noteID("filing", dir))
+                                about: dir, id: Self.noteID("filing", dir), quiet: quiet)
                     done(false, "Couldn't change it: " + why + " (check the call in Notion and pipeline.log in its folder)")
                 default:
                     var why = last.hasPrefix("not changed: ") ? String(last.dropFirst("not changed: ".count)) : last
@@ -697,7 +875,7 @@ extension AppController {
                     let clean = rc == 1 || end == .failed || end == .busy
                     self.notify("Couldn't change the call's type",
                                 why + (clean ? ". Nothing was changed." : ". It may have stopped part-way: check the call in Notion, and pipeline.log in the call's folder."),
-                                id: Self.noteID("filing", dir))
+                                about: dir, id: Self.noteID("filing", dir), quiet: quiet)
                     done(false, "Couldn't change it: " + why + (clean ? "" : " (check the call in Notion, and pipeline.log in its folder)"))
                 }
                 self.refreshIcon()
