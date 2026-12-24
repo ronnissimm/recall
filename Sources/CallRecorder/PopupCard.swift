@@ -78,6 +78,8 @@ struct CardContent {
         var symbol: String
         var text: String
         var tint: Color = .secondary
+        /// Lines shown at most; 0: all of it (a warning the owner decides on is never cut).
+        var lines = 3
     }
 
     var kind: Kind
@@ -133,8 +135,15 @@ private struct ChoicesView: View {
 
 struct CardAction {
     var title: String
-    var run: () -> Void
+    /// The card stays, and the action changes what it shows (Share with team… asks on the same card).
+    var staysOpen = false
+    /// In a menu: a submenu with these, instead of an action of its own.
+    var children: [CardAction] = []
+    var run: () -> Void = {}
 }
+
+/// The card an action belongs to, for actions made before their card is shown.
+final class CardRef { weak var panel: PopupPanel? }
 
 /// The card's state the view draws from; PopupPanel owns it and changes it.
 final class CardModel: ObservableObject {
@@ -252,7 +261,7 @@ struct CardView: View {
             if let ch = c.choices { ChoicesView(choices: ch) }
             ForEach(Array(c.notes.enumerated()), id: \.offset) { _, n in
                 Label {
-                    Text(n.text).font(.system(size: 11.5)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    Text(n.text).font(.system(size: 11.5)).lineLimit(n.lines > 0 ? n.lines : nil).fixedSize(horizontal: false, vertical: true)
                 } icon: {
                     Image(systemName: n.symbol).foregroundStyle(n.tint)
                 }
@@ -553,21 +562,29 @@ enum CardMenu {
     }
 
     static func pop(_ actions: [CardAction], then: @escaping (CardAction) -> Void) {
+        let menu = make(actions, then)
+        // After the click is over, so the same mouse-up doesn't close it again.
+        RunLoop.main.perform(inModes: [.common]) {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+    }
+
+    private static func make(_ actions: [CardAction], _ then: @escaping (CardAction) -> Void) -> NSMenu {
         let menu = NSMenu()
-        var targets: [Target] = []
         for a in actions {
+            if !a.children.isEmpty {
+                let item = NSMenuItem(title: a.title, action: nil, keyEquivalent: "")
+                item.submenu = make(a.children, then)
+                menu.addItem(item)
+                continue
+            }
             let t = Target(a, then)
-            targets.append(t)
             let item = NSMenuItem(title: a.title, action: #selector(Target.fire), keyEquivalent: "")
             item.target = t
             item.representedObject = t   // the menu keeps its target alive
             menu.addItem(item)
         }
-        // After the click is over, so the same mouse-up doesn't close it again.
-        RunLoop.main.perform(inModes: [.common]) {
-            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-            _ = targets
-        }
+        return menu
     }
 }
 
@@ -662,7 +679,7 @@ final class PopupPanel: NSPanel {
         }
         model.onAction = { [weak self] a in
             self?.touched = true
-            self?.dismiss()
+            if !a.staysOpen { self?.dismiss() }
             a.run()
         }
     }

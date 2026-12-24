@@ -75,7 +75,7 @@ struct MainView: View {
                 .sheet(isPresented: $model.suggestOpen) { SuggestSheet(model: model) }
             }
         }
-        // On the window, so Change type… from a card works on any page (also during the first run).
+        // On the window, so Change type… works on any page (also during the first run).
         .sheet(item: $model.refileAsk) { _ in RefileSheet(model: model) }
     }
 }
