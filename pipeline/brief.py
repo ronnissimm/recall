@@ -1651,6 +1651,7 @@ def ask_claude(claude, model, b, timeout=None):
     if tools or web:
         trace(tag + "lookups that ran: " + lookups_line(r.stdout))
         b["answered"] = tools_answered(r.stdout)   # for "Checked:"
+        b["called"] = tools_called(r.stdout)
     trace(f"{tag}{AI_NAME} run exited {r.returncode}{' (failed)' if failed else ''} after {time.monotonic() - began:.0f} s "
           f"({len(tools)} tool(s), web {'on' if web else 'off'}{', Chrome' if chrome else ''}; {len(answer or '')} characters back)")
     if r.returncode != 0 or failed or not answer:
@@ -1717,6 +1718,11 @@ def tools_answered(out):
             elif c.get("type") == "tool_result" and not c.get("is_error") and isinstance(c.get("tool_use_id"), str):
                 got.add(asked.get(c["tool_use_id"]))
     return {t for t in got if isinstance(t, str)}
+
+
+def tools_called(out):
+    """Whether a run called a lookup tool at all, whatever came back."""
+    return '"tool_use"' in (out or "") and bool(re.search(r'"name":\s*"mcp__', out))
 
 
 def lookups_line(out):
@@ -1909,9 +1915,10 @@ def main():
                 return "", False
             x = {**b, "web": False, "chrome": False, **r}
             got = run(x, 100, keep=105)
-            if got[1] and x.get("answered") is not None and not x["answered"] & set(x["tools"]):
-                # Now and then a run answers without calling (or loading) any tool: once more.
-                trace(f"{x.get('tag', '')}no lookup answered: once more")
+            if got[1] and x.get("answered") is not None and not x.get("called"):
+                # Now and then a run answers without calling (or loading) any tool: once more. Not when
+                # its calls failed: a server that is down or over its limit isn't asked again.
+                trace(f"{x.get('tag', '')}no lookup was made: once more")
                 again = {**x, "user": x["user"] + "\n\nYou have the tools named above. Load them if they aren't loaded yet, and call them before you answer."}
                 more = run(again, 100, keep=105)
                 if more[1]:
@@ -1937,14 +1944,14 @@ def main():
                 trace("lookups: " + (f"{len(got[1])} fact(s) back" if got else "nothing readable back"))
             final = final_run(b, *(got or (b["people"], [])), owner, messages or [])
             title, b["sources"] = card_title(final["people"], inp), final["sources"]
-            read = set()   # what the runs that worked looked in
+            used = set()   # the tools of the runs that worked, less any that never answered
             for k, worked in (("research", got is not None), ("chats", messages is not None)):
                 if b.get(k) and worked:
-                    # A tool that never answered (its server was down, or the run didn't call it) wasn't looked in.
-                    ts = b[k]["tools"] if answered.get(k) is None else [t for t in b[k]["tools"] if t in answered[k]]
-                    read |= set(lookup_names(set(ts) - set(NOTION_TOOLS) - set(EMAIL_TOOLS)))
-                    read |= {x for x, own in (("Notion", NOTION_TOOLS), ("email", EMAIL_TOOLS)) if set(own) & set(ts)}
-            b["sources"] = unchecked(b["sources"], [x for x in b.get("lookups") or [] if x not in read])
+                    used |= {t for t in b[k]["tools"] if answered.get(k) is None or t in answered[k]}
+            read = [x for x, own in (("Notion", NOTION_TOOLS), ("email", EMAIL_TOOLS)) if set(own) & used]
+            read += lookup_names(used - set(NOTION_TOOLS) - set(EMAIL_TOOLS))
+            rest = unchecked(b["sources"], b.get("lookups") or [])
+            b["sources"] = [x for x in rest if x not in WEB] + read + [x for x in rest if x in WEB]
             answer, ok = run(final, (75 + (CHROME_SECONDS if final["chrome"] else 0)) if final["web"] else 45,
                              keep=45 if final["web"] else 0)
             if not ok and final["web"] and not signed_out(answer):

@@ -1096,6 +1096,12 @@ def test_a_lookups_run_that_looked_nothing_up_is_run_once_more(tmp_path):
         got = run_brief(tmp_path, claude, c)
         assert got["answer"] == want and ("crm" in got["sources"]) == checked
         assert len(log.read_text().splitlines()) == 3   # twice, never a third time, then the brief
+    # Its calls failed (the server is down): not asked again, and not named as looked in.
+    (tmp_path / "down").write_text("\n".join([use, back.replace('"content": "x"', '"content": "x", "is_error": true'), result('{"people": [], "facts": []}')]))
+    claude, log = fake_claude(tmp_path, f"case \"$*\" in *'Reply with JSON only'*) cat {tmp_path / 'down'};; *) echo brief;; esac\n")
+    log.write_text("")
+    assert "crm" not in run_brief(tmp_path, claude, c)["sources"]
+    assert len(log.read_text().splitlines()) == 2
 
 
 def test_an_unknown_title_goes_with_its_adjective():
