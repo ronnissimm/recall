@@ -196,12 +196,13 @@ def refile_settings(py, guard):
     """The re-file session (refile.py): it moves or trashes one page and sets that page's type
     property, so it gets those Notion tools and nothing else, every one of them through the guard
     (which lets an update set only the type property). It never reads the call's files: it runs in
-    an empty folder of its own."""
+    an empty folder of its own. ToolSearch only loads those tools (Claude Code may list a
+    connector's tools by name alone, or connect it after the first turn)."""
     hook = [{"type": "command", "command": f"{shlex.quote(py)} {shlex.quote(guard)}", "timeout": HOOK_TIMEOUT}]
     return {
         "permissions": {
             "allow": [N + t for t in REFILE_TOOLS],
-            "deny": [*DENY_TOOLS, "Read", "Edit", "Write", "Glob", "Grep", "ToolSearch", G.rstrip("_"),
+            "deny": [*DENY_TOOLS, "Read", "Edit", "Write", "Glob", "Grep", G.rstrip("_"),
                      *[N + t for t in (*NOTION_TOOLS, UPLOAD_TOOL) if t not in REFILE_TOOLS]],
         },
         "hooks": {

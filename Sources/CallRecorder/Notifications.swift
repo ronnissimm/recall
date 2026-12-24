@@ -77,6 +77,25 @@ extension AppController {
             await MainActor.run { self.makePrivate(dir) }
             return
         }
+        if response.actionIdentifier == "refile-share",
+           let path = response.notification.request.content.userInfo["dir"] as? String {
+            // "Share with team…" on a privately filed call's notice: asked on a card first.
+            await MainActor.run { self.confirmRefile(URL(fileURLWithPath: path, isDirectory: true), nil, "shared") }
+            return
+        }
+        if response.actionIdentifier == "file-again",
+           let path = response.notification.request.content.userInfo["dir"] as? String {
+            let dir = URL(fileURLWithPath: path, isDirectory: true)
+            await MainActor.run {
+                // Filed (or asking where it goes) meanwhile, by its own retry: nothing to do.
+                let settled = [".filed", ".asking", ".skipped", ".merged"].contains {
+                    FileManager.default.fileExists(atPath: dir.appendingPathComponent($0).path)
+                }
+                guard !settled, !self.processor.holds(dir) else { return }
+                self.retry(dir: dir)
+            }
+            return
+        }
         if response.notification.request.content.categoryIdentifier == "send",
            let path = response.notification.request.content.userInfo["dir"] as? String {
             // Clicked "Send this call?": the card again, so it can be answered.
@@ -84,7 +103,10 @@ extension AppController {
             return
         }
         if ["share", "share-personal"].contains(response.notification.request.content.categoryIdentifier) {
-            await MainActor.run { self.showMenuAtPointer() }   // clicked the banner itself: the menu has the choice
+            // Clicked the banner itself: the question's card (again, when it was closed).
+            if let path = response.notification.request.content.userInfo["dir"] as? String {
+                await MainActor.run { self.showQuestion(URL(fileURLWithPath: path, isDirectory: true)) }
+            }
             return
         }
         if response.actionIdentifier == "explain" {
