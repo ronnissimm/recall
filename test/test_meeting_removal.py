@@ -220,7 +220,10 @@ def test_a_recording_cut_off_by_a_crash(call):
     (call / ".recorded").unlink()
     assert "still being recorded" in removal.main([call, WHOLE])["error"]
     for p in call.rglob("*"):
-        os.utime(p, (time.time() - 600,) * 2)
+        if p.name != "meta.json":
+            os.utime(p, (time.time() - 600,) * 2)
+    assert "still being recorded" in removal.main([call, WHOLE])["error"]
+    os.utime(call / "meta.json", (time.time() - 600,) * 2)
     delete(call)
     assert not call.exists()
 
@@ -325,7 +328,7 @@ def test_a_redo_copy_goes_with_the_notes(call, tmp_path, monkeypatch):
         (tmp_path / "support" / "redo" / n / "frames").mkdir(parents=True)
     delete(call, "media")
     assert (tmp_path / "support" / "redo" / call.name).exists()
-    delete(call, "summary")
+    assert "Redo with another AI" in " ".join(delete(call, "summary")["lines"])
     assert os.listdir(tmp_path / "support" / "redo") == ["2026-01-02_1000_Zoom"]
 
 

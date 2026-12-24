@@ -256,7 +256,11 @@ def _check(head, choices):
             raise Refused("You rejoined this meeting: wait until that part is filed with it.")
     if "forget" in choices:
         # Cut off by a crash (no .recorded) it can go too, but not while it is being recorded.
-        newest = max((head.items[p][4] for p in files if category(p, {"media"}) == "media"), default=0) / 1e9
+        # Its details count too: right at the start there is no audio file yet. Not after a deletion
+        # that was cut off, which is finished here.
+        left = any(LEFT.fullmatch(p) for p in files)
+        newest = max((head.items[p][4] for p in files
+                      if category(p, {"media"}) == "media" or (p == "meta.json" and not left)), default=0) / 1e9
         if ".recorded" not in files and time.time() - newest < STILL_WRITING:
             raise Refused("This call was still being recorded a moment ago. Try again in two minutes.")
         return
@@ -299,6 +303,8 @@ def _lines(folders, choices, saved, done):
         if key in choices:
             n = found.count(key) + (sum(p.endswith(".md") for p in saved) if key == "brief" else 0)
             lines.append(f"{label}: {n} file{'' if n == 1 else 's'}")
+    if any(os.path.dirname(p) == redo.root() for p in saved):
+        lines.append("The copy that an unfinished Redo with another AI was working on.")
     if "left" in found:
         lines.append(f"Left over from a deletion that didn't finish: {found.count('left')} files")
     lines.append("The call stays in the list, with its title and where it was filed. Its logs may contain excerpts.")
