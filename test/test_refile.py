@@ -938,6 +938,8 @@ def test_a_session_that_never_reached_notion_is_run_again(rf, conf, tmp_path, fa
     assert json.load(open(os.path.join(d, "result.json")))["destination"] == "private"
     # Claude Code is told to wait for its connectors before the first turn.
     assert "MCP_CONNECTION_NONBLOCKING=0" in (tmp_path / "env").read_text()
+    # A long page reaches the guard whole, not saved to a file.
+    assert "MAX_MCP_OUTPUT_TOKENS=100000" in (tmp_path / "env").read_text()
 
 
 def test_notion_never_reached_is_said_as_that(rf, conf, tmp_path, fake_claude, monkeypatch, capsys):
@@ -956,6 +958,15 @@ def test_a_page_that_was_read_and_refused_is_not_tried_again(rf, conf, tmp_path,
     fake_claude(move_steps(id_line(999999)))
     assert rf.run(conf, d, "investor") == rf.EXIT_NOTION
     assert tries() == 1
+
+
+def test_a_page_notion_answered_about_but_could_not_open_is_not_tried_again(rf, conf, tmp_path, fake_claude, monkeypatch, capsys):
+    tries = slow_notion(rf, monkeypatch, tmp_path, fake_claude, 0)
+    d = call(tmp_path, filed())
+    fake_claude([{"tool": "notion-fetch", "input": {"id": PAGE}, "response": [{"type": "text", "text": "Could not find page"}]}])
+    assert rf.run(conf, d, "personal") == rf.EXIT_NOTION
+    assert tries() == 1
+    assert "the page couldn't be read in one of your call databases" in capsys.readouterr().out
 
 
 def test_the_session_can_load_its_tools_and_only_those():

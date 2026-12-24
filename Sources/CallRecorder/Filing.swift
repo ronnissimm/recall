@@ -151,11 +151,12 @@ extension AppController {
         let types = chips.canChangeType ? typeMenu(dir, except: type, ref: ref, wait: 120, back: back) : []
         let move: CardAction? = switch chips.move {
         case .makePrivate?: CardAction(title: "Make private", staysOpen: true) { [weak self] in
-            self?.runChange(dir, type, "private", ref: ref, wait: 120, back: back)
+            // Its type as it is now: it may have been changed on Home meanwhile.
+            self?.runChange(dir, CallItem.item(dir).callType, "private", ref: ref, wait: 120, back: back)
         }
         // Sharing is the direction that can't be taken back: asked first, on the same card.
         case .share?: CardAction(title: "Share with team…", staysOpen: true) { [weak self] in
-            self?.askChange(dir, type, "shared", ref: ref, wait: 120, back: back)
+            self?.askChange(dir, CallItem.item(dir).callType, "shared", ref: ref, wait: 120, back: back)
         }
         case nil: nil
         }
@@ -342,7 +343,8 @@ extension AppController {
         refile(dir, type, choice, card: panel) { [weak self] ok, line in
             guard let self, panel.isShown else { return }
             if ok {
-                if var (now, secs) = self.readyAgain(dir, ref) {
+                if let (filed, secs) = self.readyAgain(dir, ref) {
+                    var now = filed
                     if !line.isEmpty { now.notes.insert(.init(symbol: "checkmark.circle.fill", text: line, tint: .green), at: 0) }
                     panel.update(now, countdown: secs)
                 } else if line.isEmpty {
@@ -356,14 +358,15 @@ extension AppController {
                 return
             }
             var p = CardContent(kind: .problem)
-            p.eyebrow = "The change didn't go through"
+            // The type did change here, only the page didn't move (refile.py, exit 22).
+            p.eyebrow = line.hasPrefix("Type changed, but") ? "Not moved in Notion" : "The change didn't go through"
             p.title = String(name.prefix(200))
             p.body = line
             // Try again looks at the call as it is now first, then asks.
             p.actions = [CardAction(title: "Try again", staysOpen: true) { [weak self] in
                 self?.askChange(dir, type, choice, ref: ref, wait: wait, back: back)
             }, CardAction(title: "Back", staysOpen: true) { Self.showBack(ref, back) }]
-            panel.update(p, countdown: max(wait, 300))
+            panel.update(p, countdown: nil, working: false)   // stays until closed: its notice was a quiet one
         }
     }
 
@@ -834,6 +837,7 @@ extension AppController {
                 case .needsChoice?:
                     // This type asks where it goes: its card has Team and Private.
                     self.clearNotification(Self.noteID("filing", dir))
+                    card?.dismiss()   // that card takes its place
                     self.confirmRefile(dir, type, nil)
                     done(true, "")
                 case .filed?, .deliveryFailed?:

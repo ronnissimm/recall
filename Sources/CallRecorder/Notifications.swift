@@ -87,8 +87,11 @@ extension AppController {
            let path = response.notification.request.content.userInfo["dir"] as? String {
             let dir = URL(fileURLWithPath: path, isDirectory: true)
             await MainActor.run {
-                // Filed meanwhile by its own retry: nothing to do.
-                guard !FileManager.default.fileExists(atPath: dir.appendingPathComponent(".filed").path), !self.processor.holds(dir) else { return }
+                // Filed (or asking where it goes) meanwhile, by its own retry: nothing to do.
+                let settled = [".filed", ".asking", ".skipped", ".merged"].contains {
+                    FileManager.default.fileExists(atPath: dir.appendingPathComponent($0).path)
+                }
+                guard !settled, !self.processor.holds(dir) else { return }
                 self.retry(dir: dir)
             }
             return

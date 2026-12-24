@@ -76,6 +76,9 @@ SESSION_LIMIT = 600
 # Claude Code starts a headless session's first turn without waiting for the claude.ai connectors
 # (and says "the Notion tools aren't available" 3 s in). These make it wait for them, 15 s at most.
 MCP_WAIT = {"MCP_CONNECTION_NONBLOCKING": "0", "MCP_CONNECT_TIMEOUT_MS": "15000", "CLAUDE_CODE_MCP_STARTUP_WAIT_MS": "15000"}
+# A long call's page (50,000 characters and more) is over Claude Code's usual limit for one tool
+# result: it saves it to a file instead, and the guard never sees where the page is or its ID line.
+MCP_OUTPUT = {"MAX_MCP_OUTPUT_TOKENS": "100000"}
 TRIES = 3   # sessions at most, while none of them read anything in Notion
 RETRY_PAUSE = 3   # seconds between them
 NOT_REACHED = "Notion couldn't be reached from this Mac just now"
@@ -591,7 +594,7 @@ def _notion_change(c, d, p, r, pid=None):
         return "", f"couldn't prepare a folder to work in ({type(e).__name__})"
     # The same lighter model the filing session runs on (cfg.filing_model: "filingModel").
     model = cfg.filing_model(c)
-    env = {**os.environ, **MCP_WAIT, "CALLREC_GUARD_FILE": files["pages.json"], "CALLREC_SCOPE_FILE": files["scope.json"],
+    env = {**os.environ, **MCP_WAIT, **MCP_OUTPUT, "CALLREC_GUARD_FILE": files["pages.json"], "CALLREC_SCOPE_FILE": files["scope.json"],
            "CALLREC_ROLE": "refile", "PATH": os.path.dirname(claude) + ":" + os.environ.get("PATH", "")}
     env.pop("CALLREC_VOICE_FILE", None)
     env.pop("CALLREC_CALL_DIR", None)
@@ -624,9 +627,11 @@ def _notion_change(c, d, p, r, pid=None):
                 pass
         # What the guard saw is the answer, also after a timeout: a move may have happened.
         import notion_guard
-        lists = notion_guard.read_state(files["pages.json"]) or {}   # read as the guard writes it
+        lists = notion_guard.read_state(files["pages.json"])   # read as the guard writes it
+        fetched = lists is not None   # the guard writes it after any fetch of the page, whatever it found
+        lists = lists or {}
         if pid not in lists.get("refile_ok", set()):
-            if not late and not any(lists.values()):
+            if not late and not fetched:
                 return "", NOT_REACHED
             if pid in lists.get("legacy", set()):
                 return "", ("its Notion page was filed by an older version of the recorder (its ID line has no Mac "
