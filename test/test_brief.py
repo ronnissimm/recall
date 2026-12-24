@@ -1036,6 +1036,32 @@ def test_booking_linkedin_messages_and_filed_calls_are_looked_up(tmp_path):
     assert not any(t.endswith("get_booking") for t in tools)
 
 
+def test_chats_get_a_step_of_their_own(tmp_path):
+    people = [{"name": "Sam Park", "email": "sam@theirs.com"}]
+
+    def step(*tools):
+        c = config(tmp_path, briefTools=[f"mcp__archive__{t}" for t in tools], webLookup=False)
+        return next((i for i in brief.lookups(c, people, {}, "Dana")[2] if "chats and messages with each guest" in i), "")
+    got = step("find_people", "get_relationship", "search_history", "get_whatsapp_conversation", "get_linkedin_conversation",
+               "get_call_history", "get_travel_history")
+    assert all(f"`mcp__archive__{t}`" in got for t in ("get_relationship", "search_history", "get_whatsapp_conversation"))
+    assert not any(t in got for t in ("linkedin", "call_history", "travel", "find_people"))
+    assert step("search_messages") and step("read_chat") and step("slack_search_public")
+    # Nothing that reads a chat: no step (LinkedIn has its own; a context tool or mail alone isn't one).
+    assert not step("get_linkedin_conversation") and not step("get_person_context", "get_relationship")
+    assert brief.chat_tools(["mcp__claude_ai_Outlook__search_messages"]) == []
+    assert not step("search_email_messages", "find_context", "search_contacts")
+
+
+def test_what_messages_said_is_kept_apart_from_the_facts():
+    people = [{"name": "Sam Park", "email": "sam@theirs.com"}]
+    _, facts = brief.research_found(json.dumps({"people": [], "facts": [f"fact {n}" for n in range(20)],
+                                                "messages": ["9 Dec, WhatsApp: " + "x" * 600, 7, ""] + [f"m{n}" for n in range(20)]}), people)
+    assert facts[:12] == [f"fact {n}" for n in range(12)]   # facts never crowd the messages out
+    assert facts[12].startswith("9 Dec, WhatsApp: ") and 300 < len(facts[12]) <= 401 and len(facts) == 22
+    assert brief.research_found('{"people": [], "facts": ["a"], "messages": "no"}', people)[1] == ["a"]
+
+
 def test_the_booking_time_zone_and_the_lookups_give_a_place_for_the_search(tmp_path):
     assert brief.booked_place({"invite": "Invitee timezone: America/Toronto Who: ..."}) == "Toronto"
     assert brief.booked_place({"invite": "Asia/Kolkata"}) == ""   # only where it says it is a time zone
