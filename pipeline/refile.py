@@ -329,6 +329,16 @@ def plan(c, d, t, choice=None):
                 # Written again in place: what the owner added or changed in that note goes.
                 lines.append(f"Its note in {n} is written again with the new type: anything you added or "
                              "changed in that note is lost.")
+    # The owner deleted its transcript or notes (meeting_removal.py): there is nothing to file it from
+    # again, and a note written again elsewhere would lose what it says now.
+    gone = util.deleted_data(d)
+    if gone and (out["action"] == "file" or (out["action"] != "none" and dests)):
+        out["action"] = "none"
+        out["error"] = "you deleted its transcript or notes from this Mac, so it can't be filed or sent again"
+        return out
+    if "summary" in gone and out["action"] == "trash":
+        lines = ["Its Notion page goes to the Notion trash (you can restore it there for 30 days). You deleted "
+                 "the notes on this Mac, so that page is the only copy."]
     out["lines"] = lines
     out["ok"] = True
     return out

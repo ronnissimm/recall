@@ -133,11 +133,13 @@ struct AllCallsView: View {
     @State private var generation = 0
     @State private var refreshing = false
     @State private var asking: AskScope?
+    @State private var removing: CallItem?
+    @State private var deletions = 0
 
     /// What makes the whole list read again: a call added or one of Home's newest changing, a type
     /// or place change starting or ending, another recordings folder. Older rows on screen are read
     /// again at each refresh of the window (refreshVisible), so their buttons stay true.
-    private struct Reload: Equatable { let calls: [String]; let refiling: Set<URL>; let folder: URL }
+    private struct Reload: Equatable { let calls: [String]; let refiling: Set<URL>; let folder: URL; let deletions: Int }
     /// Home's newest calls by what search reads of them (a call filed gets its title and type),
     /// not by what changes all the time while one is filed (its token count).
     private var newest: [String] { model.calls.map { "\($0.id.path)|\($0.title)|\($0.callType)|\($0.state)" } }
@@ -188,7 +190,7 @@ struct AllCallsView: View {
                         let page = Array(found.prefix(shown))
                         ForEach(page) { e in
                             VStack(alignment: .leading, spacing: 0) {
-                                CallRow(call: e.call, model: model)
+                                CallRow(call: e.call, model: model, removing: $removing)
                                 let why = CallSearch.reason(e, query: query)
                                 if !why.isEmpty {
                                     Text(verbatim: why).font(.callout).foregroundStyle(.secondary).lineLimit(2)
@@ -214,7 +216,15 @@ struct AllCallsView: View {
         .onReceive(model.refreshed) { refreshVisible() }
         .onDisappear { model.watchedCalls = [] }
         .sheet(item: $asking) { AskSheet(model: model, scope: $0) }
-        .task(id: Reload(calls: newest, refiling: model.refiling.union(model.refilingElsewhere), folder: model.folder)) {
+        .sheet(item: $removing) { RemovalSheet(call: $0) }
+        .onReceive(NotificationCenter.default.publisher(for: DeletionBridge.completed)) { _ in
+            generation += 1
+            entries = nil
+            deletions += 1
+            model.refresh()
+        }
+        .task(id: Reload(calls: newest, refiling: model.refiling.union(model.refilingElsewhere),
+                         folder: model.folder, deletions: deletions)) {
             // Read off the main thread (a folder with years of calls); the list shown stays until
             // then, and a read that is no longer wanted (the folder changed again) stops early.
             let root = model.folder

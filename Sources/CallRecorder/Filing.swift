@@ -509,6 +509,13 @@ extension AppController {
         return notionHosts.contains(h) || h.range(of: #"^[a-z0-9][a-z0-9-]*\.notion\.site$"#, options: .regularExpression) != nil
     }
 
+    /// The cards asking about a call that is gone (DeletionBridge).
+    func dismissCards(ofDeleted dir: URL) {
+        guard Processor.gone(dir) else { return }
+        for k in askCards.keys where URL(fileURLWithPath: k).lastPathComponent == dir.lastPathComponent { askCards.removeValue(forKey: k)?.dismiss() }
+        for k in sendCards.keys where URL(fileURLWithPath: k).lastPathComponent == dir.lastPathComponent { sendCards.removeValue(forKey: k)?.dismiss() }
+    }
+
     // MARK: where a call goes, when its type is set to "ask"
     func askingCalls() -> [URL] {
         let fm = FileManager.default

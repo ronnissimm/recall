@@ -4,6 +4,8 @@ import SwiftUI
 struct HomeView: View {
     @ObservedObject var model: MainModel
 
+    @State private var removing: CallItem?
+
     private var line: String {
         if model.now.recording { return "Tell people you are recording. Live keys work now." }
         if model.now.paused { return "Calls aren't recorded until you resume." }
@@ -60,13 +62,17 @@ struct HomeView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(model.calls) { c in
-                        CallRow(call: c, model: model)
+                        CallRow(call: c, model: model, removing: $removing)
                         if c.id != model.calls.last?.id { Divider() }
                     }
                 }
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: .separatorColor).opacity(0.6)))
             }
+        }
+        .sheet(item: $removing) { RemovalSheet(call: $0) }
+        .onReceive(NotificationCenter.default.publisher(for: DeletionBridge.completed)) { _ in
+            model.refresh()
         }
     }
 }
@@ -135,6 +141,7 @@ struct RefileSheet: View {
 struct CallRow: View {
     let call: CallItem
     @ObservedObject var model: MainModel
+    @Binding var removing: CallItem?
     @State private var fixingNames = false
     @State private var rerunning = false
 
@@ -333,6 +340,10 @@ struct CallRow: View {
                         if canMakePrivate { Button { model.askRefile(call, call.callType, choice: "private") } label: { Text(verbatim: "File “\(kind)” privately") } }
                     }
                 }
+                Divider()
+                Button("Delete call data…", role: .destructive) { removing = call }
+                    .disabled(changing || model.actions.isFiling(call.id)
+                              || [.recording, .filing, .waitingPart, .waitingOther].contains(call.state))
             } label: {
                 Image(systemName: "ellipsis.circle")
             }

@@ -22,6 +22,12 @@ extension AppController {
                   var m = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let s = m["startedAt"] as? String,
                   let started = ISO8601DateFormatter().date(from: s) else { continue }
+            // The owner was deleting it when that was cut off (meeting_removal.py): never filed again.
+            // It stays on Home as interrupted, to delete once more.
+            if ((try? fm.contentsOfDirectory(atPath: d.path)) ?? []).contains(where: { $0.hasPrefix(".removing-") }) {
+                Log.call(d, "a deletion of this call didn't finish; not recovering it")
+                continue
+            }
             // A trim of the end the app didn't get to finish (TailTrim): its half-written copy.
             for f in (try? fm.contentsOfDirectory(atPath: d.path)) ?? [] where f.hasPrefix(".trim-") {
                 try? fm.removeItem(at: d.appendingPathComponent(f))
