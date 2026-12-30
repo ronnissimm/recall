@@ -291,7 +291,7 @@ extension AppController {
                 LateGuest.shows(p, lines, title: title, others: all.filter { $0 != p })
             }
             let seen = Set(guests.filter(onScreen).map(\.email)), mate = mates.contains(where: onScreen)
-            await MainActor.run {
+            await MainActor.run { [weak self] in
                 guard let self, self.lateGuest === w else { return }
                 w.checking = false
                 w.looked = w.looked || read
