@@ -7,7 +7,10 @@ nothing else:
 - `navigate`, in a tab given by id, only to LinkedIn's people search with keywords that
   search_guard.py would let through (the names, companies and email domains in call.json), or to
   https://www.linkedin.com/in/<profile> when that address holds a word of a guest's name; one search and one profile a guest, at most MOST_PROFILES;
-- `get_page_text` and `tabs_close_mcp` only on a tab it navigated.
+- `get_page_text` and `tabs_close_mcp` only on a tab it navigated;
+- `list_connected_browsers`, and `select_browser` with the browser chosen here, whichever one the
+  model names (pick_browser): with several connected, Chrome opens nothing until one is selected,
+  and a brief has nobody to ask.
 `navigate` works only in a tab the extension handed this brief (tabs_create_mcp, or tabs_context_mcp
 when its group holds just the one tab it made): run with --post as a PostToolUse hook, this records those tab ids, and
 saves the text the brief read on a guest's own profile page (not a search) in the LinkedIn cache (CALLREC_LINKEDIN_CACHE, one
@@ -132,6 +135,15 @@ def check(ev, d, count_file=None):
         return None, {"createIfEmpty": True}
     if tool == "tabs_create_mcp":
         return None, {}
+    if tool == "list_connected_browsers":
+        return None, {}
+    if tool == "select_browser":
+        chosen = [x[len("browser:"):] for x in read_state(count_file) if x.startswith("browser:")] if count_file else []
+        if not chosen:
+            return "Blocked: call list_connected_browsers first (and only a browser on this kind of computer is used).", None
+        if any(x.startswith("made:") for x in read_state(count_file)):   # its tab ids belong to the browser in use
+            return "Blocked: a browser is in use already; go on in the tab you made.", None
+        return None, {"deviceId": chosen[-1]}
     if tool in ("get_page_text", "tabs_close_mcp"):
         tab = inp.get("tabId")
         if not is_tab(tab) or not count_file or f"tab:{tab}" not in read_state(count_file):
@@ -180,7 +192,7 @@ def check(ev, d, count_file=None):
         fcntl.flock(f, fcntl.LOCK_EX)
         f.seek(0)
         seen = [x for x in f.read().split() if x]
-        kind = [x for x in seen if not x.startswith(("tab:", "made:", "for:")) and x.startswith("search:") == key.startswith("search:")]
+        kind = [x for x in seen if not x.startswith(("tab:", "made:", "for:", "browser:")) and x.startswith("search:") == key.startswith("search:")]
         if key not in seen:
             if len(kind) >= most:
                 return f"Blocked: this brief already opened {len(kind)} of these, one a guest.", None
@@ -218,6 +230,11 @@ def post(ev, count_file, cache_dir):
         with open(count_file, "a") as f:
             for i in ids:
                 f.write(f"made:{i}\n")
+    elif tool == "list_connected_browsers":
+        chosen = pick_browser(ev.get("tool_response"))
+        if chosen:
+            with open(count_file, "a") as f:
+                f.write(f"browser:{chosen}\n")
     elif tool == "get_page_text" and cache_dir:
         tab = (ev.get("tool_input") or {}).get("tabId")
         last = [x.split(":") for x in read_state(count_file) if x.startswith(f"for:{tab}:")]
@@ -240,6 +257,26 @@ WALL = re.compile(r"authwall|sign in to view|join linkedin|page not found|this p
 def first_text(resp):
     t = texts(resp)
     return t[0] if t else ""
+
+
+OS_NAME = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
+
+
+def pick_browser(resp):
+    """The connected browser the brief uses: on this kind of computer only, the one that connected
+    last (the likeliest to be open now; the list doesn't say which computer each is on). "" when there
+    is none or the list can't be read."""
+    try:
+        found = json.loads(first_text(resp))
+    except ValueError:
+        return ""
+    found = [b for b in found if isinstance(b, dict) and isinstance(b.get("deviceId"), str)
+             and re.fullmatch(r"[A-Za-z0-9-]{8,64}", b["deviceId"]) and str(b.get("osPlatform")).lower() == OS_NAME] if isinstance(found, list) else []
+
+    def order(b):
+        at = b.get("connectedAt")
+        return (at, "") if isinstance(at, (int, float)) else (0, str(at or ""))   # a number, or a written date
+    return max(found, key=order)["deviceId"] if found else ""
 
 
 def made_tabs(tool, resp):
