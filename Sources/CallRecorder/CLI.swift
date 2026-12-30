@@ -278,6 +278,16 @@ enum CardDemo {
         rec.body = "Call Recorder asks before recording WhatsApp calls. Nothing is recorded unless you choose Record."
         rec.actions = [CardAction(title: "Record", run: none), CardAction(title: "Skip", run: none)]
         out.append(("record", Sample(content: rec, countdown: nil, working: false)))
+        let guests = [LateGuest.Person(name: "Dana Levi", email: "dana@northwind.example"), .init(name: "Omer Katz", email: "omer@northwind.example")]
+        let text = LateGuestCard.message.replacingOccurrences(of: "{owner}", with: "Sam")
+        for (name, who, names, send) in [("late-send", 1, "Dana", true), ("late-draft", 2, "Dana and Omer", false)] {
+            let some = Array(guests.prefix(who))
+            var late = LateGuest.card(some, email: .init(to: some.map(\.email), subject: "Are you still joining? Northwind intro",
+                                                         body: text.replacingOccurrences(of: "{names}", with: names), send: send),
+                                      start: Date(timeIntervalSince1970: 1_797_260_400))
+            late.actions = send ? [CardAction(title: "Send email", run: none), CardAction(title: "Edit first", run: none)] : [CardAction(title: "Open draft", run: none)]
+            out.append((name, Sample(content: late, countdown: 300)))
+        }
         return out
     }
 }

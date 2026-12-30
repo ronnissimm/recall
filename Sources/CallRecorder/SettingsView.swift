@@ -779,6 +779,7 @@ struct RecordingSettings: View {
                 Divider()
                 LiveKeysRows(model: model)
             }
+            LateGuestCard()
             WordsCard(model: model)
         }
     }

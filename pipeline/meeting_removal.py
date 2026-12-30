@@ -48,7 +48,7 @@ TRANSCRIPT = {"transcript.json", "transcript.md", "transcript.txt", ".transcript
               ".voices.json", "audio_analysis.md", ".trim.json"}
 SUMMARY = {"summary.md", "notes.json", "feedback.md", "moments.json", "followup.json", "call.json", "personal.json", ".personal-remarks.json", "ask.json", "analysis_output.json",
            "claude_output.json", "analysis/done.json", "earlier.md", "linkedin-matches.json",
-           ".gmail-draft.json"}
+           ".gmail-draft.json", ".late-guest.json"}
 AUDIO = re.compile(r"[.]?(?:mic|system)(?:[-.](?:part)?[0-9]+|[.](?:16k|feat))?[.](?:wav|m4a)")
 TEMP = r"[.]tmp[0-9]+[.][a-f0-9]{16}"
 FRAME = r"(?:who-(?:speaker-|(?:speaker-)?in-the-room-)(?:[0-9]+-)?)?(?:[0-9]+-)?[0-9]{2}-[0-9]{2}[.]jpg"

@@ -29,10 +29,16 @@ final class ConnectorCalendar {
         let response: String
         let attendees: [[String: String]]
         let attendeeIsMe: [Bool]
+        /// The addresses of those who said no.
+        var declined: Set<String> = []
 
         /// The invite's people as eventNow and the brief take them.
         var people: [[String: Any]] {
-            zip(attendees, attendeeIsMe).map { ["name": $0["name"] ?? "", "email": $0["email"] ?? "", "me": $1] }
+            zip(attendees, attendeeIsMe).map { a, me in
+                var row: [String: Any] = ["name": a["name"] ?? "", "email": a["email"] ?? "", "me": me]
+                if let mail = a["email"], declined.contains(mail) { row["declined"] = true }
+                return row
+            }
         }
         var status: EKParticipantStatus? {
             switch response {
@@ -96,7 +102,8 @@ final class ConnectorCalendar {
                          response: (e["response"] as? String) ?? "",
                          attendees: people.map { ["name": String((($0["name"] as? String) ?? "").prefix(80)),
                                                   "email": String((($0["email"] as? String) ?? "").prefix(120))] },
-                         attendeeIsMe: people.map { $0["me"] as? Bool == true })
+                         attendeeIsMe: people.map { $0["me"] as? Bool == true },
+                         declined: Set(people.filter { $0["declined"] as? Bool == true }.compactMap { ($0["email"] as? String).map { String($0.prefix(120)) } }))
         }
         return (Date(timeIntervalSince1970: fetched), events)
     }
@@ -488,7 +495,7 @@ final class ConnectorCalendar {
         else { return nil }
         return MeetingJoin.EventNow(key: e.key, end: e.end, title: e.title, attendees: e.people, history: [],
                                     linked: MeetingLink.find(in: e.texts) != nil, ids: MeetingJoin.ids(start: e.start, texts: e.texts),
-                                    invite: MeetingJoin.inviteText(e.texts))
+                                    invite: MeetingJoin.inviteText(e.texts), start: e.start)
     }
 
     /// Meetings for the brief written ahead, by the same rules as MeetingJoin.soon.

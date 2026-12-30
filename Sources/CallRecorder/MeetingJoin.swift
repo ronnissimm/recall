@@ -382,7 +382,7 @@ final class MeetingJoin {
             return EventNow(key: Self.key(e), end: e.endDate ?? now, title: e.title ?? "", attendees: people,
                             history: wantHistory ? history(with: people, before: e.startDate ?? now) : [],
                             linked: link(e) != nil, ids: Self.ids(start: e.startDate ?? now, texts: texts),
-                            invite: Self.inviteText([e.notes]))
+                            invite: Self.inviteText([e.notes]), start: e.startDate)
         }
     }
 
@@ -567,6 +567,7 @@ final class MeetingJoin {
         var ids: Set<String> = []
         /// The invite's description (whoever sent it wrote it): data for the brief.
         var invite = ""
+        var start: Date? = nil
     }
 
     /// An invite's description for the brief, clipped: whoever sent the invite wrote it.
@@ -608,7 +609,9 @@ final class MeetingJoin {
             let name = (p.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let key = mail.isEmpty ? name.lowercased() : mail.lowercased()
             guard !key.isEmpty, seen.insert(key).inserted else { continue }
-            out.append(["name": String(name.prefix(80)), "email": String(mail.prefix(120)), "me": p.isCurrentUser])
+            var row: [String: Any] = ["name": String(name.prefix(80)), "email": String(mail.prefix(120)), "me": p.isCurrentUser]
+            if p.participantStatus == .declined { row["declined"] = true }
+            out.append(row)
             if out.count >= 20 { break }
         }
         return out
