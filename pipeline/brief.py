@@ -187,13 +187,15 @@ LINKEDIN_ITEM = ("- Their LinkedIn, in {owner}'s Chrome (signed in), for every g
                  "<company>` (only their names and company), read it, and open the one result that is clearly them. Open it with `navigate` (in a new tab from "
                  "`tabs_create_mcp`) and read it with `get_page_text`: current role and since when, earlier roles, "
                  "where they are based. One profile a guest, never anyone else's; never click, message or connect. "
-                 "Close the tab when done (`tabs_close_mcp`).")
+                 "Close the tab when done (`tabs_close_mcp`). When Chrome says several browsers are connected and none is "
+                 "selected, don't ask which, nobody is there to answer and {owner} has said to just use one: call "
+                 "`list_connected_browsers`, then `select_browser` with any `deviceId` from it (the recorder settles which), then go on.")
 CHROME = "mcp__claude-in-chrome__"
-CHROME_OK = tuple(CHROME + t for t in ("tabs_context_mcp", "tabs_create_mcp", "tabs_close_mcp", "navigate", "get_page_text"))
+CHROME_OK = tuple(CHROME + t for t in ("tabs_context_mcp", "tabs_create_mcp", "tabs_close_mcp", "navigate", "get_page_text",
+                                       "list_connected_browsers", "select_browser"))
 CHROME_DENY = tuple(CHROME + t for t in ("computer", "browser_batch", "form_input", "javascript_tool", "file_upload",
                                          "upload_image", "gif_creator", "find", "read_page", "read_console_messages",
-                                         "read_network_requests", "resize_window", "select_browser", "switch_browser",
-                                         "list_connected_browsers"))
+                                         "read_network_requests", "resize_window", "switch_browser"))
 # Calls filed in Notion by the owner or a teammate (the team's calls database, the owner's private one):
 # earlier calls with these people that aren't on this Mac, such as those a teammate recorded.
 CALLS_ITEM = ("- Earlier calls filed in Notion by {owner} or a teammate{mates}: `notion-search` with `data_source_url` "
@@ -1347,7 +1349,7 @@ def final_run(b, people, facts, owner, messages=()):
                                   + (" Make at least these searches, as written, before you write: "
                                      + "; ".join(f"`{q}`" for q in planned_searches(people)) + "." if planned_searches(people) else ""),
                                   b["write"]]),
-            "turns": (8 if chrome else 4) * len(people) + 4 * companies(people) + 6}
+            "turns": (3 if chrome else 0) + (8 if chrome else 4) * len(people) + 4 * companies(people) + 6}
 
 
 def about(c):

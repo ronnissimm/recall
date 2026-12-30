@@ -63,6 +63,27 @@ def test_every_other_chrome_tool_is_refused(tmp_path):
     assert lg.check({"tool_name": "Bash", "tool_input": {}}, d, st)[0]
 
 
+def test_with_several_browsers_the_guard_picks_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(lg, "OS_NAME", "macos")
+    d, st = call_dir(tmp_path)
+    assert lg.check(tool("select_browser", deviceId="aaaaaaaa-1"), d, st)[0]   # before the list: nothing to pick from
+    assert lg.check(tool("list_connected_browsers", x=1), d, st) == (None, {})
+
+    def listed(browsers):
+        lg.post({**tool("list_connected_browsers"), "tool_response": [
+            {"type": "text", "text": browsers if isinstance(browsers, str) else json.dumps(browsers)},
+            {"type": "text", "text": "2 browsers are connected and none is selected."}]}, st, None)
+    for bad in ("not json", {}, [{"deviceId": "../etc passwd"}], ["x"]):
+        listed(bad)
+    assert lg.check(tool("select_browser", deviceId="aaaaaaaa-1"), d, st)[0]
+    listed([{"deviceId": "aaaaaaaa-1", "osPlatform": "macOS", "connectedAt": 5}, {"deviceId": "bbbbbbbb-2", "osPlatform": "macOS", "connectedAt": 9},
+            {"deviceId": "cccccccc-3", "osPlatform": "Windows", "connectedAt": 99}])
+    # On this kind of computer, connected last, whichever one the model asked for.
+    assert lg.check(tool("select_browser", deviceId="aaaaaaaa-1"), d, st) == (None, {"deviceId": "bbbbbbbb-2"})
+    assert lg.check(tool("switch_browser"), d, st)[0]
+    assert lg.check(nav("https://www.linkedin.com/in/sam-park"), d, st)[0] is None   # not counted as a profile
+
+
 def test_one_profile_and_one_search_a_guest(tmp_path):
     d, st = call_dir(tmp_path, [{"name": "Sam Park"}, {"name": "Lee Chen"}])
     assert lg.check(nav("https://www.linkedin.com/in/sam-park"), d, st)[0] is None
