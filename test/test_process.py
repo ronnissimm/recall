@@ -558,6 +558,20 @@ def test_no_notion_only_a_destination(proc, tmp_path):
     assert [f for f in os.listdir(tmp_path / "Vault") if f.endswith(".md")]
 
 
+def test_nothing_set_up_still_gets_its_notes_then_goes_to_the_place_chosen(proc):
+    """A new install that chose nothing: the notes are written and kept on this Mac. Once a database is
+    chosen, the call is filed there."""
+    import refile
+    proc.config(notionCallsURL="")
+    assert proc({"filed": False, "local": True, "call_type": "sales", "title": "Dana (Acme) — plan", "one_line": "x"}) == 0
+    assert (proc.dir / ".filed").exists() and (proc.dir / ".no-place").exists()
+    assert "→ **local**" in (proc.out / "filing.prompt0.txt").read_text()
+    proc.config()
+    assert refile.main(["place-chosen", str(proc.dir)]) == refile.EXIT_FILE_AGAIN
+    assert proc(FILED) == 0
+    assert (proc.dir / ".filed").exists() and not (proc.dir / ".no-place").exists()
+
+
 def test_no_wait_for_other_macs_when_the_call_cannot_go_to_notion(proc, tmp_path):
     """Another Mac with a lower number is known, so a first attempt steps back 300 s. Seen live: it
     did so for a call that only goes to a folder, where there is nobody to wait for."""

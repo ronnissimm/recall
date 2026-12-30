@@ -138,7 +138,7 @@ extension AppController {
             return
         }
         if response.notification.request.content.userInfo["action"] as? String == "where" {
-            // Nowhere to file calls: where that is chosen.
+            // No place for calls yet: where that is chosen.
             await MainActor.run { self.welcome.show(page: .settings, section: .after) }
             return
         }

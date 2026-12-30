@@ -83,7 +83,7 @@ FOLDER = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}_[A-Za-z0-9-]{1,80}(-[
 # the call was filed (an unfiled call's earlier try may have claimed a page the next one carries on).
 FILED_FILES = (".filed", "result.json", ".personal-decision", ".personal-remarks.json", "personal.json", ".send-answers.json", ".send-ask.json", ".asking", "ask.json", ".guess-place", ".deliver-pending", ".skipped", "call.json",
                ".notion-page", ".was-waiting", ".deferred", ".other-mac.json", "waiting.json", ".auth-error",
-               ".needs-setup", ".needs-setup-told", "summary.md", "feedback.md", "notes.json",
+               ".needs-setup", ".needs-setup-told", ".no-place", "summary.md", "feedback.md", "notes.json",
                "moments.json", "followup.json", "keyframes.json", "speakers.json", "earlier.md", "review.html", ".followup-opened",
                ".gmail-draft.json",
                *[f".failed-{n}" for n in range(1, 10)], *[f".waiting-{n}" for n in range(1, 13)],
@@ -450,7 +450,7 @@ def retire(head):
         plan = {"action": "trash", "from": {"type": ""}, "to": {"type": "", "place": ""},
                 "why": (f"{owner} left this call and rejoined it, so it was recorded in parts; the recorder files the "
                         "whole call again on a new page, and this page, filed before the last part, goes to the Notion trash")}
-        done, why = refile.notion_change(c, head, plan, bp.routing(c, None, hold=False), pid=notion_ids.norm(pid))
+        done, why = refile.notion_change(c, head, plan, bp.routing(c, None), pid=notion_ids.norm(pid))
     except Exception as e:   # never a failed filing try over this: the page is listed below
         done, why = "", f"{type(e).__name__}"
     if done:

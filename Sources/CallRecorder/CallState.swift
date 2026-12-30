@@ -4,7 +4,7 @@ import Foundation
 /// .asking, .auth-error, .failed-N…). Home, the menu, the sign-in and the start-up resume all
 /// read it here, so they say the same thing about a call.
 enum CallState: Equatable {
-    case recording, interrupted, filing, waitingSetup, signedOut, waitingOther, retrying
+    case recording, interrupted, filing, signedOut, waitingOther, retrying
     /// The owner rejoined this meeting: the rest of the call is being recorded now (.continued), and
     /// the call is filed with it as one once it ends (CallParts, merge_parts.py).
     case waitingPart
@@ -38,7 +38,6 @@ enum CallState: Equatable {
         }
         if has(".asking") { return .asking }
         if has(".auth-error") { return .signedOut }
-        if has(".needs-setup") { return .waitingSetup }
         // Retrying until the last try failed too (Processor.maxAttempts).
         if failures >= Processor.maxAttempts { return .failed }
         if has(".skipped") { return .skipped }

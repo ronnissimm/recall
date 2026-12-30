@@ -151,7 +151,7 @@ def notion(c, ctx):
     if on:
         if deliver.configured(c):
             return "off", "connected, not used: calls go to your other places"
-        return "off", "connected, but no database chosen yet: calls wait until you choose one"
+        return "off", "connected, but no database chosen yet: notes stay on this Mac until you choose one"
     return "off", "not connected"
 
 

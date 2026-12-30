@@ -116,6 +116,14 @@ final class Processor {
         }
     }
 
+    /// Calls kept on this Mac only because no place was chosen yet (.no-place, refile.py no-place).
+    static func waitingForPlace(root: URL) -> [URL] {
+        let fm = FileManager.default
+        return ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [])
+            .filter { CallItem.isCallFolder($0) && fm.fileExists(atPath: $0.appendingPathComponent(".no-place").path) }
+            .sorted { $0.path < $1.path }
+    }
+
     private func pump() {
         guard !running, !queued.isEmpty else { return }
         let dir = queued.removeFirst()
@@ -258,15 +266,6 @@ final class Processor {
             q.asyncAfter(deadline: .now() + max(30, min(secs, 900))) { [weak self] in self?.enqueue(dir) }
             return true
         }
-        if end == .needsSetup {
-            // No Notion database set up yet: not a failure. Hold it; look again every 30 min.
-            fm.createFile(atPath: dir.appendingPathComponent(".needs-setup").path, contents: nil)
-            q.asyncAfter(deadline: .now() + 30 * 60) { [weak self] in self?.enqueue(dir) }
-            return true
-        }
-        try? fm.removeItem(at: dir.appendingPathComponent(".needs-setup"))
-        // No longer waiting for a place: if it ever waits for one again, that is said again.
-        try? fm.removeItem(at: dir.appendingPathComponent(".needs-setup-told"))
         if end == .asking {
             // The owner chooses where this one goes; the app asks and enqueues it again with the answer.
             fm.createFile(atPath: dir.appendingPathComponent(".asking").path, contents: nil)

@@ -40,8 +40,8 @@ struct SetupState: Equatable {
     var nowhere: Bool?
     /// One plain sentence on where calls go, from the same helper; "" until it has been read.
     var routing = ""
-    /// Done once there is somewhere to file calls: describing the calls alone isn't a setup that
-    /// works (every call would wait).
+    /// Done once a place for calls is chosen (this Mac alone counts, when the owner says so);
+    /// describing the calls alone isn't that.
     var done: Bool { nowhere.map { !$0 } ?? somewhere }
 
     /// With the routing summary when it has been read (Routing.current), as the Settings page has it.
@@ -64,7 +64,7 @@ struct SetupState: Equatable {
         if privateDB { filed.append("private database") }
         if otherDBs > 0 { filed.append(otherDBs == 1 ? "1 more database" : "\(otherDBs) more databases") }
         filed += destinations
-        let waiting = "not chosen yet: calls wait until you choose a Notion database or another place"
+        let waiting = "not chosen yet: notes stay on this Mac until you choose a Notion database or another place"
         if nowhere == true { out.append(("Filed to", waiting)) }
         else if !routing.isEmpty { out.append(("Filed to", routing)) }
         else { out.append(("Filed to", filed.isEmpty ? waiting : filed.joined(separator: ", "))) }

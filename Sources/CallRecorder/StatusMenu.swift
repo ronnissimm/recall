@@ -268,10 +268,10 @@ extension AppController {
             }
         }
         if !Config.problem.isEmpty { m.addItem(item("⚠︎ " + Config.problem + "…", #selector(openConfig))) }
-        if routing.nowhere {
-            m.addItem(item("⚠︎ Nowhere to file calls yet: they wait. Set up with \(AI.name)…", #selector(setUpWithClaude)))
-        } else if !config.autoProcess {
+        if !config.autoProcess {
             m.addItem(item("⚠︎ Filing is off: calls wait. Edit settings…", #selector(openConfig)))
+        } else if routing.nowhere {
+            m.addItem(item("Notes are kept on this Mac. Choose where calls go…", #selector(setUpWithClaude)))
         }
         m.addItem(.separator())
         // The next meeting with someone else on it: Join and its brief (NextCall.swift).
@@ -379,8 +379,6 @@ extension AppController {
                 let r = item("File this call now", #selector(retry(_:))); r.representedObject = d; calls.addItem(r)
             case .signedOut:
                 calls.addItem(item("Sign in…", #selector(signInClicked)))
-            case .waitingSetup:
-                calls.addItem(item("Choose where calls go…", #selector(showSettings)))
             default:
                 break
             }
@@ -401,7 +399,7 @@ extension AppController {
         case .asking: return "?"
         case .failed: return "✗"
         case .retrying: return "↻"
-        case .signedOut, .waitingSetup: return "⚠︎"
+        case .signedOut: return "⚠︎"
         case .skipped: return "–"
         case .filing, .manual, .waitingOther: return "…"
         case .recording, .interrupted, .waitingPart: return "●"
@@ -412,7 +410,6 @@ extension AppController {
     nonisolated static func menuWhy(_ state: CallState) -> String? {
         switch state {
         case .signedOut: return "\(AI.cli) is signed out: filed by itself once you sign in"
-        case .waitingSetup: return "Nowhere to file calls yet: filed by itself once there is"
         case .retrying: return "Filing failed; it tries again by itself"
         case .waitingPart: return "You rejoined: filed with the rest as one call when it ends"
         default: return nil

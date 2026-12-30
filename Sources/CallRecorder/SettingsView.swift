@@ -361,11 +361,11 @@ struct HowFiledCard: View {
                 if !model.typeNote.isEmpty { Note(model.typeNote) }
             }
         } else {
-            // Not done: the AI may know the calls already (described), but there is nowhere to file them.
-            Card(tint: s.described ? .orange : nil) {
+            // Not done: the AI may know the calls already (described), but no place is chosen for them.
+            Card {
                 Text(s.described ? "Choose where calls go" : "Set up how calls are filed").font(.headline)
                 Note(s.described
-                     ? "Calls are recorded and wait until there is somewhere to file them: a Notion database, a notes folder or another place."
+                     ? "Notes are kept on this Mac until you choose: a Notion database, a notes folder or another place. The calls so far go there too."
                      : "\(AI.name) asks a few questions about your calls and writes the settings. It also starts on this by itself once \(AI.cli) is signed in.")
                 Button(s.described ? "Choose where calls go with \(AI.name)…" : "Set up with \(AI.name)…") { model.actions.setUp() }
                     .buttonStyle(.borderedProminent)

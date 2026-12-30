@@ -140,7 +140,9 @@ The complete list is in [the guide](docs/GUIDE.md#what-leaves-your-mac), and the
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/ronnissimm/recall/main/install)"
 ```
 
-No git needed. The line installs Apple's command line tools if they're missing, downloads Recall to `~/Documents/recall` (on your Mac the app is called CallRecorder), checks that the newest release is signed by the maintainers' key, and only then runs its installer. Read it first if you like: it's one short file, [`install`](install). It also installs Python, Claude Code or Codex (and signs you in), local Whisper and signed updates. Then Claude sets itself up from your Notion, calendar and `CLAUDE.md` (it never picks where calls are filed), macOS asks for recording permissions, and your next call is recorded.
+No git needed. The line installs Apple's command line tools if they're missing, downloads Recall to `~/Documents/recall` (on your Mac the app is called CallRecorder), checks that the newest release is signed by the maintainers' key, and only then runs its installer. Read it first if you like: it's one short file, [`install`](install). It asks which AI to use and signs you in, then does the rest by itself: Python if your Mac has none new enough, local Whisper and signed updates. Claude sets itself up from your Notion, calendar and `CLAUDE.md`, macOS asks for recording permissions, and your next call is recorded and written up.
+
+Notes are kept on your Mac until you choose a place for them. If Claude finds a calls database in your Notion, Home offers it in one click, and the calls you already have go there too.
 
 Joining a team, installing with git, a fork, a zip, or checking a release's signature yourself: see [Install options](docs/GUIDE.md#install-options).
 

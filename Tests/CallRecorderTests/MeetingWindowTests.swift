@@ -200,19 +200,12 @@ import CoreGraphics
         #expect(AppController.plainHeard("", owner: "Dana") == "")
     }
 
-    @Test func theSavedNoticeSaysWhatReallyHappens() {
-        let team = RoutingSummary(line: "Filed to your team database; partner calls ask first.", nowhere: false, notion: true)
-        let none = RoutingSummary(line: "", nowhere: true, notion: false)
-        let off = RoutingSummary.savedNote(autoProcess: false, routing: team)
-        #expect(off.hasPrefix("Saved. Filing is off") && !off.contains("Notion") && !off.contains("autoProcess"))
-        #expect(RoutingSummary.savedNote(autoProcess: true, routing: team).hasSuffix(team.line))
-        #expect(RoutingSummary.savedNote(autoProcess: true, routing: none).contains("Nowhere to file calls yet"))
+    @Test func theSettingsAloneSayWhichPlacesAreSet() {
         // A folder-only setup is never told "filing to Notion".
         var c = Config()
         c.destinations = ["vault": Destination(type: "folder")]
         let folder = RoutingSummary.fallback(c)
         #expect(!folder.notion && !folder.nowhere && folder.line == "Filed to vault by your rules.")
-        #expect(!RoutingSummary.savedNote(autoProcess: true, routing: folder).contains("Notion"))
         #expect(RoutingSummary.fallback(Config()).nowhere)
     }
 
@@ -221,7 +214,7 @@ import CoreGraphics
         #expect(RoutingSummary.allSet(autoProcess: true, paused: false, routing: team) == "All set. Your next call is recorded by itself. Filed to your team database.")
         #expect(RoutingSummary.allSet(autoProcess: false, paused: false, routing: team).contains("filing is off"))
         #expect(RoutingSummary.allSet(autoProcess: true, paused: true, routing: team).contains("paused"))
-        #expect(RoutingSummary.allSet(autoProcess: true, paused: false, routing: RoutingSummary(line: "", nowhere: true, notion: false)).contains("nowhere to file"))
+        #expect(RoutingSummary.allSet(autoProcess: true, paused: false, routing: RoutingSummary(line: "", nowhere: true, notion: false)).contains("kept on this Mac until you choose"))
     }
 
     @Test func theSummaryIsReadFromTheHelper() {

@@ -403,12 +403,13 @@ def type_override(c, d):
     return hit[0] if len(hit) == 1 else ""
 
 
-def routing(c, d, hold=True):
+def routing(c, d):
     """Where each kind of call goes, for the call in folder `d`: a dict with the call types, the
     Notion place of each ("local" when it goes to none), the places in use, the other databases by
     label, the raw links and data source ids, and the other destinations (deliver.py) of each type.
-    Exits 3 when nothing is set up yet (no Notion database and no other destination), unless
-    `hold` is False (then "held" says so)."""
+    With nothing set up yet (no Notion database, no other destination, and `local` not asked for)
+    every call is "local" and "held" is true: its notes stay on this Mac until a place is chosen,
+    then it is filed there (refile.py no-place, place-chosen)."""
     import deliver
     types = call_types(c)
     shared_url, shared_ds = notion_ids.shared_target(c)
@@ -482,10 +483,6 @@ def routing(c, d, hold=True):
     chosen["personal"] = personal
     held = not shared_url and not shared_ds and not private_url and not private_ds and not named \
         and not any(n == "local" or link(n) or ds for n, ds in [default, *(v for k, v in chosen.items() if k != "personal")])
-    if hold and held:
-        # Not set up yet: hold the call (exit 3) rather than file it nowhere; it goes once a place is set.
-        print("no Notion database or other destination set: run install.sh --notion <url>, or set notionCallsURL or destinations", file=sys.stderr)
-        sys.exit(3)
     shared, private = shared_url or shared_ds, private_url or private_ds
 
     def settle(p):

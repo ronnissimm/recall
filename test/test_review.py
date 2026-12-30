@@ -52,7 +52,6 @@ def test_escaping(call, monkeypatch):
     ({}, {"local": True}, "", "Kept on this Mac"),
     ({}, {"filed": True, "notion_url": "https://www.notion.so/Call-" + "1a" * 16}, "https://www.notion.so/Call-" + "1a" * 16, ""),
     ({}, {"filed": True}, "", "no Notion link"),
-    ({".needs-setup": ""}, None, "", "no Notion database"),
     ({".failed-3": ""}, None, "", "Try filing again"),
 ])
 def test_says_why_there_is_no_notion_link(call, files, result, link, status):

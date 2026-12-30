@@ -6,7 +6,7 @@
 # the Screen Recording and Microphone permissions survive rebuilds. Only the very first
 # switch from the old ad-hoc build needs them granted again.
 #
-# Stages, in order (each is a function below): check_same_repo, check_not_older, check_no_build, check_prereqs, take_lock,
+# Stages, in order (each is a function below): check_same_repo, check_not_older, check_no_build, check_prereqs, sign_in, take_lock,
 # setup_venv, write_config, warm_model, build_app, stop_app, swap_venv, swap_app, install_pipeline,
 # start_app, setup_updater, run_doctor.
 # With --update (the app is live and a call may start any time) the order is setup_venv (pip only
@@ -70,7 +70,7 @@ die() { echo "✗ $*" >&2; exit 1; }
 UPDATE_HINT="cd \"$SRC\" && git fetch -q --tags --force origin && git checkout -q \"\$(git tag -l 'release/2*' | sort | tail -1)\""
 
 # Whatever goes wrong, put back what we changed: the keychain search list, a stopped app, the lock.
-RESTORE_KC=0; RESTART_APP=0; RESTART_PLIST="$PLIST"; OLD_APP=""; PREV_ID=""; LOCKED=0; BUILT=0; ORIG_KC=(); VENV_NEW=0; OLD_VENV=0
+RESTORE_KC=0; RESTART_APP=0; RESTART_PLIST="$PLIST"; OLD_APP=""; PREV_ID=""; LOCKED=0; BUILT=0; PYTMP=""; ORIG_KC=(); VENV_NEW=0; OLD_VENV=0
 restore_kc() { security list-keychains -d user -s "${ORIG_KC[@]}"; }
 cleanup() {
   [ $RESTORE_KC = 1 ] && restore_kc
@@ -83,6 +83,7 @@ cleanup() {
   fi
   [ $BUILT = 1 ] && rm -rf "$APP.new"   # this run's build that was never swapped in (never another run's)
   [ $VENV_NEW = 1 ] && rm -rf "$SUPPORT/venv.new"   # the same for a new venv
+  [ -z "$PYTMP" ] || rm -rf "$PYTMP"   # a Python download cut short
   [ $LOCKED = 1 ] && callrec_unlock "$U/lock"
   return 0
 }
@@ -175,13 +176,11 @@ check_prereqs() {
     p="$(command -v "$c" 2>/dev/null || true)"; [ -n "$p" ] || continue
     if "$p" -c 'import sys; sys.exit(0 if sys.version_info >= (3, '"$minor"') else 1)' 2>/dev/null; then PY3="$p"; break; fi
   done
-  if [ -z "$PY3" ] && command -v brew >/dev/null; then
-    echo "• installing Python 3.12 with Homebrew (macOS's own is too old)"
-    brew install -q python@3.12 && PY3="$(brew --prefix)/bin/python3.12"
-  fi
+  # None (macOS's own is 3.9): the app gets a Python of its own, with nothing for the owner to install.
+  if [ -z "$PY3" ] && own_python; then PY3="$SUPPORT/python/bin/python3.12"; fi
   # An update keeps going on the venv it has (as before 3.12 was needed) rather than stop for good.
   if [ -z "$PY3" ] && [ $UPDATE = 1 ] && "$SUPPORT/venv/bin/python" -c '' 2>/dev/null; then OLD_VENV=1; fi
-  [ -n "$PY3" ] || [ $OLD_VENV = 1 ] || die "needs Python 3.$minor or newer (macOS's own is 3.9): install it from python.org (or Homebrew), then run this again"
+  [ -n "$PY3" ] || [ $OLD_VENV = 1 ] || die "could not download Python 3.$minor, which Call Recorder needs (see the line above). Check the internet connection and run this again; or install Python yourself from python.org first"
   # The AI that writes the notes: Claude Code, or OpenAI's Codex (either is enough; with both, the
   # app's first run asks which to use).
   CLAUDE="$(command -v claude || true)"
@@ -204,14 +203,64 @@ check_prereqs() {
     case "$yn" in
       n*|N*) ;;
       o*|O*)
-        if command -v brew >/dev/null; then brew install -q codex || true; elif command -v npm >/dev/null; then npm install -g @openai/codex || true; fi
-        CODEX="$(command -v codex || true)"; [ -n "$CODEX" ] || { [ -x /opt/homebrew/bin/codex ] && CODEX=/opt/homebrew/bin/codex; }
-        [ -n "$CODEX" ] && { echo "• now sign in to Codex with your ChatGPT account (or an API key):"; "$CODEX" login || true; } ;;
-      *) curl -fsSL https://claude.ai/install.sh | bash && CLAUDE="$HOME/.local/bin/claude"
-        [ -x "$CLAUDE" ] && { echo "• now sign in to Claude Code with your claude.ai account:"; "$CLAUDE" auth login || true; } ;;
+        # (OpenAI's own installer: needs neither Homebrew nor npm; it asks nothing, sign_in does that)
+        curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh || true
+        CODEX="$HOME/.local/bin/codex"; [ -x "$CODEX" ] || CODEX="$(command -v codex || true)" ;;
+      *) curl -fsSL https://claude.ai/install.sh | bash || true
+        CLAUDE="$HOME/.local/bin/claude"; [ -x "$CLAUDE" ] || CLAUDE="$(command -v claude || true)" ;;
     esac
   fi
-  [ -n "$CLAUDE" ] || [ -n "$CODEX" ] || die "neither Claude Code nor Codex found: install one (https://claude.com/claude-code, or OpenAI's Codex: npm install -g @openai/codex), sign in, then run this again"
+  [ -n "$CLAUDE" ] || [ -n "$CODEX" ] || die "neither Claude Code nor Codex found: install one (https://claude.com/claude-code, or OpenAI's Codex: https://developers.openai.com/codex), sign in, then run this again"
+}
+
+# The app's own Python 3.12, for a Mac that has none new enough: the python-build-standalone build (the
+# one uv installs too), pinned to one file and its hash, kept in $SUPPORT/python. 23 MB.
+PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz"
+PY_SHA=608715a9847420a9928bdf8d2fb8138b85fdd688880a5f957c25513160597255
+own_python() {
+  local home="$SUPPORT/python" tmp
+  "$home/bin/python3.12" -c '' 2>/dev/null && return 0
+  echo "• downloading Python 3.12 for Call Recorder (macOS's own is too old; yours is left alone)"
+  mkdir -p "$SUPPORT"; chmod 700 "$SUPPORT"
+  tmp="$(mktemp -d "$SUPPORT/python.new.XXXXXX")" || return 1
+  PYTMP="$tmp"
+  if ! curl -fsSL --retry 2 --connect-timeout 20 -o "$tmp/python.tar.gz" "$PY_URL"; then
+    echo "! could not download Python from github.com" >&2
+  elif [ "$(shasum -a 256 "$tmp/python.tar.gz" | cut -d' ' -f1)" != "$PY_SHA" ]; then
+    echo "! the Python download is not the pinned file (its hash differs): not used" >&2
+  elif ! tar -xzf "$tmp/python.tar.gz" -C "$tmp" || ! "$tmp/python/bin/python3.12" -c '' 2>/dev/null; then
+    echo "! the downloaded Python does not run on this Mac" >&2
+  else
+    # (one that is there but doesn't run is of no use to a venv made from it either)
+    rm -rf "$home"
+    if mv "$tmp/python" "$home"; then rm -rf "$tmp"; return 0; fi
+  fi
+  rm -rf "$tmp"
+  return 1
+}
+
+# Signing in to the AI is the one step only the owner can do, so it comes before the long ones (and
+# the rest runs by itself). Skipped when nobody is at the terminal, when any AI here is signed in
+# already, and when the notes are written by a model on this Mac.
+sign_in() {
+  local ai="" used
+  [ $UPDATE = 0 ] && [ -t 0 ] || return 0
+  # (plutil says "no such key" on stdout: its answer counts only when it succeeds)
+  used="$(/usr/bin/plutil -extract localModel raw "$SUPPORT/config.json" 2>/dev/null)" || used=""
+  [ -z "$used" ] || return 0
+  used="$(/usr/bin/plutil -extract aiProvider raw "$SUPPORT/config.json" 2>/dev/null)" || used=""
+  if [ -n "$CLAUDE" ] && [ "$used" != openai ]; then
+    "$CLAUDE" auth status </dev/null >/dev/null 2>&1 && return 0
+    ai=claude
+  fi
+  if [ -n "$CODEX" ] && [ "$used" != claude ]; then
+    "$CODEX" login status </dev/null >/dev/null 2>&1 && return 0
+    [ -n "$ai" ] || ai=codex
+  fi
+  case "$ai" in
+    claude) echo "• sign in to Claude Code with your claude.ai account (a browser window opens):"; "$CLAUDE" auth login || true ;;
+    codex) echo "• sign in to Codex with your ChatGPT account (a browser window opens):"; "$CODEX" login || true ;;
+  esac
 }
 
 # One run at a time with the updater (and the uninstaller). The updater already holds this lock when it runs --update.
@@ -278,10 +327,10 @@ setup_venv() {
   # is stopped (a transcription running now imports from the old one).
   if [ -x "$PY" ] && ! "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)'; then
     if [ $OLD_VENV = 1 ]; then
-      # An update on a Mac with no Python 3.12: it goes on with the old venv rather than stop updating.
+      # An update that could not get Python 3.12: it goes on with the old venv rather than stop updating.
       echo "! WARNING: the Whisper venv runs $("$PY" -V 2>&1), older than the 3.12 its pinned packages need, and" \
-        "there is no Python 3.12 or newer on this Mac: updating anyway with the packages already there." \
-        "Install Python 3.12 (python.org, or: brew install python@3.12); the next update makes a new venv." >&2
+        "Python 3.12 could not be downloaded: updating anyway with the packages already there." \
+        "The next update tries again." >&2
     else
       echo "• the Whisper venv's Python is older than 3.12; making a new one with $PY3"
       rm -rf "$V.new"; VENV_NEW=1
@@ -399,7 +448,8 @@ os.replace(tmp, path)   # the running app reads it whenever its menu opens: neve
 ai_name = "Codex" if cfg.get("aiProvider") == "openai" else "Claude"
 print(f"• owner: {cfg['ownerName']} (change with --owner); " + "; ".join(x for x in (f"claude: {claude}" if claude else "", f"codex: {codex}" if codex else "") if x))
 if not cfg.get("notionCallsURL") and not cfg.get("notionCallsDatabase") and not cfg.get("privateNotionURL"):
-    print("! no Notion database set yet: calls are recorded and transcribed, and wait until you set one (menu → Open Call Recorder… → Settings → Set up with " + ai_name + ")")
+    if not cfg.get("destinations"):
+        print("• notes are kept on this Mac until you choose a place for them (Home offers one)")
 elif not cfg.get("privateNotionURL") and not cfg.get("privateNotionDatabase"):
     print("• no private Notion database: calls set to \"private\" stay on this Mac (Set up with " + ai_name + " can make one)")
 PYEOF
@@ -718,7 +768,7 @@ run_doctor() {
     echo "menu → Open Call Recorder… (or open the app again)"
   else
     echo "Call Recorder is running (menu bar), and its window opens in a moment to ask for the macOS"
-    echo "permissions. Then its Settings page has the rest: where calls go, your tools, and the live keys."
+    echo "permissions. That's all: your next call is recorded and written up by itself."
     echo "Later: menu → Open Call Recorder… (or open the app again)"
   fi
 }
@@ -727,6 +777,8 @@ check_same_repo
 check_not_older
 check_no_build
 check_prereqs
+sign_in
+[ $UPDATE = 1 ] || echo "• the rest runs by itself: it takes a few minutes (a 1.5 GB download the first time), and Call Recorder opens when it's ready"
 take_lock
 NEWAPP=0; if [ $BUILD = 1 ] || [ ! -d "$APP" ]; then NEWAPP=1; fi
 if [ $UPDATE = 1 ]; then

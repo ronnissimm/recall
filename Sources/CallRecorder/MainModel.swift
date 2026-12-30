@@ -16,6 +16,8 @@ final class MainModel: ObservableObject {
         var detail: String
         var fix: String
         var suggest: [Suggestion] = []
+        /// A note about something the owner may leave as it is (no Notion): not "couldn't be checked".
+        var optional = false
     }
     /// What refresh() reads off the main thread.
     private struct Snapshot {
@@ -570,7 +572,7 @@ final class MainModel: ObservableObject {
                 }
             }
             seen.insert(id)
-            put(id, title, j["ok"] as? Bool, j["detail"] as? String ?? "", j["fix"] as? String ?? "", suggest: found)
+            put(id, title, j["ok"] as? Bool, j["detail"] as? String ?? "", j["fix"] as? String ?? "", suggest: found, optional: j["optional"] as? Bool ?? false)
         }
     }
 
@@ -585,7 +587,7 @@ final class MainModel: ObservableObject {
         checkComplete = sawDone && status == 0
         let failed = checks.contains { $0.ok == false }
         // A grey dot on these means "couldn't tell", which isn't "all set".
-        let unsure = checks.contains { $0.ok == nil && ($0.id == "claude" || $0.id == "filing" || $0.id == "notion" || $0.id == "databases" || $0.id.hasPrefix("db:")) }
+        let unsure = checks.contains { $0.ok == nil && !$0.optional && ($0.id == "claude" || $0.id == "filing" || $0.id == "notion" || $0.id == "databases" || $0.id.hasPrefix("db:")) }
         if failed {
             checkNote = "Fix what's marked in red, then check again."
         } else if !sawDone || status != 0 {
@@ -603,8 +605,8 @@ final class MainModel: ObservableObject {
         if rerun { runCheck() }
     }
 
-    private func put(_ id: String, _ title: String, _ ok: Bool?, _ detail: String, _ fix: String, suggest: [Suggestion] = []) {
-        let c = Check(id: id, title: title, ok: ok, detail: detail, fix: fix, suggest: suggest)
+    private func put(_ id: String, _ title: String, _ ok: Bool?, _ detail: String, _ fix: String, suggest: [Suggestion] = [], optional: Bool = false) {
+        let c = Check(id: id, title: title, ok: ok, detail: detail, fix: fix, suggest: suggest, optional: optional)
         if let i = checks.firstIndex(where: { $0.id == id }) {
             if checks[i] != c { checks[i] = c }
         } else { checks.append(c) }

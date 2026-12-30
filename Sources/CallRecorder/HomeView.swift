@@ -47,6 +47,8 @@ struct HomeView: View {
                 ConnectedLine(model: model, list: model.integrations)
             }
 
+            if model.setup.nowhere == true { ChoosePlaceCard(model: model) }
+
             if let next = model.nextCall { NextCallCard(model: model, next: next).id("\(next.key)|\(next.start.timeIntervalSince1970)") }
 
             HStack {
@@ -73,6 +75,32 @@ struct HomeView: View {
         .sheet(item: $removing) { RemovalSheet(call: $0) }
         .onReceive(NotificationCenter.default.publisher(for: DeletionBridge.completed)) { _ in
             model.refresh()
+        }
+    }
+}
+
+/// Home, until a place is chosen: the notes are written and kept on this Mac, and one click files
+/// them (and the calls so far) in the Notion database the setup check found, or settles on this Mac.
+struct ChoosePlaceCard: View {
+    @ObservedObject var model: MainModel
+
+    var body: some View {
+        let found = model.checks.first { $0.id == "where" }?.suggest ?? []
+        Card {
+            Text("Your notes are kept on this Mac").font(.headline)
+            Note("File them somewhere too? The calls you already have go there as well."
+                 + (model.checking && found.isEmpty ? " Looking for a place in your Notion…" : ""))
+            HStack(spacing: 8) {
+                ForEach(found.prefix(2), id: \.self) { s in
+                    // A database's title (from Notion): shown as written, never read as Markdown.
+                    Button { model.use(s) } label: { Text(verbatim: "Use “\(s.title)” in Notion").lineLimit(1) }.help(s.url)
+                }
+                Button("Choose a place…") { model.actions.setUp() }
+                    .help("Notion, a notes folder such as Obsidian, Apple Notes or a webhook: \(AI.name) sets it up with you.")
+                Button("Keep them here") { model.changeCallTypes(["set-default", "local"]) }.buttonStyle(.link)
+                    .help("Change it any time in Settings → After a call")
+            }
+            .controlSize(.small).disabled(model.saving)
         }
     }
 }
@@ -184,7 +212,6 @@ struct CallRow: View {
         case .interrupted: return ("Interrupted", .secondary, "The recording stopped before the call ended (the app quit or the Mac restarted)")
         case .filing: return ("Filing…", .blue, "\(AI.name) is writing the notes")
         case .manual: return ("Not filed", .secondary, "Waiting for File now (filing is off, or the drive was nearly full): it transcribes and files this call")
-        case .waitingSetup: return ("Waiting for setup", .orange, "Filed by itself once Settings has somewhere to put calls")
         case .signedOut: return ("\(AI.name) signed out", .orange, "Filed by itself once \(AI.cli) is signed in again")
         case .waitingOther: return ("Other Mac filing", .blue, "A teammate's Mac is filing this call; this one checks again later")
         case .retrying: return ("Retrying", .orange, "Filing failed; it tries again by itself, or use Try filing again")
@@ -307,7 +334,6 @@ struct CallRow: View {
                 Button("Team") { model.actions.decide(call.id, "shared"); model.refresh() }.controlSize(.small)
                 Button("Private") { model.actions.decide(call.id, "private"); model.refresh() }.controlSize(.small)
             case .signedOut: Button("Sign in…") { model.actions.signIn() }.controlSize(.small)
-            case .waitingSetup: Button("Settings") { model.openSettings(.after) }.controlSize(.small)
             default: EmptyView()
             }
             // The follow-up email draft, one click away (never sent by itself).

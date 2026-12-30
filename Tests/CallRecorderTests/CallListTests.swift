@@ -16,7 +16,7 @@ import Foundation
         }
         let live = try make("2026-12-07 10-00 Zoom", [:])
         _ = try make("2026-12-06 10-00 Zoom", [:])
-        _ = try make("2026-12-05 10-00 Zoom", [".recorded": "", ".needs-setup": ""])
+        _ = try make("2026-12-05 10-00 Zoom", [".recorded": "", ".filed": "", ".no-place": "", "result.json": "{\"local\":true}"])
         _ = try make("2026-12-04 10-00 Zoom", [".recorded": "", ".failed-1": ""])
         _ = try make("2026-12-03 10-00 Zoom", [".recorded": "", ".failed-1": "", ".failed-2": "", ".failed-3": ""])
         _ = try make("2026-12-02 10-00 Zoom", [".recorded": "", ".filed": "", "result.json": "{\"duplicate\":true,\"filed\":true}"])
@@ -26,9 +26,11 @@ import Foundation
         _ = try make("2026-11-29 10-00 Zoom", [".recorded": "", ".auth-error": ""])
         try FileManager.default.createDirectory(at: root.appendingPathComponent("not a call"), withIntermediateDirectories: true)
         let items = CallItem.load(root: root, live: live)
-        #expect(items.map(\.state) == [.recording, .interrupted, .waitingSetup, .retrying, .failed, .duplicate, .filed, .waitingOther, .signedOut])
+        #expect(items.map(\.state) == [.recording, .interrupted, .kept, .retrying, .failed, .duplicate, .filed, .waitingOther, .signedOut])
         #expect(items[6].place == "Team" && items[6].title == "Sync" && items[6].notion == nil)
         #expect(CallItem.load(root: root, live: nil, limit: 3).count == 3)
+        // Kept only for want of a place: the ones filed again once one is chosen.
+        #expect(Processor.waitingForPlace(root: root).map(\.lastPathComponent) == ["2026-12-05 10-00 Zoom"])
     }
 
     // A link in the recordings folder to a call folder somewhere else isn't one of its calls.
@@ -86,15 +88,13 @@ import Foundation
         let retrying = try make("a", [".recorded", ".failed-1"])
         let failed = try make("b", [".recorded", ".failed-1", ".failed-2", ".failed-3"])
         let signedOut = try make("c", [".recorded", ".failed-1", ".auth-error"])
-        let setup = try make("d", [".recorded", ".needs-setup"])
         let waiting = try make("e", [".recorded"])
-        for d in [retrying, failed, signedOut, setup, waiting] {
+        for d in [retrying, failed, signedOut, waiting] {
             #expect(CallState.of(d) == CallItem.item(d).state, "\(d.lastPathComponent)")
         }
         #expect(CallState.of(retrying) == .retrying && AppController.menuTag(.retrying) == "↻")
         #expect(CallState.of(failed) == .failed && AppController.menuTag(.failed) == "✗")
         #expect(CallState.of(signedOut) == .signedOut && AppController.menuTag(.signedOut) == "⚠︎")
-        #expect(CallState.of(setup) == .waitingSetup && AppController.menuWhy(.waitingSetup) != nil)
         // Filing off: a recorded call waits for the owner, unless it is being filed now.
         #expect(CallState.of(waiting) == .filing)
         #expect(CallState.of(waiting, autoProcess: false) == .manual)

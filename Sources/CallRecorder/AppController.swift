@@ -163,6 +163,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     var noteSerials: [String: Int] = [:]
     /// Calls whose type is being changed now (refile.py run): a second click waits for the first.
     var refilesRunning: Set<String> = []
+    /// The settings (Routing.configStamp) the calls kept for want of a place were last looked at with.
+    var placeCheckedFor = ""
     /// Call folders whose follow-up draft is being opened (a Gmail draft can take a little while): one at a time.
     var followUpsOpening: Set<String> = []
     /// Live Explain / Summarize: how far back the next press listens, and the card a press right
@@ -415,7 +417,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     // MARK: detection loop
     func tick() {
         reloadShortcutsIfEdited()
-        _ = Routing.current()   // read again by itself when the settings file changed
+        fileCallsKeptForWantOfPlace()   // (Routing reads the settings again by itself when they change)
         checkReloggedIn()
         expireAsks()
         syncHeld()   // the switch turned off: dropped at once
@@ -1223,14 +1225,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                 if self.config.autoProcess { self.processor.enqueue(dir) }
                 // Filed by itself: the Ready card says so when it is done (the menu bar shows "Filing…"
                 // meanwhile). A notification only when the call will wait, saying why.
-                let routing = Routing.now(self.config)
-                if !self.config.autoProcess || routing.nowhere {
-                    // Said here already: the "A call is waiting" notice after it doesn't say it again.
-                    // Only when this notice says "nowhere to file": with filing off it says "File now
-                    // files it", so a File now that then finds nowhere to file must still say so.
-                    if self.config.autoProcess && routing.nowhere { FileManager.default.createFile(atPath: dir.appendingPathComponent(".needs-setup-told").path, contents: nil) }
-                    self.notify("Call saved (\(Int(dur / 60)) min)",
-                                RoutingSummary.savedNote(autoProcess: self.config.autoProcess, routing: routing),
+                if !self.config.autoProcess {
+                    self.notify("Call saved (\(Int(dur / 60)) min)", "Saved. Filing is off, so it waits: File now on Home files it.",
                                 id: Self.noteID("filing", dir))
                 }
             }

@@ -173,7 +173,7 @@ def test_a_whisper_venv_older_than_3_12_needs_fixing(doctor, monkeypatch, capsys
     assert ("python" in out) == shown
     if shown:
         r = out["python"]
-        assert r["ok"] is False and "Python 3.11" in r["detail"] and "install Python 3.12 or newer" in r["detail"]
+        assert r["ok"] is False and "Python 3.11" in r["detail"] and "downloads a newer Python" in r["detail"]
 
 
 def test_changes_waiting_for_the_owners_ok_are_shown(doctor, monkeypatch, capsys):
@@ -277,3 +277,26 @@ def test_the_check_tries_a_real_filing_write(doctor, monkeypatch, capsys):
     seen.clear()
     assert "filing" not in says(doctor, monkeypatch, {"ownerName": "Alex", "aiProvider": "openai"}, run, capsys)
     assert not seen
+
+
+def test_a_new_setup_without_a_place_or_notion_shows_nothing_broken(doctor, monkeypatch, capsys):
+    """Notes are written and kept on this Mac until a place is chosen, and Notion is optional: neither
+    is a problem to fix, nor something that "couldn't be checked"."""
+    out = says(doctor, monkeypatch, {"ownerName": "Alex"}, fake_claude([], "claude.ai Gmail: https://x - ✔ Connected\n", ""), capsys)
+    for i in ("notion", "where"):
+        assert out[i]["ok"] is None and out[i]["optional"] is True, out[i]
+    assert "kept on this Mac until you choose a place" in out["where"]["detail"] and out["where"]["fix"] == "setup"
+
+
+def test_a_database_found_in_notion_is_offered_not_a_failure(doctor, monkeypatch, capsys):
+    import find_notion
+    found = [{"title": "Calls", "url": "https://www.notion.so/" + DB, "why": "has a Date and a Type"}]
+    monkeypatch.setattr(find_notion, "find", lambda *a: found)
+    out = says(doctor, monkeypatch, {"ownerName": "Alex"}, fake_claude([], "claude.ai Notion: https://mcp.notion.com/mcp - ✔ Connected\n", ""), capsys)
+    assert out["where"]["ok"] is None and out["where"]["suggest"] == found and "suggests “Calls”" in out["where"]["detail"]
+
+
+def test_notion_is_still_needed_once_calls_go_there(doctor, monkeypatch, capsys):
+    out = says(doctor, monkeypatch, {"ownerName": "Alex", "notionCallsURL": "https://www.notion.so/team/Calls-" + DB},
+               fake_claude([], "claude.ai Gmail: https://x - ✔ Connected\n", ""), capsys)
+    assert out["notion"]["ok"] is False and "optional" not in out["notion"]
