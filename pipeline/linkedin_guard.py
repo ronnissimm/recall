@@ -140,7 +140,9 @@ def check(ev, d, count_file=None):
     if tool == "select_browser":
         chosen = [x[len("browser:"):] for x in read_state(count_file) if x.startswith("browser:")] if count_file else []
         if not chosen:
-            return "Blocked: call list_connected_browsers first.", None
+            return "Blocked: call list_connected_browsers first (and only a browser on this kind of computer is used).", None
+        if any(x.startswith("made:") for x in read_state(count_file)):   # its tab ids belong to the browser in use
+            return "Blocked: a browser is in use already; go on in the tab you made.", None
         return None, {"deviceId": chosen[-1]}
     if tool in ("get_page_text", "tabs_close_mcp"):
         tab = inp.get("tabId")
@@ -261,18 +263,19 @@ OS_NAME = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
 
 
 def pick_browser(resp):
-    """The connected browser the brief uses: one on this kind of computer before others, then the one
-    that connected last (the likeliest to be open now). "" when the list can't be read."""
+    """The connected browser the brief uses: on this kind of computer only, the one that connected
+    last (the likeliest to be open now; the list doesn't say which computer each is on). "" when there
+    is none or the list can't be read."""
     try:
         found = json.loads(first_text(resp))
     except ValueError:
         return ""
     found = [b for b in found if isinstance(b, dict) and isinstance(b.get("deviceId"), str)
-             and re.fullmatch(r"[A-Za-z0-9-]{8,64}", b["deviceId"])] if isinstance(found, list) else []
+             and re.fullmatch(r"[A-Za-z0-9-]{8,64}", b["deviceId"]) and str(b.get("osPlatform")).lower() == OS_NAME] if isinstance(found, list) else []
 
     def order(b):
         at = b.get("connectedAt")
-        return str(b.get("osPlatform")).lower() == OS_NAME, at if isinstance(at, (int, float)) else 0
+        return (at, "") if isinstance(at, (int, float)) else (0, str(at or ""))   # a number, or a written date
     return max(found, key=order)["deviceId"] if found else ""
 
 

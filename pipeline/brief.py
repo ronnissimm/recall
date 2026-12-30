@@ -188,7 +188,7 @@ LINKEDIN_ITEM = ("- Their LinkedIn, in {owner}'s Chrome (signed in), for every g
                  "`tabs_create_mcp`) and read it with `get_page_text`: current role and since when, earlier roles, "
                  "where they are based. One profile a guest, never anyone else's; never click, message or connect. "
                  "Close the tab when done (`tabs_close_mcp`). When Chrome says several browsers are connected and none is "
-                 "selected, don't ask which, nobody is there to answer and {owner} has said to just use one: call "
+                 "selected, don't ask which (nobody is there to answer): call "
                  "`list_connected_browsers`, then `select_browser` with any `deviceId` from it (the recorder settles which), then go on.")
 CHROME = "mcp__claude-in-chrome__"
 CHROME_OK = tuple(CHROME + t for t in ("tabs_context_mcp", "tabs_create_mcp", "tabs_close_mcp", "navigate", "get_page_text",
@@ -204,10 +204,10 @@ CALLS_ITEM = ("- Earlier calls filed in Notion by {owner} or a teammate{mates}: 
               "each is. Its people are those who were on that call, not necessarily on this one.")
 # LinkedIn messages through one of the owner's lookup tools (an archive of their LinkedIn inbox): read in
 # the chats run (CHATS). As one more item of the lookups run, they were opened only now and then.
-LINKEDIN_MSG = re.compile(r"linkedin.*(conversation|message|activity|inbox|thread)", re.I)
-LINKEDIN_STEP = ("\n5. {owner}'s LinkedIn messages, for every guest, also when another chat with them turned up: open the LinkedIn "
-                 "conversation itself with {tools}, by the id or profile link from step 1, else by full name. A list of "
-                 "recent LinkedIn activity is no substitute. When several people have that name, take only the one who is "
+# Not a list of recent activity, posts or a group's messages: those stay with the other lookups.
+LINKEDIN_MSG = re.compile(r"^(?!.*(?:activity|post|group)).*linkedin.*(?:conversation|message|inbox|thread)", re.I)
+LINKEDIN_STEP = ("\n5. {owner}'s LinkedIn messages, for every guest (with more than {most}, the {most} who matter most), also when another chat with them turned up: open the LinkedIn "
+                 "conversation itself with {tools}, by the id or profile link from step 1, else by full name. When several people have that name, take only the one who is "
                  "clearly the guest (their company or role fits), else none. Note who wrote first, when and why (an intro, a "
                  "cold message, a reply to a post), and what is waiting on whom.")
 # Chats and texts through the owner's lookup tools (a WhatsApp, Slack or iMessage archive) get a run of
@@ -223,7 +223,7 @@ For each guest (with more than {deep}: all of it for the {deep} who matter most,
 3. Open the chat itself, newest messages first, back to when this meeting was first raised (one more page at most). Its id comes from an earlier result, often from inside another id: in `false_123456@lid_3A5F` the chat is `123456@lid`. One person may have two chats: take the one with the newest messages. Never make an id up from a phone number or a name; with no id in any result, skip this step.
 4. Search the older history with them once, for the meeting's subject or their company, when a tool does that.{linkedin}
 A tool that fails or finds nothing doesn't end it: go on with the next step.
-Who did what comes from the chat itself: an outbound message is {owner}'s, an inbound one the guest's. When a summary and the chat disagree, the chat is right. When you couldn't open the chat, say only what the summary says, without who asked for what unless it is plain there. Name a person in full when a message is about them. Keep each side's own points apart: when {owner} answers or comments on something the guest wrote (a post, an article), say which point is whose ("28 Nov, LinkedIn: {owner} wrote first, about Sam's post on audits, adding that the backlog is the harder part"). A proposal nobody answered is not agreed. Mail is read elsewhere: leave email threads out.
+Who did what comes from the chat itself: an outbound message is {owner}'s, an inbound one the guest's. When a summary and the chat disagree, the chat is right. When you couldn't open the chat, say only what the summary says, without who asked for what unless it is plain there. Name a person in full when a message is about them. Keep each side's own points apart: when {owner} answers or comments on something the guest wrote (a post, an article), say which point is whose ("28 Nov: {owner} wrote first, about Sam's post on audits, adding that the backlog is the harder part"). A proposal nobody answered is not agreed. Mail is read elsewhere: leave email threads out.
 
 Then reply with JSON only, nothing before or after it:
 {{"messages": [{{"guest": "<their address from the invite, or their name when it gives none>", "said": "<the date, the app, who said it, and what>"}}]}}
@@ -1126,7 +1126,7 @@ def build(inp, c, owner, calls=None):
             step, msgs = "", linkedin_msgs(chats)
             if msgs:   # one more lookup a guest
                 most += min(max(len(people), 1), MOST_ENRICHED)
-                step = LINKEDIN_STEP.format(owner=owner, tools=" or ".join(f"`{t}`" for t in msgs))
+                step = LINKEDIN_STEP.format(owner=owner, most=MOST_ENRICHED, tools=" or ".join(f"`{t}`" for t in msgs))
             b["chats"] = {"system": CHATS.format(owner=owner, about=about(c), n=most, deep=CHATS_DEEP,
                                                  linkedin=step, also=", and step 5" if msgs else "",
                                                  tools=", ".join(f"`{t}`" for t in chats)),
@@ -1966,7 +1966,7 @@ def main():
             read += lookup_names(used - set(NOTION_TOOLS) - set(EMAIL_TOOLS))
             # Named only when a conversation was really looked up, so the card tells "none" from "not looked".
             opened = {t for got_ in answered.values() for t in got_ or ()} & used
-            if any(not re.search(r"activity", t, re.I) for t in linkedin_msgs(opened)):
+            if linkedin_msgs(opened):
                 read.append("LinkedIn messages")
             rest = unchecked(b["sources"], b.get("lookups") or [])
             b["sources"] = [x for x in rest if x not in WEB] + read + [x for x in rest if x in WEB]

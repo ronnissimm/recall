@@ -66,6 +66,7 @@ def test_every_other_chrome_tool_is_refused(tmp_path):
 def test_with_several_browsers_the_guard_picks_one(tmp_path, monkeypatch):
     monkeypatch.setattr(lg, "OS_NAME", "macos")
     d, st = call_dir(tmp_path)
+    open(st, "w").close()   # no tab made yet
     assert lg.check(tool("select_browser", deviceId="aaaaaaaa-1"), d, st)[0]   # before the list: nothing to pick from
     assert lg.check(tool("list_connected_browsers", x=1), d, st) == (None, {})
 
@@ -73,7 +74,8 @@ def test_with_several_browsers_the_guard_picks_one(tmp_path, monkeypatch):
         lg.post({**tool("list_connected_browsers"), "tool_response": [
             {"type": "text", "text": browsers if isinstance(browsers, str) else json.dumps(browsers)},
             {"type": "text", "text": "2 browsers are connected and none is selected."}]}, st, None)
-    for bad in ("not json", {}, [{"deviceId": "../etc passwd"}], ["x"]):
+    for bad in ("not json", {}, [{"deviceId": "../etc passwd", "osPlatform": "macOS"}], ["x"],
+                [{"deviceId": "cccccccc-3", "osPlatform": "Windows", "connectedAt": 99}]):   # another computer's
         listed(bad)
     assert lg.check(tool("select_browser", deviceId="aaaaaaaa-1"), d, st)[0]
     listed([{"deviceId": "aaaaaaaa-1", "osPlatform": "macOS", "connectedAt": 5}, {"deviceId": "bbbbbbbb-2", "osPlatform": "macOS", "connectedAt": 9},
@@ -81,7 +83,12 @@ def test_with_several_browsers_the_guard_picks_one(tmp_path, monkeypatch):
     # On this kind of computer, connected last, whichever one the model asked for.
     assert lg.check(tool("select_browser", deviceId="aaaaaaaa-1"), d, st) == (None, {"deviceId": "bbbbbbbb-2"})
     assert lg.check(tool("switch_browser"), d, st)[0]
+    with open(st, "a") as f:
+        f.write("made:7\n")
     assert lg.check(nav("https://www.linkedin.com/in/sam-park"), d, st)[0] is None   # not counted as a profile
+    assert lg.check(tool("select_browser", deviceId="aaaaaaaa-1"), d, st)[0]   # no switch once a tab is open
+    listed([{"deviceId": "aaaaaaaa-1", "osPlatform": "macOS", "connectedAt": "2026-01-02"}, {"deviceId": "bbbbbbbb-2", "osPlatform": "macOS", "connectedAt": "2026-01-01"}])
+    assert lg.read_state(st)[-1] == "browser:aaaaaaaa-1"
 
 
 def test_one_profile_and_one_search_a_guest(tmp_path):

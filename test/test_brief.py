@@ -1139,7 +1139,7 @@ def test_which_tools_read_chats():
     for t in ["mcp__docs__get_document_text", "mcp__files__read_text", "mcp__crm__search_full_text", "mcp__github__get_commit_message",
               "mcp__claude_ai_Outlook__search_messages", "mcp__ms365__list_messages", "mcp__fastmail__search_messages", "mcp__imap__list_messages", "mcp__x__search_email_messages",
               "mcp__claude_ai_Slack__slack_read_user_profile", "mcp__archive__get_whatsapp_group_conversation",
-              "mcp__archive__get_linkedin_profile", "mcp__archive__get_person_context", "mcp__archive__find_people"]:
+              "mcp__archive__get_linkedin_profile", "mcp__archive__list_linkedin_activity", "mcp__x__get_linkedin_group_messages", "mcp__archive__get_person_context", "mcp__archive__find_people"]:
         assert brief.chat_tools([t]) == [], t
 
 
