@@ -106,6 +106,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     /// When that event ends: past it, the event no longer tells a rejoin (the next recording finds
     /// none, or the next meeting's).
     var currentEventEnd: Date?
+    /// When it starts, and the invitees who said no to it (LateGuest.swift).
+    var currentEventStart: Date?
+    var currentEventDeclined: Set<String> = []
+    /// Whether this call's guests have joined (LateGuest.swift), when that was last looked at, and the
+    /// meetings already settled: a guest came, or the card was shown (one card a meeting, rejoined or not).
+    var lateGuest: LateGuestWatch?
+    var lateGuestLook = Date.distantPast
+    var lateGuestDone: Set<String> = []
     /// The calendar was looked at for this recording (startBrief): a rejoin is decided only then.
     var currentEventLooked = false
     /// The owner said this recording is not the same call as an earlier one ("Not the same call").
@@ -446,6 +454,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         case .recording(let call, let rec, let dir, let started):
             if rec.failure != nil { streamFailed(); return }
             checkSpace(dir: dir, rec: rec)
+            checkLateGuest(call: call, rec: rec, dir: dir, started: started)
             guard !checking else { return }
             checking = true
             let cfg = config, address = currentMeetingURL, suppressed = suppressedKeys
@@ -1013,6 +1022,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                 self.currentEventIDs = []
                 self.currentEventLinked = false
                 self.currentEventEnd = nil
+                self.currentEventStart = nil
+                self.currentEventDeclined = []
+                self.dropLateGuest()
                 self.currentEventLooked = false
                 self.currentSeparate = false
                 self.quietChecks = 0
@@ -1163,6 +1175,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         // "Recording…" is over: with the Alerts style it would stay on screen after the call.
         clearNotification(Self.noteID("recording", dir))
         dropNextHeld()
+        dropLateGuest()   // its email says "I'm on the call"
         // The live transcription stops before the files are finished and trimmed; what it did is kept.
         endLive()
         live.stop()

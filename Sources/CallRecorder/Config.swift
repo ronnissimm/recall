@@ -243,6 +243,22 @@ struct Config: Codable {
     var briefNoLink = false
     /// Keep automatic brief cards folded until the owner asks to see the details.
     var hideBriefDetails = false
+    /// A meeting with someone from outside on the invite that none of them has joined, some minutes in:
+    /// a card offers to email them, asking whether they are still joining or would rather reschedule
+    /// (LateGuest.swift, pipeline/late_guest.py). Nothing goes out without a click.
+    var lateGuest = true
+    /// Minutes after the meeting's start before the card comes.
+    var lateGuestMinutes: Int = 5
+    /// "noneJoined": only while no guest is on the call, one of several is enough. "anyMissing": also for
+    /// those still missing once another guest is there (told by the names on the meeting's screen).
+    var lateGuestFor = "noneJoined"
+    /// The card closes itself after this many seconds (paused while the pointer is on it).
+    var lateGuestSeconds: Int = 300
+    /// The card's button sends the email through the Gmail connector. Off, or without one: it opens a draft.
+    var lateGuestSend = true
+    /// The email's subject and text ("": late_guest.py's own), with {names}, {meeting} and {owner} filled in.
+    var lateGuestSubject = ""
+    var lateGuestMessage = ""
     /// How long the call app may go quiet (mic released) before the recording stops: long enough for
     /// a blip (AirPods connecting, a mic switch, a reconnect), short enough that leaving a call ends
     /// its recording at once. A rejoin of the same meeting is added to the same call (CallParts), so

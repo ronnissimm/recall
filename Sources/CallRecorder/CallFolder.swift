@@ -144,12 +144,16 @@ extension AppController {
     /// `replace`: another event than the one noted before (repickEvent): what it doesn't have is
     /// taken back too.
     func noteEvent(title: String, people: [[String: Any]], rec: Recorder, replace: Bool = false, key: String = "",
-                   ids: Set<String> = [], linked: Bool = false, end: Date? = nil) {
+                   ids: Set<String> = [], linked: Bool = false, end: Date? = nil, start: Date? = nil) {
         guard case .recording(_, let r, _, _) = state, r === rec else { return }
         let invitees = MeetingJoin.invitees(people)
         let own = MeetingJoin.ownerDomains(people)
         let t = CallTitle.clean(title)
-        if !key.isEmpty { currentEventEnd = end }
+        if !key.isEmpty {
+            currentEventEnd = end
+            currentEventStart = start
+            currentEventDeclined = Set(people.filter { $0["declined"] as? Bool == true }.compactMap { ($0["email"] as? String)?.lowercased() })
+        }
         if !key.isEmpty && (key != currentEventKey || ids != currentEventIDs || linked != currentEventLinked) {
             currentEventKey = key
             currentEventIDs = ids

@@ -11,7 +11,7 @@ Asks Claude (Haiku, one read-only tool: the connector's list_events) for the eve
    "events": [{"title", "start", "end" (unix times), "texts": [meeting link,
    location, description...], "organizer": bool (the owner organises it), "response": "accepted" |
    "declined" | "tentative" | "needsAction" | "" (the owner's own answer), "attendees": [{"name",
-   "email", "me"}], "owner": the owner's address where this event shows it, "from": the organizer's
+   "email", "me", "declined": true (only when they said no)}], "owner": the owner's address where this event shows it, "from": the organizer's
    address}]}
 Exit 0 when written; 1 with one line on stderr when not (signed out, no connector, no answer).
 
@@ -97,6 +97,8 @@ def event(e):
         name = clip(a.get("displayName"), 80)
         if (mail or name) and (len(people) < 19 or (me and len(people) < 20)):
             people.append({"name": name, "email": mail, "me": me})
+            if a.get("responseStatus") == "declined":
+                people[-1]["declined"] = True
     org = e.get("organizer")
     # The owner's own address, where this event shows it: their line in the guest list, or the
     # organizer or creator when Google marks that "self" (an event of their own has no guest list).

@@ -356,6 +356,13 @@ def open_draft(d, where=None, c=None):
     if not enabled(c) and where in (None, "auto"):
         sys.exit("follow-up drafts are turned off (followUpOpenIn: off)")
     target = resolve(c, draft, where)
+    done = open_at(d, draft, target, c)
+    util.atomic_write_bytes(os.path.join(d, MARKER), target.encode())
+    return done
+
+
+def open_at(d, draft, target, c, what="follow-up"):
+    """Opens a checked draft (load, late_guest.draft) at `target`; returns a line saying what happened."""
     acct = account(c)
     gmail_why = ""
     if target == "gmail" and c.get("followUpGmailDraft") is not False:
@@ -369,8 +376,7 @@ def open_draft(d, where=None, c=None):
         if view and acct:
             view = gmail_draft.for_account(view, acct)
         if view and _open(view):
-            util.atomic_write_bytes(os.path.join(d, MARKER), target.encode())
-            done = "opened the follow-up draft in Gmail (saved in your Drafts" + (f" of {acct})" if acct else ")")
+            done = f"opened the {what} draft in Gmail (saved in your Drafts" + (f" of {acct})" if acct else ")")
             if draft["dropped"]:
                 done += f"; left out {len(draft['dropped'])} address(es) that weren't on the invite"
             return done
@@ -381,21 +387,20 @@ def open_draft(d, where=None, c=None):
         _copy(clip)
     done = ""
     if url is None:
-        done = "copied the follow-up to the clipboard"
+        done = f"copied the {what} to the clipboard"
     elif target in APPS and _open(url, APPS[target]):
-        done = f"opened the follow-up draft in {TARGETS[target]}"
+        done = f"opened the {what} draft in {TARGETS[target]}"
     elif _open(url):
-        done = "opened the follow-up draft" + (" in WhatsApp" if target == "whatsapp" else f" ({TARGETS.get(target, target)})")
+        done = f"opened the {what} draft" + (" in WhatsApp" if target == "whatsapp" else f" ({TARGETS.get(target, target)})")
     else:
         _copy(as_text(draft))
-        done = "couldn't open an email app; copied the follow-up to the clipboard"
+        done = f"couldn't open an email app; copied the {what} to the clipboard"
     if clip is not None and url is not None:
         done += " (the text is on the clipboard too: paste it in)"
     if draft["dropped"]:
         done += f"; left out {len(draft['dropped'])} address(es) that weren't on the invite"
     if gmail_why:
         done += f" (not as a Gmail draft: {gmail_why})"
-    util.atomic_write_bytes(os.path.join(d, MARKER), target.encode())
     return done
 
 
