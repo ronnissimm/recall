@@ -1030,7 +1030,7 @@ def test_a_guest_known_by_address_only_gets_a_name_from_the_title_or_booking():
     assert brief.guests({"event": "Dana Levi", "attendees": [{"name": "", "email": "dlevi@corp.example"}]}, "Dana Levi")[0]["name"] == ""
 
 
-def test_booking_linkedin_messages_and_filed_calls_are_looked_up(tmp_path):
+def test_booking_and_filed_calls_are_looked_up(tmp_path):
     c = config(tmp_path, briefNotion=True, teammates=["Noa Bar", "noa@ours.com"],
                notionCallsDatabase="collection://11111111-2222-4333-8444-555555555555",
                briefTools=["mcp__crm__get_linkedin_conversation", "mcp__Cal_com__list_contacts"], webLookup=False)
@@ -1038,7 +1038,6 @@ def test_booking_linkedin_messages_and_filed_calls_are_looked_up(tmp_path):
     inp = {"invite": "Need to make changes? https://app.cal.com/booking/abcDEF123456?changes=true"}
     tools, web, items = brief.lookups(c, people, inp, "Dana")
     assert "mcp__Cal_com__get_booking" in tools and any("abcDEF123456" in i for i in items)
-    assert any("LinkedIn messages" in i and "get_linkedin_conversation" in i for i in items)
     calls = next(i for i in items if "Earlier calls filed" in i)
     assert "(Noa Bar)" in calls and "collection://11111111" in calls and "noa@ours.com" not in calls
     tools, _, items = brief.lookups(c, people, {}, "Dana")   # no booking link: no booking lookup
@@ -1050,7 +1049,7 @@ def test_chats_get_a_run_of_their_own(tmp_path):
                                          "get_whatsapp_conversation", "get_linkedin_conversation", "get_call_history")]
     inp = {"attendees": [{"name": "Sam Park", "email": "sam@theirs.com"}]}
     b = brief.build(inp, config(tmp_path, briefTools=ts + ["mcp__crm__search_contacts"], webLookup=False), "Dana", [])
-    assert b["chats"]["tools"] == ts[:5]   # not LinkedIn's, the call log's or another server's
+    assert b["chats"]["tools"] == ts[:6]   # LinkedIn's messages too; not the call log's or another server's
     assert b["research"]["tools"] == [*ts[:4], *ts[5:], "mcp__crm__search_contacts"]   # who they are, in both
     assert "whatsapp" not in b["research"]["system"] and "`mcp__archive__get_whatsapp_conversation`" in b["chats"]["system"]
     assert set(b["tools"]) == set(ts) | {"mcp__crm__search_contacts"}
@@ -1134,14 +1133,37 @@ def test_what_the_chats_said_reaches_the_brief(tmp_path):
 def test_which_tools_read_chats():
     chat = ["mcp__archive__search_messages", "mcp__x__read_chat", "mcp__imessage__search", "mcp__claude_ai_Slack__slack_search_public",
             "mcp__codex_apps_slack__search", "mcp__slack__get_channel_history", "mcp__sms__list_threads",
-            "mcp__archive__find_chat_by_email", "mcp__archive__get_whatsapp_conversation"]
+            "mcp__archive__find_chat_by_email", "mcp__archive__get_linkedin_conversation", "mcp__x__list_linkedin_messages", "mcp__archive__get_whatsapp_conversation"]
     for t in chat:
         assert brief.chat_tools([t]) == [t], t
     for t in ["mcp__docs__get_document_text", "mcp__files__read_text", "mcp__crm__search_full_text", "mcp__github__get_commit_message",
               "mcp__claude_ai_Outlook__search_messages", "mcp__ms365__list_messages", "mcp__fastmail__search_messages", "mcp__imap__list_messages", "mcp__x__search_email_messages",
               "mcp__claude_ai_Slack__slack_read_user_profile", "mcp__archive__get_whatsapp_group_conversation",
-              "mcp__archive__get_linkedin_conversation", "mcp__archive__get_person_context", "mcp__archive__find_people"]:
+              "mcp__archive__get_linkedin_profile", "mcp__archive__get_person_context", "mcp__archive__find_people"]:
         assert brief.chat_tools([t]) == [], t
+
+
+def test_linkedin_messages_are_read_for_every_guest_in_the_chats_run(tmp_path):
+    inp = {"attendees": [{"name": f"Sam Park{x}", "email": f"sam{x}@theirs.com"} for x in "abc"]}
+
+    def chats(*tools):
+        return brief.build(inp, config(tmp_path, briefTools=[f"mcp__archive__{t}" for t in tools], webLookup=False), "Dana", [])["chats"]
+    plain, both = chats("get_whatsapp_conversation"), chats("get_whatsapp_conversation", "get_linkedin_conversation")
+    assert "LinkedIn" not in plain["system"] and "step 5" not in plain["system"]
+    assert "`mcp__archive__get_linkedin_conversation`" in both["system"].split("\n5. ")[1] and "and step 5" in both["system"]
+    assert both["turns"] == plain["turns"] + 6   # one more lookup a guest
+
+
+def test_checked_names_linkedin_messages_only_when_a_conversation_was_looked_up(tmp_path):
+    tools = ["mcp__archive__get_linkedin_conversation", "mcp__archive__list_linkedin_activity"]
+    for used, failed, want in ((tools[0], False, True), (tools[0], True, False), (tools[1], False, False)):
+        (tmp_path / "out").write_text("\n".join(json.dumps(x) for x in (
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "1", "name": used}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": "x", "is_error": failed}]}},
+            {"type": "result", "subtype": "success", "is_error": False, "result": '{"messages": []}'})))
+        claude, _ = chat_claude(tmp_path, f"cat {tmp_path / 'out'}")
+        got = run_brief(tmp_path, claude, config(tmp_path, briefTools=tools, webLookup=False))
+        assert ("LinkedIn messages" in got["sources"]) == want
 
 
 def test_a_tool_that_may_be_a_crm_stays_in_the_lookups_run():
