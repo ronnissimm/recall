@@ -1155,11 +1155,18 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         return r
     }
 
+    /// The call's own window is filmed whenever it is on screen: not a screen that isn't recorded, all of
+    /// it, nor all of an app's windows (Teams: its chat list names people who aren't on the call).
+    var canPicture: Bool {
+        guard config.recordScreen, config.recordOnlyCallApp else { return false }
+        return lock.withLock { filmed != nil && follow != nil && target != .app }
+    }
+
     /// A still picture of what is filmed now, kept nowhere, and whether it is a browser's whole window
     /// (its tabs and address bar at the top). nil while nothing of the call is on screen, or when the
-    /// screen isn't recorded, or all of it is (other apps' windows too).
+    /// call's own window isn't what is filmed (canPicture).
     func picture() async -> (image: CGImage, browser: Bool)? {
-        guard config.recordScreen, config.recordOnlyCallApp, !stopping else { return nil }
+        guard canPicture, !stopping else { return nil }
         let now = lock.withLock { () -> (f: (filter: SCContentFilter, area: CGRect, width: Int, height: Int), target: ScreenTarget, browser: Bool)? in
             guard let filmed, target != .away, !switchPending else { return nil }
             return (filmed, target, follow?.browser == true && target == .call)

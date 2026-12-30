@@ -33,6 +33,8 @@ struct LateGuestTests {
         let hebrew = P(name: "דנה כהן", email: "d@northwind.example")
         #expect(missing([hebrew], speech: true, colleagues: true, colleagueSeen: true) == nil)
         #expect(missing([hebrew], colleagues: true) == [hebrew])   // silence is enough
+        // Silence before the meeting's window was ever read: they may be there on mute.
+        #expect(LateGuest.missing([dana], seen: [], speech: false, colleagues: false, colleagueSeen: false, looked: false, anyMissing: false) == nil)
     }
 
     @Test func oneGuestIsEnoughUnlessAskedForEach() {
@@ -55,6 +57,8 @@ struct LateGuestTests {
         #expect(!shows(dana, lines("Alex Kim", "5:02 PM", "Mute")))
         // Another Dana on the invite: the first name alone says nothing.
         #expect(!shows(dana, lines("Dana"), others: [P(name: "Dana Roe", email: "r@acme.example")]))
+        // The owner's own tile, with the guest's first name.
+        #expect(!shows(dana, lines("Dana Levi"), others: [P(name: "Dana", email: "")]) && shows(dana, lines("Dana Cohen"), others: [P(name: "Dana", email: "")]))
         // A sentence, a browser tab.
         #expect(!shows(dana, lines("Did Dana Cohen say when they would join us today", "Dana Cohen | LinkedIn")))
     }

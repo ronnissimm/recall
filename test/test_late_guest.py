@@ -35,6 +35,18 @@ def test_who_is_a_guest():
     assert lg.who({**META, "ownerDomains": []}, {})[0] == []
 
 
+def test_the_owner_is_neither_guest_nor_colleague():
+    m = {**META, "invitees": [{"name": "Dana Cohen", "email": "dana@northwind.example"}, {"name": "Sam Lee", "email": "sam@acme.example"},
+                              {"name": "S", "email": "s@acme.example", "me": True}, {"name": "", "email": "sam.lee@home.example"}]}
+    guests, mates = lg.who(m, {"followUpAccount": "Sam.Lee@home.example"})
+    assert [g["email"] for g in guests] == ["dana@northwind.example"] and mates == []
+
+
+def test_off_means_no_sending(monkeypatch):
+    monkeypatch.setattr(gmail_draft, "can_send", lambda c: True)
+    assert lg.may_send({}) and not lg.may_send({"lateGuest": False}) and not lg.may_send({"lateGuestSend": False})
+
+
 def test_the_email():
     e = lg.compose(META, C, ["dana@northwind.example"])
     assert e["to"] == ["dana@northwind.example"] and e["subject"] == "Are you still joining? Northwind intro"
@@ -155,6 +167,25 @@ def test_send_outcomes(tmp_path, monkeypatch):
     claude(tmp_path, monkeypatch, answer("403: insufficient authentication scopes", error=True))
     assert gmail_draft.can_send({})
     assert gmail_draft.send(d, DRAFT, {})[0] == "not-sent" and not gmail_draft.can_send({})
+
+
+def test_the_email_has_no_signature_the_card_didnt_show(monkeypatch):
+    seen = []
+    monkeypatch.setattr(gmail_draft.ai, "path", lambda c: "/x/claude")
+    monkeypatch.setattr(gmail_draft.ai, "provider", lambda c: "claude")
+    monkeypatch.setattr(gmail_draft, "_session", lambda claude, inp, d, tool: seen.append(inp) or (None, "stop", False, False))
+    gmail_draft.send("/tmp", DRAFT, {})
+    assert seen[0]["includeSignature"] is False and seen[0]["body"] == DRAFT["body"]
+
+
+def test_a_connected_gmail_counts_over_an_old_mark(monkeypatch):
+    monkeypatch.setattr(gmail_draft.ai, "path", lambda c: "/x/claude")
+    monkeypatch.setattr(gmail_draft.ai, "provider", lambda c: "claude")
+    gmail_draft._mark_unavailable({})
+    monkeypatch.setattr(gmail_draft, "_connected", lambda c: None)
+    assert not gmail_draft.can_send({})
+    monkeypatch.setattr(gmail_draft, "_connected", lambda c: True)
+    assert gmail_draft.can_send({})
 
 
 def test_codex_never_sends(monkeypatch):

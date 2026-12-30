@@ -341,20 +341,22 @@ def _run(claude, inp, c=None, call_dir=None):
 def can_send(c):
     """Whether send() has a chance: Claude Code (Codex is given no tool that sends) with a Gmail
     connector that isn't known to be missing or refused."""
-    return bool(not ai.openai(c) and ai.path(c) and _connected(c) is not False
-                and not _unavailable(c) and not _unavailable(c, NO_SENDING))
+    on = _connected(c)
+    return bool(not ai.openai(c) and ai.path(c) and on is not False
+                and (on or not _unavailable(c)) and not _unavailable(c, NO_SENDING))
 
 
 def send(d, draft, c):
     """Sends `draft` from the owner's Gmail, once: ("sent", ""), ("not-sent", why), or ("unsure", why)
     when the call reached Gmail and no clear answer came back: then it may have gone out, and it is
-    never tried again by itself. Only for an email the owner saw whole and pressed Send on."""
+    never tried again by itself. Only for an email the owner saw whole and pressed Send on: so without
+    the Gmail signature, which the card didn't show."""
     claude = ai.path(c)
     if not claude or ai.openai(c):
         return "not-sent", "sending needs Claude Code and its Gmail connector"
     if _connected(c) is False:
         return "not-sent", f"the Gmail connector isn't connected in {ai.connector_place(c)}"
-    out, err, late, ran = _session(claude, tool_input(draft), d, SEND)
+    out, err, late, ran = _session(claude, {**tool_input(draft), "includeSignature": False}, d, SEND)
     if out is None:
         return "not-sent", err
     answer = tool_answer(out, SEND)

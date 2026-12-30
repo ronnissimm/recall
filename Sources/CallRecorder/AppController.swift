@@ -1024,7 +1024,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                 self.currentEventEnd = nil
                 self.currentEventStart = nil
                 self.currentEventDeclined = []
-                self.lateGuest = nil
+                self.dropLateGuest()
                 self.currentEventLooked = false
                 self.currentSeparate = false
                 self.quietChecks = 0
@@ -1175,6 +1175,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         // "Recording…" is over: with the Alerts style it would stay on screen after the call.
         clearNotification(Self.noteID("recording", dir))
         dropNextHeld()
+        dropLateGuest()   // its email says "I'm on the call"
         // The live transcription stops before the files are finished and trimmed; what it did is kept.
         endLive()
         live.stop()

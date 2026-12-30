@@ -45,14 +45,15 @@ enum LateGuest {
 
     /// The guests to ask about: [] when enough of them are there, nil when it can't be told.
     /// `seen`: addresses of the guests whose name was on screen; `speech`: someone was heard on the
-    /// call's sound; `colleagues`: some are on the invite; `colleagueSeen`: one's name was on screen.
+    /// call's sound; `colleagues`: some are on the invite; `colleagueSeen`: one's name was on screen;
+    /// `looked`: the meeting's window was read, or can't be on this call.
     static func missing(_ guests: [Person], seen: Set<String>, speech: Bool, colleagues: Bool, colleagueSeen: Bool,
-                        anyMissing: Bool) -> [Person]? {
+                        looked: Bool = true, anyMissing: Bool) -> [Person]? {
         let rest = guests.filter { !seen.contains($0.email) }
         if rest.isEmpty || (!anyMissing && !seen.isEmpty) { return [] }
         if seen.isEmpty {
-            // Silence, and no guest's name: nobody came.
-            if !speech { return rest }
+            // Silence, and no guest's name: nobody came. Not before the screen was read: they may be muted.
+            if !speech { return looked ? rest : nil }
             // Someone speaks. With no colleague invited it is a guest; which one can't be told.
             if !colleagues { return guests.count == 1 || !anyMissing ? [] : nil }
             // It may be a colleague: only when the names on screen can be read, theirs among them.
@@ -240,6 +241,8 @@ final class LateGuestWatch {
     var panel: PopupPanel?
     var seen: Set<String> = []
     var colleagueSeen = false
+    /// The meeting's window was read at least once.
+    var looked = false
     var speech = 0.0
     /// How much of the call's sound was listened to (AudioRing.sampleCount).
     var heardTo: UInt64 = 0
@@ -267,19 +270,23 @@ extension AppController {
         w.checking = true
         if !w.known { return findGuests(w) }
 
+        // Before the meeting's start it may be another call (an unplanned one in the same app): that the
+        // window can be read counts, who is there doesn't.
+        let early = Date() < start, canLook = rec.canPicture
+        let me = LateGuest.Person(name: cfg.ownerName, email: "")
         let title = currentEventTitle, guests = w.guests, mates = w.colleagues
         let total = rec.liveSystem.sampleCount
         // At most two minutes at a time: more than the time since the last look.
         let fresh = min(120, Double(total - min(total, w.heardTo)) / AudioRing.rate)
         w.heardTo = total
-        let listen = w.speech < LateGuest.someone
+        let listen = !early && w.speech < LateGuest.someone
         // Nobody else's voice alone settles it when no colleague is invited: the screen is read all the
         // same, for a guest who is there and muted.
         Task.detached(priority: .utility) { [weak self] in
             let speech = listen ? LateGuest.speech(rec.liveSystem.last(fresh)) : 0
             var lines: [LateGuest.Line] = []
             if let p = await rec.picture() { lines = LateGuest.read(p.image, browser: p.browser) }
-            let all = guests + mates
+            let all = guests + mates + [me], read = !lines.isEmpty
             func onScreen(_ p: LateGuest.Person) -> Bool {
                 LateGuest.shows(p, lines, title: title, others: all.filter { $0 != p })
             }
@@ -287,10 +294,12 @@ extension AppController {
             await MainActor.run {
                 guard let self, self.lateGuest === w else { return }
                 w.checking = false
+                w.looked = w.looked || read
+                guard !early else { return }
                 w.speech += speech
                 w.seen.formUnion(seen)
                 w.colleagueSeen = w.colleagueSeen || mate
-                self.settleLateGuest(w, start: start, started: started, cfg: cfg)
+                self.settleLateGuest(w, start: start, started: started, looked: w.looked || !canLook, cfg: cfg)
             }
         }
     }
@@ -317,9 +326,9 @@ extension AppController {
         }
     }
 
-    private func settleLateGuest(_ w: LateGuestWatch, start: Date, started: Date, cfg: Config) {
+    private func settleLateGuest(_ w: LateGuestWatch, start: Date, started: Date, looked: Bool, cfg: Config) {
         let missing = LateGuest.missing(w.guests, seen: w.seen, speech: w.speech >= LateGuest.someone, colleagues: !w.colleagues.isEmpty,
-                                        colleagueSeen: w.colleagueSeen, anyMissing: cfg.lateGuestFor == "anyMissing")
+                                        colleagueSeen: w.colleagueSeen, looked: looked, anyMissing: cfg.lateGuestFor == "anyMissing")
         if missing?.isEmpty == true {
             Log.call(w.dir, "late guest: \(w.seen.isEmpty ? "someone is heard on the call" : "\(w.seen.count) of \(w.guests.count) guest(s) seen on the call")")
             w.finished = true
@@ -357,7 +366,7 @@ extension AppController {
         }
     }
 
-    /// The event the watch was for isn't the call's (any more), or the setting is off.
+    /// The call is over, the event the watch was for isn't the call's (any more), or the setting is off.
     func dropLateGuest() {
         if let w = lateGuest, !w.sending { w.panel?.dismiss() }
         lateGuest = nil

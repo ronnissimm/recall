@@ -59,13 +59,17 @@ def first_name(name):
 
 def who(m, c, declined=()):
     """(guests from outside, colleagues), each [{name, email}], from the invite in meta.json. A guest
-    who declined isn't waited for."""
+    who declined isn't waited for. The owner is neither, also at an address the calendar doesn't
+    mark as theirs."""
     out = {g["email"] for g in trim_start.guests(m, c)}
     gone = {str(x).strip().lower() for x in declined}
     guests, mates = [], []
+    mine, owner = people.email(c.get("followUpAccount")).lower(), trim_start.norm(m.get("ownerName"))
     for i in people.invitees("", m, older=False):
         mail = people.email(i.get("email")).lower()
         if not mail or mail.rpartition("@")[2] in NOT_PEOPLE:
+            continue
+        if i.get("me") or mail == mine or (owner and trim_start.norm(i.get("name")) == owner):
             continue
         row = {"name": _names(i.get("name")), "email": mail}
         if mail not in out:
@@ -110,8 +114,9 @@ def compose(m, c, to):
 
 
 def may_send(c):
-    """Send email on the card (else only a draft): lateGuestSend, and a Gmail connector that can."""
-    if c.get("lateGuestSend") is False:
+    """Send email on the card (else only a draft): lateGuestSend, and a Gmail connector that can.
+    Never with the card off."""
+    if c.get("lateGuest") is False or c.get("lateGuestSend") is False:
         return False
     import gmail_draft
     return gmail_draft.can_send(c)
