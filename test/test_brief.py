@@ -1151,6 +1151,7 @@ def test_linkedin_messages_are_read_for_every_guest_in_the_chats_run(tmp_path):
     plain, both = chats("get_whatsapp_conversation"), chats("get_whatsapp_conversation", "get_linkedin_conversation")
     assert "LinkedIn" not in plain["system"] and "step 5" not in plain["system"]
     assert "`mcp__archive__get_linkedin_conversation`" in both["system"].split("\n5. ")[1] and "and step 5" in both["system"]
+    assert "which point is whose" in both["system"] and "{" not in both["system"].split("Then reply with JSON")[0]
     assert both["turns"] == plain["turns"] + 6   # one more lookup a guest
 
 

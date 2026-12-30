@@ -223,7 +223,7 @@ For each guest (with more than {deep}: all of it for the {deep} who matter most,
 3. Open the chat itself, newest messages first, back to when this meeting was first raised (one more page at most). Its id comes from an earlier result, often from inside another id: in `false_123456@lid_3A5F` the chat is `123456@lid`. One person may have two chats: take the one with the newest messages. Never make an id up from a phone number or a name; with no id in any result, skip this step.
 4. Search the older history with them once, for the meeting's subject or their company, when a tool does that.{linkedin}
 A tool that fails or finds nothing doesn't end it: go on with the next step.
-Who did what comes from the chat itself: an outbound message is {owner}'s, an inbound one the guest's. When a summary and the chat disagree, the chat is right. When you couldn't open the chat, say only what the summary says, without who asked for what unless it is plain there. Name a person in full when a message is about them. A proposal nobody answered is not agreed. Mail is read elsewhere: leave email threads out.
+Who did what comes from the chat itself: an outbound message is {owner}'s, an inbound one the guest's. When a summary and the chat disagree, the chat is right. When you couldn't open the chat, say only what the summary says, without who asked for what unless it is plain there. Name a person in full when a message is about them. Keep each side's own points apart: when {owner} answers or comments on something the guest wrote (a post, an article), say which point is whose ("28 Nov, LinkedIn: {owner} wrote first, about Sam's post on audits, adding that the backlog is the harder part"). A proposal nobody answered is not agreed. Mail is read elsewhere: leave email threads out.
 
 Then reply with JSON only, nothing before or after it:
 {{"messages": [{{"guest": "<their address from the invite, or their name when it gives none>", "said": "<the date, the app, who said it, and what>"}}]}}
@@ -1332,7 +1332,8 @@ def final_run(b, people, facts, owner, messages=()):
     if messages:
         parts.append(f"What {owner} and they wrote each other in chats (guest: what was said; often the best source for why "
                      "this meeting was set, who suggested a guest and what is open; never in the first line or a Company line). "
-                     "Keep who did, said, proposed or owes each thing, to whom, and the order things happened in, exactly as given here; leave out what "
+                     "Keep who did, said, proposed or owes each thing, to whom, and the order things happened in, exactly as given here: a point the owner made, also about a guest's own post, "
+                     "is never the guest's (it is \"you said\"); leave out what "
                      "an earlier call or this one has settled:\n"
                      + json.dumps(list(messages), ensure_ascii=False, indent=1))
     parts += b.get("linked") or []
