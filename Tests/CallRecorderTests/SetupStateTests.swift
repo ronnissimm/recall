@@ -8,7 +8,7 @@ import Foundation
         #expect(!SetupState(Config()).done)
     }
 
-    // Describing the calls isn't a setup that works: every call would wait.
+    // Describing the calls doesn't choose a place for them.
     @Test func aboutOrCallTypesAloneAreNotDone() {
         var c = Config()
         c.aboutUs = "We sell a product to small teams."

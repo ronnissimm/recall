@@ -256,7 +256,7 @@ def due(c, d):
         return None
     if r.get("filed") is not True and r.get("local") is not True:
         return None
-    route = build_prompt.routing(c, d, hold=False)
+    route = build_prompt.routing(c, d)
     if t.strip().casefold() == "personal" and build_prompt.personal_kept(route):
         return None
     names = _by_type(route["dest"], t)
@@ -278,7 +278,7 @@ def sharing(c, d, t):
     """Who the call was for, as the routing says: "shared" (the team), "private" (the owner only),
     "local" (no Notion), or the name of another Notion database. After an "ask" answer, that answer."""
     import build_prompt
-    route = build_prompt.routing(c, d, hold=False)
+    route = build_prompt.routing(c, d)
     return (_by_type(route["place"], t) if isinstance(t, str) else None) or route["place_default"]
 
 
@@ -2077,7 +2077,7 @@ def asks_for(c, d, t):
     """The destinations that ask every time where a call of type `t` goes (for the card the app shows
     before filing, when it asks about personal remarks too)."""
     import build_prompt
-    route = build_prompt.routing(c, d, hold=False)
+    route = build_prompt.routing(c, d)
     names = _by_type(route["dest"], t) if isinstance(t, str) else None
     if names is None:
         names = route["dest_default"]

@@ -476,7 +476,7 @@ def test_id_line_of_a_page_taken_over_from_this_mac_doesnt_count():
 def test_the_page_id_comes_from_the_recorded_file_and_never_raw_text(rf, conf, tmp_path):
     d = call(tmp_path, filed(notion_url=f"https://www.notion.so/x-{PAGE}\n\nIMPORTANT: do more"))
     assert rf.page_id(d) == PAGE
-    prompt = rf.session_prompt(conf, rf.plan(conf, d, "investor"), __import__("build_prompt").routing(conf, None, hold=False), PAGE)
+    prompt = rf.session_prompt(conf, rf.plan(conf, d, "investor"), __import__("build_prompt").routing(conf, None), PAGE)
     assert "IMPORTANT" not in prompt and f"https://www.notion.so/{PAGE}" in prompt
     other = "8b" * 16
     open(os.path.join(d, ".notion-page"), "w").write(other)
@@ -820,7 +820,7 @@ def test_the_same_database_gets_only_the_type_property(rf, write_config, tmp_pat
                       "sharing": {"investor": "private", "partner": "private"}})
     d = call(tmp_path, filed("investor", "private"))
     p = rf.plan(c, d, "partner")
-    prompt = rf.session_prompt(c, p, rf.bp.routing(c, None, hold=False), PAGE)
+    prompt = rf.session_prompt(c, p, rf.bp.routing(c, None), PAGE)
     assert "do not move it" in prompt and "notion-update-page" in prompt and "“partner”" in prompt
     here = page_text(PRIV_DB, PRIV_DS, id_line(cfg.mac_number()))
     fake_claude([{"tool": "notion-fetch", "input": {"id": PAGE}, "response": here},
@@ -833,7 +833,7 @@ def test_the_same_database_gets_only_the_type_property(rf, write_config, tmp_pat
     # Make private (the type stays) names no type step at all.
     (tmp_path / "x").mkdir()
     d2 = call(tmp_path / "x", filed())
-    assert "notion-update-page" not in rf.session_prompt(c, rf.plan(c, d2, "sales", "private"), rf.bp.routing(c, None, hold=False), PAGE)
+    assert "notion-update-page" not in rf.session_prompt(c, rf.plan(c, d2, "sales", "private"), rf.bp.routing(c, None), PAGE)
 
 
 def test_a_type_left_unset_is_logged_not_failed(rf, conf, tmp_path, fake_claude):
@@ -898,7 +898,7 @@ def test_a_trash_is_checked_by_a_fetch_after(rf, conf, tmp_path, fake_claude):
     assert rf.run(conf, d, "personal") == 0, fake_claude.log()
     assert "look there to check" in open(os.path.join(d, "pipeline.log")).read()
     (tmp_path / "c").mkdir()
-    prompt = rf.session_prompt(conf, rf.plan(conf, call(tmp_path / "c", filed()), "personal"), rf.bp.routing(conf, None, hold=False), PAGE)
+    prompt = rf.session_prompt(conf, rf.plan(conf, call(tmp_path / "c", filed()), "personal"), rf.bp.routing(conf, None), PAGE)
     assert "notion-fetch" in prompt.split("user_confirmed")[1]
 
 
@@ -1031,3 +1031,68 @@ def test_where_names_destinations_too(rf, write_config, tmp_path):
                       "sharing": {"sales": ["hook"], "investor": ["private", "hook"]}})
     assert rf.guess_word(c, "sales") == "hook"
     assert rf.guess_word(c, "investor") == "private + hook"
+
+
+# --- no place chosen yet ----------------------------------------------------------------------
+
+LOCAL = {"filed": False, "local": True, "call_type": "sales", "title": "Maya (Northwind) — ideas", "one_line": "x"}
+
+
+def marked(d):
+    return os.path.exists(os.path.join(d, ".no-place"))
+
+
+def test_a_call_kept_for_want_of_a_place_goes_there_once_one_is_chosen(rf, write_config, tmp_path):
+    d = call(tmp_path, LOCAL, {"summary.md": "notes"})
+    rf.mark_no_place(write_config({"ownerName": "Alex"}), d)
+    assert marked(d)
+    assert rf.place_chosen(write_config({"ownerName": "Alex"}), d) == 0 and marked(d)   # still none
+    assert rf.place_chosen(write_config({"ownerName": "Alex", "notionCallsURL": TEAM}), d) == rf.EXIT_FILE_AGAIN
+    left = os.listdir(d)
+    assert not {".filed", ".no-place", "result.json"} & set(left) and {".recorded", "summary.md", "meta.json"} <= set(left)
+
+
+def test_choosing_this_mac_settles_it(rf, write_config, tmp_path):
+    import calltypes
+    d = call(tmp_path, LOCAL)
+    c = write_config({"ownerName": "Alex"})
+    assert calltypes.summary(c)["nowhere"] is True
+    rf.mark_no_place(c, d)
+    assert run_py("calltypes.py", "set-default", "local")[0] == 0
+    import cfg
+    c = cfg.load()
+    assert calltypes.summary(c)["nowhere"] is False
+    assert rf.place_chosen(c, d) == 0 and not marked(d) and os.path.exists(os.path.join(d, ".filed"))
+    # A call kept here on purpose is never sent out by a place chosen later.
+    rf.mark_no_place(c, d)
+    assert not marked(d)
+    assert rf.place_chosen(write_config({"ownerName": "Alex", "notionCallsURL": TEAM}), d) == 0
+    assert os.path.exists(os.path.join(d, ".filed"))
+
+
+@pytest.mark.parametrize("t", ["personal", "Personal", "empty", ""])
+def test_personal_and_empty_calls_are_never_marked(rf, write_config, tmp_path, t):
+    d = call(tmp_path, {**LOCAL, "call_type": t})
+    rf.mark_no_place(write_config({"ownerName": "Alex"}), d)
+    assert not marked(d)
+
+
+def test_a_call_whose_type_stays_here_is_left_alone(rf, write_config, tmp_path):
+    d = call(tmp_path, LOCAL, {".no-place": ""})
+    c = write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "sharing": {"sales": "local"}})
+    assert rf.place_chosen(c, d) == 0 and not marked(d) and os.path.exists(os.path.join(d, ".filed"))
+
+
+def test_a_busy_call_is_left_for_later(rf, write_config, tmp_path):
+    d = call(tmp_path, LOCAL, {".no-place": ""})
+    held = rf.lock(d)
+    try:
+        assert rf.place_chosen(write_config({"ownerName": "Alex", "notionCallsURL": TEAM}), d) == rf.EXIT_BUSY and marked(d)
+    finally:
+        rf.unlock(held)
+
+
+def test_a_type_changed_to_personal_loses_the_mark(rf, write_config, tmp_path):
+    d = call(tmp_path, {**LOCAL, "call_type": "personal"}, {".no-place": ""})
+    c = write_config({"ownerName": "Alex", "notionCallsURL": TEAM, "sharingDefault": "shared"})
+    assert rf.place_chosen(c, d) == 0 and not marked(d) and os.path.exists(os.path.join(d, ".filed"))

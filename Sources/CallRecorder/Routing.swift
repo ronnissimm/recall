@@ -3,12 +3,12 @@ import Foundation
 /// Where calls go, in one plain sentence, as `pipeline/calltypes.py summary` prints it:
 /// {"line": "Filed to your team database, investor calls to your private one; partner calls ask
 /// first.", "nowhere": false, "notion": true}. The pipeline knows the routing rules (the same ones
-/// the filing uses); the app only says what it is told, in the "Call saved" notice, the Settings
+/// the filing uses); the app only says what it is told, in the Settings
 /// page's "Filed to" line, the setup check's last line and the menu.
 struct RoutingSummary: Codable, Equatable {
     /// One sentence on where calls go. Shown only.
     var line: String
-    /// There is nowhere to file calls yet: they wait.
+    /// No place for calls is chosen yet: their notes stay on this Mac until one is.
     var nowhere: Bool
     /// Some calls go to Notion.
     var notion: Bool
@@ -32,27 +32,16 @@ struct RoutingSummary: Codable, Equatable {
         return RoutingSummary(line: "Filed to \(places.joined(separator: ", ")) by your rules.", nowhere: false, notion: notion)
     }
 
-    /// The "Call saved" notification's text: what happens to the call now.
-    static func savedNote(autoProcess: Bool, routing: RoutingSummary) -> String {
-        if !autoProcess {
-            return "Saved. Filing is off, so it waits: File now on Home files it."
-        }
-        if routing.nowhere {
-            return "Transcribing on this Mac. Nowhere to file calls yet: it waits until you choose a place in Settings."
-        }
-        return "Transcribing on this Mac first. " + routing.line
-    }
-
     /// The setup check's last line when nothing is wrong: what the next call will really do.
     static func allSet(autoProcess: Bool, paused: Bool, routing: RoutingSummary) -> String {
-        if routing.nowhere {
-            return "Everything works, but there is nowhere to file calls yet: they are recorded and wait until you choose a place."
-        }
         if !autoProcess {
             return "All set, but filing is off: calls are recorded and wait until you file them from Recent calls."
         }
         if paused {
             return "All set, but auto-recording is paused: resume it, or use Record now. " + routing.line
+        }
+        if routing.nowhere {
+            return "All set. Your next call is recorded by itself, and its notes are kept on this Mac until you choose where calls go."
         }
         return "All set. Your next call is recorded by itself. " + routing.line
     }

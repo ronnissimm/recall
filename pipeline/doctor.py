@@ -4,7 +4,8 @@ sign-in, the Notion and Google Calendar connectors, and that every Notion databa
 name opens. Run by the app's welcome window ("Check that everything works") and by install.sh.
 
   doctor.py           one JSON object per line as each check finishes:
-                      {"id", "title", "ok": true | false | null (a note, not a failure), "detail", "fix"}
+                      {"id", "title", "ok": true | false | null (a note, not a failure), "detail", "fix"},
+                      with "optional": true on a note about something the owner may leave as it is
   doctor.py --text    the same for a person in Terminal
 
 `fix` names what the app offers: "setup" (Set up with Claude), "signin" (Claude sign-in),
@@ -192,13 +193,13 @@ def main():
 
     # 2. Whisper on this Mac
     import importlib.util
-    # An update on a Mac with no Python 3.12 keeps the old venv (install.sh): its pinned packages
+    # An update that could not get Python 3.12 keeps the old venv (install.sh): its pinned packages
     # can't be brought up to date there, and only update.log would say so.
     if PYTHON < (3, 12):
         say("python", "Python for Whisper", False,
             f"the Whisper venv runs Python {PYTHON[0]}.{PYTHON[1]}, older than the 3.12 its packages need, so updates "
-            "can't bring them up to date: install Python 3.12 or newer (python.org, or: brew install python@3.12), "
-            "then run scripts/install.sh again (or wait for the next update), which makes a new venv")
+            "can't bring them up to date: run scripts/install.sh again (or wait for the next update), which downloads "
+            "a newer Python and makes a new venv")
     model = c.get("whisperModel") or "mlx-community/whisper-large-v3-turbo"
     if importlib.util.find_spec("mlx_whisper") is None:
         say("whisper", "Transcription (Whisper)", False, "not installed: run scripts/install.sh again")
@@ -238,7 +239,7 @@ def main():
     cli = ai.cli(c)
     claude = claude_path(c)
     if not claude:
-        how = ("install it (npm install -g @openai/codex, or brew install codex) and sign in with `codex login`"
+        how = ("install it (https://developers.openai.com/codex) and sign in with `codex login`"
                if ai.openai(c) else "install it from claude.com/claude-code and sign in")
         say("claude", cli, False, "not found: " + how, "signin")
         rest_blocked(f"{cli} isn't installed")
@@ -301,7 +302,11 @@ def main():
     misrouted = bool(unused) and not leaves and not destinations(c)
     if not n and not destinations(c) and (elsewhere or misrouted):
         # Calls go only to places outside Notion, or stay on this Mac: the connector isn't needed.
-        say("notion", "Notion connector", None, "not needed: " + (elsewhere or "your calls are set up to go outside Notion"))
+        say("notion", "Notion connector", None, "not needed: " + (elsewhere or "your calls are set up to go outside Notion"), optional=True)
+    elif n is False and not destinations(c):
+        # A fresh install: notes are written and kept on this Mac, so nothing is broken without it.
+        say("notion", "Notion connector", None, "not connected (optional): " + where + (" (Notion)" if ai.openai(c) else " → Notion"),
+            "connectors", optional=True)
     else:
         say("notion", "Notion connector", n,
             "connected" if n else "couldn't tell this time: check again" if n is None
@@ -325,20 +330,22 @@ def main():
     if not dests and misrouted:
         return   # "Where calls go" already said what is wrong; Notion has nothing to add
     if not dests:
+        # Nothing chosen yet, and nothing broken: calls are written up and kept on this Mac.
+        kept, title = "notes are kept on this Mac until you choose a place", "Where calls are filed"
         if not n:
-            say("databases", "Where calls are filed", False, "no Notion database yet: connect Notion, then check again", "setup")
+            say("where", title, None, kept + " (Notion, a notes folder, Apple Notes…)", "setup", optional=True)
             return
-        # Nothing set yet: let Claude (or Codex) look through Notion for the likeliest database and suggest it.
-        say("databases", "Where calls are filed", None, "looking through your Notion for a calls or meetings database…")
+        # Let Claude (or Codex) look through Notion for the likeliest database and suggest it.
+        say("where", title, None, "looking through your Notion for a calls or meetings database…", optional=True)
         import find_notion
         found = find_notion.find(c, claude, env)
         if found:
-            say("databases", "Where calls are filed", False,
-                f"not set yet. {ai.name(c)} suggests “{found[0]['title']}”" + (f" ({found[0]['why']})" if found[0]["why"] else ""),
-                "setup", suggest=found)
+            say("where", title, None,
+                f"{kept}. {ai.name(c)} suggests “{found[0]['title']}”" + (f" ({found[0]['why']})" if found[0]["why"] else ""),
+                "setup", suggest=found, optional=True)
         else:
-            say("databases", "Where calls are filed", False,
-                f"not set yet, and {ai.name(c)} found no calls or meetings database: Set up with {ai.name(c)} can create one", "setup")
+            say("where", title, None, f"{kept}. {ai.name(c)} found no calls or meetings database in your Notion: "
+                f"Set up with {ai.name(c)} can create one", "setup", optional=True)
         return
     # Plain keys (db1, db2…), so the answer can't miss a label over quotes or spelling.
     keyed = {f"db{i + 1}": (label, link) for i, (label, link) in enumerate(dests)}
@@ -495,7 +502,7 @@ def no_notion(c):
     own, gets nothing: that is "" as well."""
     import build_prompt
     try:
-        r = build_prompt.routing(c, "", hold=False)
+        r = build_prompt.routing(c, "")
     except Exception:
         return ""
     if r["held"]:

@@ -84,7 +84,7 @@ def test_show_agrees_with_routing(ct):
     import build_prompt
     for c in ({}, {"notionCallsURL": TEAM}, {"privateNotionURL": PRIV}, {"notionCallsURL": TEAM, "privateNotionURL": PRIV},
               {"notionCallsURL": TEAM, "sharing": {"sales": "privat"}, "sharingDefault": "Shared"}):
-        route = build_prompt.routing(c, None, hold=False)
+        route = build_prompt.routing(c, None)
         got = ct.show(c)
         assert {x["name"]: x["effective"]["place"] for x in got["types"] + [got["personal"]]} == route["place"]
         assert got["other"]["effective"]["place"] == route["place_default"]
@@ -357,7 +357,7 @@ def test_summary_with_the_built_in_rules(ct):
 def test_summary_nothing_set_up(ct):
     s = ct.summary({})
     assert s["nowhere"] is True and s["notion"] is False and s["held"] is True
-    assert s["line"] == "Not set up yet: calls wait on this Mac until you choose where they go."
+    assert s["line"] == "Notes are kept on this Mac until you choose where calls go."
 
 
 def test_summary_all_local_on_purpose_is_not_nowhere(ct):

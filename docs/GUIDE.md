@@ -69,6 +69,8 @@ Each call type goes to one place, or a list of places:
 | *a Notion database by name* | Name it in `notionDatabases`, such as `board` or `hiring`, and those calls are filed there. Whoever that database is shared with in Notion sees them. |
 | *a destination by name* | A `folder` of Markdown notes, an `apple-notes` folder or a `webhook`, named in `destinations` (below). |
 
+**Until you choose a place**, every call is written up and kept on this Mac. Home offers a calls database found in your Notion, **Choose a place…** and **Keep them here**. Once you choose a place, the calls kept until then are filed there too, by the same rules.
+
 Personal calls (family, friends, doctors…) stay on this Mac and are never filed, unless you choose a place for them yourself: **Settings → After a call → Call types → Personal** (`personalCalls` in the settings), any place above but `ask`. `sharingDefault` never applies to them. Wherever they go, they get no coaching or follow-up draft and are never used in briefs or other calls' notes. If a place isn't set up, or a rule names a place that doesn't exist (a typo), the call falls back to the more private one, never the other way.
 
 **Before it's shared.** Each place outside Notion can send **Every call** (the default) or **Ask every time** (`"when": "ask"` on the destination, or **Settings → After a call → Each place you file to**). A place that asks gets a call only once you tick it on the card after the call; no answer in a day sends nothing.

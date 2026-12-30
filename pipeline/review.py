@@ -59,8 +59,6 @@ def notion_status(d, result):
             pass
     if result:
         return "", "Not filed to Notion"
-    if has(".needs-setup"):
-        return "", "Not in Notion: no Notion database is set up yet (Call Recorder menu → Set up with " + _ai_name() + ")"
     if any(has(f".failed-{n}") for n in range(1, 10)):
         return "", "Not in Notion: filing failed. Recent calls → Try filing again"
     if has(".skipped"):

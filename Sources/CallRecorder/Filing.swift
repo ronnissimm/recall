@@ -75,25 +75,21 @@ extension AppController {
                           place: dest, type: r["call_type"] as? String ?? "", unseen: unlessReplaced(fid) { post(false) })
             } else if r["local"] as? Bool == true {
                 let sent = Self.delivered(dir).filter { $0.ok }.map { $0.name }
+                let noPlace = FileManager.default.fileExists(atPath: dir.appendingPathComponent(".no-place").path)
+                // (a place chosen while this one was being written up: it is looked at too)
+                if noPlace { self.placeCheckedFor = "" }
                 let chips = Self.readyChips(place: "local", type: r["call_type"] as? String ?? "", teamSetUp: false, privateSetUp: false, sentTo: sent)
                 let what = [chips.type, chips.place?.text].compactMap { $0 }.joined(separator: " · ")
-                let body = line + (sent.isEmpty ? " Summary and feedback are in the call's folder." : "") + deliveryNote(dir)
-                let post = { [weak self] (quiet: Bool) -> Void in self?.notify(title, body, subtitle: what, about: dir, id: fid, quiet: quiet) }
+                let body = line + (sent.isEmpty ? (noPlace ? " The notes are on this Mac: click to choose where calls go." : " Summary and feedback are in the call's folder.") : "") + deliveryNote(dir)
+                let post = { [weak self] (quiet: Bool) -> Void in
+                    self?.notify(title, body, subtitle: what, action: noPlace ? "where" : nil, about: dir, id: fid, quiet: quiet)
+                }
                 post(config.readyPopupSeconds > 0)
                 showReady(dir, title: title, line: line, notion: nil, place: "local", type: r["call_type"] as? String ?? "",
                           sentTo: sent, unseen: unlessReplaced(fid) { post(false) })
             } else {
                 notify("Not filed to Notion", line, about: dir, id: fid)
             }
-        } else if ok, FileManager.default.fileExists(atPath: dir.appendingPathComponent(".needs-setup").path) {
-            // Done but not filed: there is nowhere to put it yet (the "Call saved" notice may have
-            // thought there was). It waits, and is filed by itself once a place is chosen. Said once
-            // per call: it is looked at again every 30 minutes.
-            let told = dir.appendingPathComponent(".needs-setup-told")
-            guard !FileManager.default.fileExists(atPath: told.path) else { refreshIcon(); return }
-            FileManager.default.createFile(atPath: told.path, contents: nil)
-            notify("A call is waiting: \(Self.callName(dir))", "Nowhere to file calls yet. Choose a place in Settings, and it is filed by itself.",
-                   action: "where", id: fid)
         } else if !ok, FileManager.default.fileExists(atPath: dir.appendingPathComponent(".auth-error").path) {
             notify("\(AI.cli) is signed out", "A Terminal window is open to sign in. Once you have, the waiting calls are filed by themselves.", action: "login", id: "login")
             if case .idle = state { openClaudeLogin(force: false) }
@@ -793,6 +789,25 @@ extension AppController {
         askCards.removeValue(forKey: dir.path)?.dismiss()
         processor.enqueue(dir)
         refreshIcon()
+    }
+
+    /// Once a place for calls is chosen: the calls kept on this Mac only for want of one are filed
+    /// there too (refile.py place-chosen decides, call by call). Looked at once per change of settings.
+    func fileCallsKeptForWantOfPlace() {
+        guard config.autoProcess, let r = Routing.current(), !r.nowhere else { return }
+        let stamp = Routing.configStamp()
+        guard stamp != placeCheckedFor else { return }
+        placeCheckedFor = stamp
+        let root = config.recordingsURL
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            for d in Processor.waitingForPlace(root: root) {
+                let end = Pipeline.run(script: "refile.py", args: ["place-chosen", d.path], timeout: 60)
+                if end?.exit == .busy { DispatchQueue.main.async { self?.placeCheckedFor = "" } }   // being worked on: looked at again
+                guard end?.exit == .fileAgain else { continue }
+                Log.call(d, "a place for calls is chosen now; filing it there")
+                self?.processor.enqueue(d)
+            }
+        }
     }
 
     // MARK: changing a call's type (Home → Recent calls → its … menu)

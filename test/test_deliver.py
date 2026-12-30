@@ -66,13 +66,12 @@ def test_destination_only_type_is_local_for_the_sessions(tmp_path, call, write_c
 def test_no_notion_but_a_destination_is_set_up(tmp_path, call, write_config):
     import build_prompt
     c = write_config(conf(tmp_path, sharing={}, sharingDefault="vault"))
-    r = build_prompt.routing(c, call)   # no exit 3: there is somewhere to file
+    r = build_prompt.routing(c, call)
+    assert r["held"] is False   # there is somewhere to file
     assert set(r["place"].values()) == {"local"} and all(v == ["vault"] for t, v in r["dest"].items() if t != "personal")
     assert r["dest"]["personal"] == []   # personal calls never follow sharingDefault
     assert build_prompt.scope_ids(r) == set()   # and nothing in Notion
-    with pytest.raises(SystemExit) as e:
-        build_prompt.routing({"ownerName": "Alex"}, call)
-    assert e.value.code == 3
+    assert build_prompt.routing({"ownerName": "Alex"}, call)["held"] is True
 
 
 def test_settings_check(tmp_path):

@@ -135,7 +135,7 @@ def _row(rule, place, dests, r, default_label=None):
 
 def show(c=None):
     c = c if c is not None else cfg.load()
-    r = bp.routing(c, None, hold=False)
+    r = bp.routing(c, None)
     types = r["types"]
     rules, default = bp.sharing_rules(c)
     other = _row(default, r["place_default"], r["dest_default"], r)
@@ -189,7 +189,7 @@ def summary(c=None):
     `nowhere`: no call type leaves this Mac (no Notion place, no destination in use) and that isn't
     what the settings ask for (sharingDefault written as "local", or every type's own rule "local")."""
     c = c if c is not None else cfg.load()
-    r = bp.routing(c, None, hold=False)
+    r = bp.routing(c, None)
     types = list(r["types"])
     groups = {}
     for t in types:
@@ -204,7 +204,7 @@ def summary(c=None):
         (isinstance(c.get("sharing"), dict) and all(local(rules.get(t, default)) for t in types))
     nowhere = not out_of_mac and not personal and not asked_for
     if r["held"]:
-        line = "Not set up yet: calls wait on this Mac until you choose where they go."
+        line = "Notes are kept on this Mac until you choose where calls go."
     elif not out_of_mac:
         line = "Kept on this Mac only."
         if unused:
@@ -339,7 +339,7 @@ def automatic_note(before, after):
     """What "Make automatic" came to, for the app to show, from routing() before and after: every
     type that asked (also one on Default when the default asked, and "all other" for the default
     itself) with where it goes now: the private database, or this Mac only when there is none."""
-    rb, ra = bp.routing(before, None, hold=False), bp.routing(after, None, hold=False)
+    rb, ra = bp.routing(before, None), bp.routing(after, None)
     groups = {}
     for t in rb["types"]:
         if rb["place"][t] == "ask" and t in ra["place"]:

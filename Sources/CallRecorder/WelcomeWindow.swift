@@ -185,11 +185,8 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
     private func finishFirstRun() {
         try? Data().write(to: Self.shownMarker)
         model.firstRun = false
-        // Nowhere to file calls yet: Settings, where that is chosen; otherwise Home.
-        model.page = model.setup.done ? .home : .settings
-        if !model.setup.done { model.settingsSection = .after }
-        if model.page == .settings && model.checkIsStale && !model.checking { model.runCheck() }
-        model.actions.askPermissions()   // skipped before the permissions step asked: it can't record without them
+        model.page = .home   // nothing else is needed: Home offers a place for the notes
+        model.actions.askPermissions()   // already granted, so not asked for yet: notifications and the calendars
     }
 
     func windowWillClose(_ n: Notification) {

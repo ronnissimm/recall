@@ -306,13 +306,13 @@ def result_problem(c, d):
                 f"{sorted(typed)[0]!r}")
     if t == "empty":
         return None
-    if t == "personal" and build_prompt.personal_kept(build_prompt.routing(c, d, hold=False)):
+    if t == "personal" and build_prompt.personal_kept(build_prompt.routing(c, d)):
         return None   # the built-in rule: personal calls go nowhere
     if r.get("local") is not True:
         return "not filed, and not a call that stays on this Mac"
     if not isinstance(t, str) or not t.strip():
         return "it names no call type"
-    route = build_prompt.routing(c, d, hold=False)
+    route = build_prompt.routing(c, d)
     key = t.strip().casefold() if isinstance(t, str) else None
     place = next((v for k, v in route["place"].items() if k.casefold() == key), None)
     place = place or route["place_default"]
@@ -499,7 +499,7 @@ def wrong_database(c, d, r):
     pages = notion_ids.ids(r.get("notion_url") or "")
     if not pages & (lst["created"] | lst["pages"]):
         return "its Notion link is not a page this session created or opened in the database it files to"
-    route = build_prompt.routing(c, d, hold=False)
+    route = build_prompt.routing(c, d)
     place = next((v for k, v in route["place"].items() if k.casefold() == key), None) or route["place_default"]
     want = build_prompt.place_ids(route, place)
     want |= {x.split(":")[0] for x in lst["dsmap"] if x.split(":")[-1] in want}

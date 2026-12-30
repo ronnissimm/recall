@@ -17,7 +17,6 @@ readonly EXIT_FAILED=14            # a failed try: retried later
 readonly EXIT_BUSY=15              # another run holds this call
 readonly EXIT_BROKEN_SETUP=16      # the prompt or the session settings couldn't be written
 readonly EXIT_WAITING_OTHER_MAC=17 # another Mac is still filing this call's page
-readonly EXIT_NEEDS_SETUP=18       # nowhere to file calls yet
 readonly EXIT_ASKING=19            # the owner decides where it goes
 readonly EXIT_DEFERRED=20          # other Macs get a few minutes to claim it first
 readonly EXIT_DELIVERY_FAILED=21   # filed, but another destination didn't take it
@@ -234,8 +233,7 @@ if [ "$ROLE" = filing ]; then "$PY" "$HERE/prep.py" "$DIR" 2>&1 | tail -1 || tru
 if [ -f "$DIR/prep.md" ]; then PREP_WRITTEN=1; touch "$DIR/.prep-given"; fi
 [ -f "$DIR/.prep-given" ] && PREP_WRITTEN=1
 
-PROMPT="$("$PY" "$HERE/build_prompt.py" "$HERE/prompt.md" "$DIR" $ROLE)"; prc=$?
-if [ $prc -eq 3 ]; then echo "nowhere to file calls set up yet (Notion or another destination); holding the call until there is"; exit "$EXIT_NEEDS_SETUP"; fi
+PROMPT="$("$PY" "$HERE/build_prompt.py" "$HERE/prompt.md" "$DIR" $ROLE)"
 if [ -z "$PROMPT" ]; then echo "could not build the Claude prompt (bad meta.json or config.json?)"; exit "$EXIT_BROKEN_SETUP"; fi
 # Looked at again just before the sessions: the owner may have rejoined while this call was transcribed.
 if "$PY" "$HERE/merge_parts.py" waits "$DIR"; then echo "a later part of this call is being recorded now; filed together with it"; exit "$EXIT_CONTINUED"; fi
@@ -582,6 +580,8 @@ if [ -s "$DIR/result.json" ] && "$PY" "$HERE/session_settings.py" result "$DIR";
   # Pages earlier tries left stay noted (the app shows them on Home); the page the call is now
   # filed on, if it was one of them, is dropped from the note. With none left the file goes.
   "$PY" "$HERE/session_settings.py" filed-left "$DIR" || echo "could not update the note of pages left by earlier tries"
+  # Kept on this Mac only because no place is chosen yet: marked, so the app files it once there is one.
+  "$PY" "$HERE/refile.py" no-place "$DIR" || echo "could not note that no place is chosen yet"
   touch "$DIR/.filed"
   # Filed by hand while it was kept only for a rejoin (.short): a call like any other now, not
   # one the app deletes for being short.

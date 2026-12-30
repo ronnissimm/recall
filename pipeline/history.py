@@ -82,7 +82,7 @@ def audiences(c, d):
     """(route, places, dests) for the call in `d`: the places wider than the owner's own (the team
     database, another database) its notes can go to, and the destinations (deliver.py) they are sent
     to. Both empty: whatever is filed is the owner's alone."""
-    route = build_prompt.routing(c, d, hold=False)
+    route = build_prompt.routing(c, d)
     # "database" is a raw-link default, already in `used` as "database N".
     # Personal calls get no earlier calls (prompt.md), so where they go never narrows a work call's.
     work = {t: p for t, p in route["place"].items() if t != "personal"}

@@ -66,12 +66,12 @@ def test_ask_and_local_get_no_scope(call, write_config):
     assert build_prompt.scope_ids(build_prompt.routing(c, call)) == set()
 
 
-def test_not_set_up_exits_3(call, write_config):
+def test_not_set_up_keeps_the_notes_on_this_mac(call, write_config):
     import build_prompt
-    write_config({"ownerName": "Alex"})
-    with pytest.raises(SystemExit) as e:
-        build_prompt.build(tpl(), call)
-    assert e.value.code == 3
+    c = write_config({"ownerName": "Alex"})
+    r = build_prompt.routing(c, call)
+    assert r["held"] is True and set(r["place"].values()) == {"local"} and build_prompt.scope_ids(r) == set()
+    assert "→ **local**" in build_prompt.build(tpl(), call)
 
 
 def test_extra_tools_read_only():

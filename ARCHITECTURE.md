@@ -154,7 +154,7 @@ Each call folder (`~/CallRecordings/<date>_<time>_<app>/`) says how far the call
 | `.was-waiting`, `.other-mac.json` | `process.sh` | Another Mac is filing this call; what it said. |
 | `.waiting-N` (1 to 12) | app | Looks so far at a call another Mac is still filing. |
 | `.auth-error` | `process.sh` | Claude Code (or Codex) is signed out; the app tells the owner how to sign in. |
-| `.needs-setup`, `.needs-setup-told` | app | Nowhere to file calls yet (and the owner was told); looked at again every 30 min. |
+| `.no-place` | `refile.py no-place` (from process.sh) | Written up and kept on this Mac only because no place for calls is chosen yet. Once one is, the app files it there too (`refile.py place-chosen`). Never on a personal or empty call. |
 | `.asking` | app | The owner decides where it goes (the question card). |
 | `.share-decision` | app, `refile.py` | The owner's Team or Private answer for a type that asks. |
 | `.call-type` | `refile.py` | The type the owner set (Change type…); every later run files it as that. |

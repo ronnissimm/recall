@@ -6,11 +6,15 @@ import SwiftUI
 /// once it is signed in.
 struct FirstRunView: View {
     @ObservedObject var model: MainModel
+    /// macOS was asked (or has nothing left to ask): the page's one button then ends the first run.
+    @State private var asked = false
+
+    private var allowed: Bool { ["screen", "mic"].allSatisfy { id in model.checks.contains { $0.id == id && $0.ok == true } } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Welcome to Call Recorder").font(.largeTitle.bold())
-            Text("It works by itself. When a call starts it records, and the menu bar icon turns into a red ● with a timer. After the call, \(AI.name) writes the notes and coaching, files them by your rules, and a card in the corner opens the review.")
+            Text("It works by itself. When a call starts it records, and the menu bar icon turns into a red ● with a timer. After the call, \(AI.name) writes the notes and coaching, and a card in the corner opens the review.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -21,10 +25,17 @@ struct FirstRunView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack {
+            HStack(spacing: 12) {
+                if asked && !allowed { Note("macOS may ask you to reopen Call Recorder after Screen Recording: that's expected.") }
                 Spacer()
-                Button("Done") { model.finishFirstRun() }
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                if asked || allowed {
+                    Button("Done") { model.finishFirstRun() }
+                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                } else {
+                    // The answers show up by themselves (the rows are read again every few seconds).
+                    Button("Allow access…") { asked = true; model.actions.askPermissions() }
+                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                }
             }
         }
         .padding(28)
@@ -32,20 +43,13 @@ struct FirstRunView: View {
 
     private var permissions: some View {
         Card {
-            HStack {
-                Text("Allow Call Recorder to hear and see the call").font(.headline)
-                Spacer()
-                Button("Check again") { model.refreshPermissions() }.controlSize(.small)
-            }
+            Text("Allow Call Recorder to hear and see the call").font(.headline)
             Note("Only the call app's sound and window are recorded, never your other apps. Calendar is optional: it puts a Join button before each meeting and tells who a call is with. Work meetings not in the Mac's Calendar app? Settings → Before a call → Your calendar has two other ways.")
             ForEach(model.checks.filter { ["screen", "mic", "notifications", "calendar"].contains($0.id) }) { c in
                 CheckRow(model: model, check: c)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                // The answers show up by themselves (the rows are read again every few seconds).
-                Button("Ask me now") { model.actions.askPermissions() }.buttonStyle(.borderedProminent)
-                Note("macOS may ask you to reopen Call Recorder after Screen Recording: that's expected.")
-            }
+            // Signed out: nothing is written without it. Shown only once the check has found that.
+            ForEach(model.checks.filter { $0.id == "claude" && $0.ok == false && $0.fix == "signin" }) { c in CheckRow(model: model, check: c) }
         }
     }
 }

@@ -21,8 +21,6 @@ enum PipelineExit: Int32 {
     case brokenSetup = 16
     /// A teammate's Mac is still writing this call's Notion page.
     case waitingOtherMac = 17
-    /// Nowhere to file calls yet (no Notion database or other destination).
-    case needsSetup = 18
     /// The call's type asks where it goes: the owner chooses (ask.json).
     case asking = 19
     /// Other Macs that file into the same database get a few minutes to claim it first (.deferred).

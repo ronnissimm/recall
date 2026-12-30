@@ -6,6 +6,11 @@
   refile.py record <call dir> <guard file>            process.sh, when it files a call: keep its page id
   refile.py answered <call dir>                       process.sh: exit 0 when the owner set the call's type
   refile.py where <call dir>                          the app's question card: prints where ask.json's type goes now
+  refile.py no-place <call dir>                       process.sh, as it files a call: mark one kept on this Mac
+                                                      only because no place is chosen yet (.no-place)
+  refile.py place-chosen <call dir>                   the app, once a place is chosen: exit 30 when that call
+                                                      now goes somewhere (it is reset, the app queues it),
+                                                      0 when it stays on this Mac, 15 when it is busy
   refile.py run <call dir> <type> [shared|private]    do it; exit 0 done, 30 when the call must be filed
                                                       again from the start (the app queues it), 15 when
                                                       the call is being filed right now, 1 refused, 14
@@ -66,6 +71,7 @@ import util  # noqa: E402
 REWRITTEN = ("folder", "apple-notes")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+NO_PLACE = ".no-place"   # kept on this Mac only because no place was chosen yet
 EXIT_FILE_AGAIN = 30
 EXIT_BUSY = 15
 EXIT_NOTION = 14
@@ -147,7 +153,7 @@ def _settle(r, p):
 def target(c, t, choice=None):
     """Where a call of type `t` goes now (the settings alone, not this call's earlier answer):
     {"place", "dests", "ask": the rule is "ask" (choice needed), "choices"} or {"error"}."""
-    r = bp.routing(c, None, hold=False)
+    r = bp.routing(c, None)
     if t.casefold() == "personal":
         # Where the owner's settings send personal calls (on this Mac alone unless they chose a place);
         # never a Team/Private choice of its own.
@@ -485,7 +491,7 @@ def seen_place(c, st, pages):
     seen |= {x.split(":")[1] for x in (st.get("dsmap") or []) if isinstance(x, str) and x.split(":")[0] in seen}
     if not seen:
         return "", []
-    r = bp.routing(c, None, hold=False)
+    r = bp.routing(c, None)
     for p in ("shared", "private", *sorted(r["named"]), *sorted(r["other"])):
         if place_ids(r, p) & seen:
             return p, sorted(place_ids(r, p) & seen)
@@ -739,7 +745,7 @@ def run(c, d, t, choice=None):
         # here is "not changed" (exit 1), like any other refusal.
         try:
             p = plan(c, d, t, choice)
-            r = bp.routing(c, None, hold=False)
+            r = bp.routing(c, None)
         except Exception as e:
             log(d, f"type → {t}: not changed ({type(e).__name__}: {e})\n{traceback.format_exc()}")
             print(f"not changed: the recorder could not work out the change ({type(e).__name__})")
@@ -757,7 +763,7 @@ def run(c, d, t, choice=None):
 
 def known(c, t):
     """t is `personal` or one of the call types in the settings (casefold)."""
-    return t.casefold() == "personal" or any(k.casefold() == t.casefold() for k in bp.routing(c, None, hold=False)["types"])
+    return t.casefold() == "personal" or any(k.casefold() == t.casefold() for k in bp.routing(c, None)["types"])
 
 
 def _keep_choice(c, d, t, choice):
@@ -786,12 +792,46 @@ def _learn(c, d, p, t):
         log(d, f"couldn't remember the type for later calls: {e}")
 
 
+def mark_no_place(c, d):
+    """process.sh, as it files a call: one kept on this Mac only because no place is chosen yet is
+    marked, so it goes there once one is (place_chosen). Never a personal or empty call."""
+    r = _json(d, "result.json")
+    if r.get("local") is True and _s(r.get("call_type"), 60).lower() not in ("", "personal", "empty") and bp.routing(c, d)["held"]:
+        util.atomic_write_bytes(os.path.join(d, NO_PLACE), b"", mode=0o600)
+    else:
+        _rm(d, NO_PLACE)
+
+
+def place_chosen(c, d):
+    """A marked call, now that a place may be chosen: filed again when its type goes somewhere now
+    (its notes are reused), else left as it is. The mark goes either way, once there is a place."""
+    held = lock(d)
+    if not held:
+        return EXIT_BUSY
+    try:
+        route = bp.routing(c, d)
+        if not _has(d, NO_PLACE) or not _has(d, ".filed") or route["held"]:
+            return 0
+        t = _s(_json(d, "result.json").get("call_type"), 60)
+        to = target(c, t)
+        if "error" in to:   # the model's own word for a type: as sharingDefault says
+            to = {"place": route["place_default"], "dests": route["dest_default"]}
+        if to["place"] == "local" and not to["dests"]:
+            _rm(d, NO_PLACE)
+            return 0
+        reset_to_file_again(d)
+        log(d, "a place for calls is chosen now: filing it there")
+        return EXIT_FILE_AGAIN
+    finally:
+        unlock(held)
+
+
 def reset_to_file_again(d, notfiled=False):
     """The call folder as before its filing, so process.sh files it again from the start (the type
     the owner chose, .call-type, and their Team/Private answer, .share-decision, stay). Also redo.py."""
     _rm(d, ".filed", "result.json", ".asking", "ask.json", ".guess-place", ".deliver-pending", ".skipped", "call.json", PAGE_FILE,
         ".was-waiting", ".deferred", ".other-mac.json", "waiting.json", ".auth-error",
-        ".needs-setup", ".needs-setup-told", util.PERSONAL_DECISION, util.PERSONAL_REMARKS, "personal.json",
+        ".needs-setup", ".needs-setup-told", NO_PLACE, util.PERSONAL_DECISION, util.PERSONAL_REMARKS, "personal.json",
         ".send-answers.json", ".send-ask.json",
         *[f".failed-{n}" for n in range(1, 10)], *[f".waiting-{n}" for n in range(1, 13)])
     if notfiled:
@@ -910,7 +950,12 @@ def main(a):
         c, d = cfg.load(), os.path.abspath(a[1])
         t = bp.type_override(c, d)
         # A type whose rule is "ask" (now) still needs the Team/Private answer.
-        return 0 if t and (t == "personal" or bp.routing(c, d, hold=False)["used"] != {"ask"}) else 1
+        return 0 if t and (t == "personal" or bp.routing(c, d)["used"] != {"ask"}) else 1
+    if len(a) == 2 and a[0] == "no-place" and os.path.isdir(a[1]):
+        mark_no_place(cfg.load(), os.path.abspath(a[1]))
+        return 0
+    if len(a) == 2 and a[0] == "place-chosen" and os.path.isdir(a[1]):
+        return place_chosen(cfg.load(), os.path.abspath(a[1]))
     if len(a) == 3 and a[0] == "record" and os.path.isdir(a[1]):
         record(cfg.load(), os.path.abspath(a[1]), a[2])
         return 0
