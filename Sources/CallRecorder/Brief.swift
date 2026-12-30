@@ -117,7 +117,7 @@ extension AppController {
                     // Not when the address came meanwhile: the event is looked for again with it (repickEvent).
                     if let event, !(url.isEmpty && !self.currentMeetingURL.isEmpty) {
                         self.noteEvent(title: event.title, people: event.attendees, rec: rec, key: event.key,
-                                       ids: event.ids, linked: event.linked, end: event.end)
+                                       ids: event.ids, linked: event.linked, end: event.end, start: event.start)
                     }
                     self.linkEarlierPart(rec)   // the same meeting rejoined: one call
                     guard briefOn else { return }
@@ -174,7 +174,7 @@ extension AppController {
                 if let event {
                     Log.write("calendar: the call's event found again with its address")
                     self.noteEvent(title: event.title, people: event.attendees, rec: rec, replace: true, key: event.key,
-                                   ids: event.ids, linked: event.linked, end: event.end)
+                                   ids: event.ids, linked: event.linked, end: event.end, start: event.start)
                     self.linkEarlierPart(rec)   // the same event as before: noteEvent didn't
                 } else if !self.currentInvitees.isEmpty || !self.currentEventTitle.isEmpty || !self.currentEventKey.isEmpty {
                     Log.write("calendar: with its address, the call matches no event: its guests and title are taken back")
@@ -185,6 +185,8 @@ extension AppController {
                     self.currentEventIDs = []
                     self.currentEventLinked = false
                     self.currentEventEnd = nil
+                    self.currentEventStart = nil
+                    self.currentEventDeclined = []
                     self.rewriteMeta(for: rec)
                     self.linkEarlierPart(rec)
                 } else {

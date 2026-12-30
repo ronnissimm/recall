@@ -21,7 +21,7 @@ import SwiftUI
 /// it; buttons that don't fit on one row go one under the other: nothing runs off the card.
 struct CardContent {
     enum Kind {
-        case ready, ask, join, brief, explain, summary, record, info, problem
+        case ready, ask, join, brief, explain, summary, record, late, info, problem
 
         var symbol: String {
             switch self {
@@ -32,6 +32,7 @@ struct CardContent {
             case .explain: return "text.bubble.fill"
             case .summary: return "list.bullet.rectangle.fill"
             case .record: return "record.circle.fill"
+            case .late: return "person.fill.questionmark"
             case .info: return "info.circle.fill"
             case .problem: return "exclamationmark.triangle.fill"
             }
@@ -44,6 +45,7 @@ struct CardContent {
             case .brief: return .purple
             case .explain, .summary: return .teal
             case .record: return .red
+            case .late: return .blue
             case .info: return .gray
             case .problem: return .yellow
             }
@@ -57,6 +59,7 @@ struct CardContent {
             case .explain: return "Explain"
             case .summary: return "Summary"
             case .record: return "Record this call?"
+            case .late: return "Still waiting"
             case .info: return "Call Recorder"
             case .problem: return "Call Recorder"
             }

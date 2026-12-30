@@ -365,6 +365,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var blackUntilAnswer = false
     /// The video stream's settings, changed when the picture-in-picture is filmed (its part of the screen).
     private var videoCfg: SCStreamConfiguration?
+    /// What is filmed now, for a still picture of it (picture): under `lock`. nil: nothing is filmed.
+    private var filmed: (filter: SCContentFilter, area: CGRect, width: Int, height: Int)?
     /// The settings' own sourceRect (all of what the filter holds), as the video stream started with.
     private var wholeRect = CGRect.zero
 
@@ -528,6 +530,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         if config.recordScreen && !separateVideo {
             try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: audioQ)
             filming = true
+            lock.withLock { filmed = (audioFilter, .null, cfg.width, cfg.height) }
         }
         // Held sound: the live buffers wait until it is written, so it goes first.
         if held != nil { mic.park(); system.park() }
@@ -557,7 +560,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             try v.addStreamOutput(self, type: .screen, sampleHandlerQueue: audioQ)
             do {
                 try await v.startCapture()
-                lock.withLock { videoStream = v }
+                lock.withLock { videoStream = v; filmed = (videoFilter, startArea, vcfg.width, vcfg.height) }
                 filming = true
             } catch {
                 // Keep the audio recording going even if the window can't be filmed.
@@ -1050,6 +1053,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             lock.withLock {
                 if next == .away, before != .away { awaySince = Date() }
                 target = next; switchPending = false; lastSwitchError = nil
+                if let f = filmed { filmed = (filter, area == wholeRect ? .null : area, f.width, f.height) }
             }
             // Nothing of the call on screen: black, held until the call is back. Else the new picture.
             audioQ.sync {
@@ -1149,6 +1153,27 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let r = starts.mapValues { CMTimeGetSeconds(CMTimeSubtract($0, base)) }
         stopResult = r
         return r
+    }
+
+    /// A still picture of what is filmed now, kept nowhere, and whether it is a browser's whole window
+    /// (its tabs and address bar at the top). nil while nothing of the call is on screen, or when the
+    /// screen isn't recorded, or all of it is (other apps' windows too).
+    func picture() async -> (image: CGImage, browser: Bool)? {
+        guard config.recordScreen, config.recordOnlyCallApp, !stopping else { return nil }
+        let now = lock.withLock { () -> (f: (filter: SCContentFilter, area: CGRect, width: Int, height: Int), target: ScreenTarget, browser: Bool)? in
+            guard let filmed, target != .away, !switchPending else { return nil }
+            return (filmed, target, follow?.browser == true && target == .call)
+        }
+        guard let now else { return nil }
+        let c = SCStreamConfiguration()
+        c.width = now.f.width; c.height = now.f.height
+        c.showsCursor = false
+        c.scalesToFit = true
+        c.preservesAspectRatio = true
+        if !now.f.area.isNull, now.f.area.width > 0 { c.sourceRect = now.f.area }
+        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: now.f.filter, configuration: c) else { return nil }
+        // Another tab may have come in front meanwhile.
+        return lock.withLock { target == now.target && !switchPending } ? (image, now.browser) : nil
     }
 
     var audioStats: (mic: Int, system: Int) { audioQ.sync { (mic.buffers, system.buffers) } }
